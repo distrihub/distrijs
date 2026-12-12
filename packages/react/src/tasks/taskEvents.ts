@@ -27,6 +27,8 @@ export class TaskEventHub {
   private abort?: AbortController;
   private pollTimer?: ReturnType<typeof setInterval>;
   private retryTimer?: ReturnType<typeof setTimeout>;
+  /** Wait before reopening a stream the server closed; doubles while it keeps closing. */
+  private reopenMs = 1000;
   mode: TaskLiveMode = 'connecting';
   /** The last stream cursor seen; a reopened stream resumes after it. */
   private lastEventId?: string;
@@ -70,27 +72,36 @@ export class TaskEventHub {
     this.clearTimers();
     const abort = new AbortController();
     this.abort = abort;
-    this.setMode('connecting');
-    let opened = false;
+    if (!this.pollTimer) this.setMode('connecting');
     this.api
       .subscribeEvents(
         (ev) => {
-          if (!opened) {
-            opened = true;
-            this.stopPolling();
-            this.setMode('live');
-          }
+          // A stream that carries events is healthy: the next close reopens fast.
+          this.reopenMs = 1000;
           if (ev.id) this.lastEventId = ev.id;
           this.emit(ev);
         },
-        { signal: abort.signal, lastEventId: this.lastEventId },
+        {
+          signal: abort.signal,
+          lastEventId: this.lastEventId,
+          onOpen: () => {
+            if (abort.signal.aborted) return;
+            const wasPolling = !!this.pollTimer;
+            this.stopPolling();
+            this.setMode('live');
+            // Catch up on what changed while the stream was down.
+            if (wasPolling) this.emit(null);
+          },
+        },
       )
       .then(
         () => {
           if (abort.signal.aborted || this.listeners.size === 0) return;
-          // The server closed a healthy stream: reopen soon, refetch once.
+          // The server closed the stream: reopen with backoff, refetch once.
+          this.setMode('connecting');
           this.emit(null);
-          this.retryTimer = setTimeout(() => this.open(), 1000);
+          this.retryTimer = setTimeout(() => this.open(), this.reopenMs);
+          this.reopenMs = Math.min(this.reopenMs * 2, this.options.retryMs);
         },
         () => {
           if (abort.signal.aborted || this.listeners.size === 0) return;
@@ -98,13 +109,6 @@ export class TaskEventHub {
           this.retryTimer = setTimeout(() => this.open(), this.options.retryMs);
         },
       );
-    // A stream that opens but stays quiet is still live; mark it so once the
-    // request has not failed for a moment.
-    setTimeout(() => {
-      if (!abort.signal.aborted && this.abort === abort && this.mode === 'connecting' && !this.pollTimer) {
-        this.setMode('live');
-      }
-    }, 1500);
   }
 
   private startPolling() {

@@ -231,7 +231,7 @@ export function TaskLine({ task: t, kinds = [], onOpen, answerInline = false, on
       {t.question &&
         (answerInline ? (
           <div className="mt-1.5 pl-6">
-            <AskCard question={t.question} onAnswered={onAnswered} />
+            <AskCard key={t.question.callId} question={t.question} onAnswered={onAnswered} />
           </div>
         ) : (
           <div className="pl-6 text-xs text-wait">◆ {t.question.question ?? t.question.summary}</div>

@@ -88,6 +88,43 @@ describe('task hooks', () => {
   })
 })
 
+describe('review fixes', () => {
+  it('useTasks loads when enabled turns on', async () => {
+    const { wrapper } = setup()
+    const { result, rerender } = renderHook(({ on }) => useTasks({}, { enabled: on }), { wrapper, initialProps: { on: false } })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(result.current.tasks).toHaveLength(0)
+    rerender({ on: true })
+    await waitFor(() => expect(result.current.tasks.length).toBeGreaterThan(0))
+  })
+
+  it('useTask drops the old task when the id changes', async () => {
+    const { wrapper } = setup()
+    const { result, rerender } = renderHook(({ id }) => useTask(id), { wrapper, initialProps: { id: 'task-44' as string | null } })
+    await waitFor(() => expect(result.current.task?.id).toBe('task-44'))
+    rerender({ id: null })
+    expect(result.current.task).toBeNull()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(result.current.task).toBeNull()
+  })
+
+  it('a second question on the same row is not shown as answered', async () => {
+    const { api, wrapper } = setup()
+    render(<TaskList initialShow="all" kinds={demoKinds} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: 'Spot the flaw' }))
+    await waitFor(() => expect(api.mock.answers).toHaveLength(1))
+    act(() => { api.mock.ask('task-44', { kind: 'ask_user', question: 'And the ending?', choices: ['Quiz', 'Exit ticket'] }) })
+    await screen.findByRole('button', { name: 'Exit ticket' })
+  })
+
+  it('AskCard shows a 409 as answered elsewhere', async () => {
+    const { wrapper } = setup()
+    render(<AskCard question={{ callId: 'gone', taskId: 't', kind: 'ask_user', question: 'Q?', choices: ['A'], askedAt: new Date().toISOString() }} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'A' }))
+    await screen.findByText('Already answered elsewhere.')
+  })
+})
+
 describe('TaskEventHub', () => {
   it('polls while the stream cannot open, and goes live when it does', async () => {
     vi.useFakeTimers()
@@ -95,9 +132,10 @@ describe('TaskEventHub', () => {
       let fail = true
       let push: ((e: TaskEvent) => void) | undefined
       const api = {
-        subscribeEvents: vi.fn((onEvent: (e: TaskEvent) => void) => {
+        subscribeEvents: vi.fn((onEvent: (e: TaskEvent) => void, opts?: { onOpen?: () => void }) => {
           if (fail) return Promise.reject(new Error('down'))
           push = onEvent
+          opts?.onOpen?.()
           return new Promise<void>(() => undefined)
         }),
       } as unknown as MockTaskApi
@@ -110,8 +148,8 @@ describe('TaskEventHub', () => {
       expect(seen.filter((e) => e === null).length).toBe(2)
       fail = false
       await vi.advanceTimersByTimeAsync(3000) // the retry opens the stream
+      expect(hub.mode).toBe('live') // open, even before any event
       push?.({ type: 'task.changed', taskId: 't' })
-      expect(hub.mode).toBe('live')
       const ticks = seen.length
       await vi.advanceTimersByTimeAsync(3000)
       expect(seen.length).toBe(ticks) // no more polling

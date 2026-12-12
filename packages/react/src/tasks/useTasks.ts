@@ -27,7 +27,12 @@ function toError(e: unknown, fallback: string): Error {
  * value on refetch so lists never blink. A stale response (an older key) is
  * dropped.
  */
-function useLoad<T>(fetcher: ((api: TaskApi) => Promise<T>) | null, key: string, initial: T) {
+function useLoad<T>(
+  fetcher: ((api: TaskApi) => Promise<T>) | null,
+  key: string,
+  initial: T,
+  options: { resetOnKey?: boolean } = {},
+) {
   const api = useTaskApi();
   const [data, setData] = useState<T>(initial);
   const [loading, setLoading] = useState(true);
@@ -53,11 +58,17 @@ function useLoad<T>(fetcher: ((api: TaskApi) => Promise<T>) | null, key: string,
     }
   }, [api]);
 
+  const enabled = !!fetcher;
+  const initialRef = useRef(initial);
+  const resetOnKey = !!options.resetOnKey;
   useEffect(() => {
-    if (!api || !fetcherRef.current) return;
+    // Any response still in flight belongs to the old key: drop it.
+    seq.current++;
+    if (resetOnKey) setData(initialRef.current);
+    if (!api || !enabled) return;
     setLoading(true);
     void refetch();
-  }, [api, key, refetch]);
+  }, [api, key, enabled, resetOnKey, refetch]);
 
   return { data, setData, loading: loading && !!fetcher, error, refetch, api };
 }
@@ -115,15 +126,16 @@ export function useTask(taskId: string | null | undefined, options: TaskLiveOpti
     taskId ? (a) => a.getTaskDetail(taskId) : null,
     taskId ?? '',
     null,
+    // A new id starts empty, not with the previous task.
+    { resetOnKey: true },
   );
-  // A new id starts empty, not with the previous task.
-  useEffect(() => setData(null), [taskId, setData]);
   const related = useRef<Set<string>>(new Set());
   related.current = new Set([taskId ?? '', ...(data?.childTasks.map((c) => c.id) ?? [])]);
   const live = useTaskLive(() => void refetch(), {
     ...options,
     enabled: !!taskId,
-    filter: (ev) => !ev.taskId || related.current.has(ev.taskId),
+    filter: (ev) =>
+      !ev.taskId || related.current.has(ev.taskId) || (!!ev.parentTaskId && related.current.has(ev.parentTaskId)),
   });
   // File links are signed for 15 minutes: refresh the task before they lapse.
   const hasFiles = (data?.files.length ?? 0) > 0;

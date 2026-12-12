@@ -2160,7 +2160,19 @@ export class DistriClient {
       : Array.isArray((payload as { tasks?: unknown })?.tasks)
         ? (payload as { tasks: unknown[] }).tasks
         : [];
-    return rows.map((r) => taskRowFromWire(r));
+    // Also filtered here, so a server that ignores a filter (today's
+    // /v1/tasks reads only thread_id, parent_task_id and status) still
+    // returns what was asked.
+    return rows
+      .map((r) => taskRowFromWire(r))
+      .filter(
+        (t) =>
+          (!query.rootsOnly || !t.parentTaskId) &&
+          (!query.state || t.state === query.state) &&
+          (!query.kind || t.kind === query.kind) &&
+          (!query.agentId || t.agentId === query.agentId) &&
+          (query.tags ?? []).every((tag) => t.tags.includes(tag)),
+      );
   }
 
   /**
@@ -2268,7 +2280,7 @@ export class DistriClient {
    */
   async subscribeEvents(
     onEvent: (event: TaskEvent) => void,
-    options?: { signal?: AbortSignal; lastEventId?: string },
+    options?: { signal?: AbortSignal; lastEventId?: string; onOpen?: () => void },
   ): Promise<void> {
     const response = await this.fetch('/events', {
       method: 'GET',
@@ -2281,6 +2293,7 @@ export class DistriClient {
     if (!response.ok || !response.body) {
       throw new ApiError(`Failed to open events: ${response.statusText || response.status}`, response.status);
     }
+    options?.onOpen?.();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -2311,10 +2324,11 @@ export class DistriClient {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        let nl: number;
-        while ((nl = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, nl).replace(/\r$/, '');
-          buffer = buffer.slice(nl + 1);
+        // Line ends are CRLF, LF or CR; a CR at the chunk's end may be half of a CRLF.
+        let m: RegExpExecArray | null;
+        while ((m = /\r\n|\n|\r(?=[^\n])/.exec(buffer))) {
+          const line = buffer.slice(0, m.index);
+          buffer = buffer.slice(m.index + m[0].length);
           if (line === '') dispatch();
           else if (line.startsWith(':')) continue;
           else if (line.startsWith('event:')) eventName = line.slice(6).trim();
@@ -2322,7 +2336,7 @@ export class DistriClient {
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
         }
       }
-      dispatch();
+      // An event cut off by the end of the stream is discarded (SSE spec).
     } catch (error) {
       if (options?.signal?.aborted) return;
       throw error;

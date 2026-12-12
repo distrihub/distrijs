@@ -112,7 +112,7 @@ describe('other mappers', () => {
 
 describe('client calls', () => {
   it('listTaskRows sends the filters', async () => {
-    fetchMock.mockResolvedValueOnce(json([{ id: 't', status: 'running' }]))
+    fetchMock.mockResolvedValueOnce(json([{ id: 't', state: 'needs_input', kind: 'k', agent_id: 'a', tags: ['class:1A', 'subject:en'] }]))
     const rows = await makeClient().listTaskRows({ kind: 'k', tags: ['class:1A', 'subject:en'], agentId: 'a', state: 'needs_input', rootsOnly: true, limit: 5 })
     const url = new URL(fetchMock.mock.calls[0][0] as string)
     expect(url.pathname).toBe('/v1/tasks')
@@ -122,7 +122,7 @@ describe('client calls', () => {
     expect(url.searchParams.get('state')).toBe('needs_input')
     expect(url.searchParams.get('roots_only')).toBe('true')
     expect(url.searchParams.get('limit')).toBe('5')
-    expect(rows[0].state).toBe('working')
+    expect(rows[0].state).toBe('needs_input')
   })
 
   it('getTaskDetail joins the row and the run tree', async () => {
@@ -181,6 +181,21 @@ describe('client calls', () => {
       { id: '7', type: 'task.changed', taskId: 't1', data: { task_id: 't1' } },
       { type: 'question.opened', taskId: 't2', callId: 'c', data: { task_id: 't2', call_id: 'c' } },
     ])
+  })
+
+  it('subscribeEvents handles CR line ends and drops a cut-off event', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('data: {"type":"task.created","task_id":"a"}\r\rdata: {"type":"task.changed","task_id":"b"}', { status: 200 }))
+    const seen: Array<{ taskId?: string }> = []
+    const onOpen = vi.fn()
+    await makeClient().subscribeEvents((e) => seen.push(e), { onOpen })
+    expect(seen.map((e) => e.taskId)).toEqual(['a'])
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('listTaskRows filters what an older server ignores', async () => {
+    fetchMock.mockResolvedValueOnce(json([{ id: 'r', status: 'input_required' }, { id: 'c', parent_task_id: 'r', status: 'input_required' }, { id: 'x', status: 'running' }]))
+    const rows = await makeClient().listTaskRows({ rootsOnly: true, state: 'needs_input' })
+    expect(rows.map((r) => r.id)).toEqual(['r'])
   })
 
   it('subscribeEvents resumes with Last-Event-ID', async () => {

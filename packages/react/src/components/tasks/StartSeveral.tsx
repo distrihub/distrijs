@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { NewTask, TaskInputProperty, TaskKind, TaskRow } from '@distri/core';
+import { uuidv4 } from '@distri/core';
 import { cn } from '@/lib/utils';
 import { useCreateTasks, useTaskKinds } from '../../tasks/useTasks';
 import { Chip, ErrorLine, PartRoot, buttonClass, inputClass } from './parts';
@@ -29,7 +30,8 @@ export interface StartSeveralProps {
 
 type KeyedLine = StartLine & { key: string };
 let lineSeq = 0;
-const keyed = (l: StartLine): KeyedLine => ({ ...l, key: `l${++lineSeq}` });
+/** A line's key is also its `clientRef`: the same on a retry of that line, new for a new line. */
+const keyed = (l: StartLine): KeyedLine => ({ ...l, key: `${uuidv4()}-${++lineSeq}` });
 
 const PROMPT: Record<string, TaskInputProperty> = {
   prompt: { type: 'string', title: 'What should it do?', format: 'textarea' },
@@ -108,11 +110,11 @@ export function StartSeveral({
   const start = async () => {
     setTried(true);
     if (!valid) return;
-    const batch: NewTask[] = lines.map((l, i) => ({
+    const batch: NewTask[] = lines.map((l) => ({
       kind: l.kind,
       inputs: l.inputs,
       tags: l.tags,
-      clientRef: `line-${i + 1}`,
+      clientRef: l.key,
     }));
     try {
       const rows = await createTasks(batch);

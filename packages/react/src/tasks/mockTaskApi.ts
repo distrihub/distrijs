@@ -291,8 +291,9 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
           listeners.delete(onEvent);
           resolve();
         };
-        if (opts?.signal?.aborted) stop();
+        if (opts?.signal?.aborted) return stop();
         opts?.signal?.addEventListener('abort', stop, { once: true });
+        opts?.onOpen?.();
       }),
     mock: {
       all: () => [...tasks.values()],

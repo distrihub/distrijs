@@ -97,7 +97,7 @@ export function TaskPage({ taskId, onOpenTask, onBack, renderThread, kinds: kind
             <div className="mb-1 text-xs text-wait">
               <b>The server asks</b>, at {shortTime(task.question.askedAt)}
             </div>
-            <AskCard question={task.question} onAnswer={answer} />
+            <AskCard key={task.question.callId} question={task.question} onAnswer={answer} />
             <p className="mt-1 text-[11px] text-muted-foreground">
               The answer goes to the server and the task carries on, whether this page stays open or not.
             </p>

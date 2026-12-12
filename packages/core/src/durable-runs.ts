@@ -312,6 +312,8 @@ export type TaskEventType = 'task.created' | 'task.changed' | 'question.opened' 
 export interface TaskEvent {
   /** The stream cursor (SSE `id:`); resumes the stream with `Last-Event-ID`. */
   id?: string;
+  /** The changed task's parent, when the server sends it (a new smaller task). */
+  parentTaskId?: string;
   type: TaskEventType | (string & NonNullable<unknown>);
   taskId?: string;
   callId?: string;
@@ -409,7 +411,8 @@ export function questionFromWire(raw: unknown, taskIdFallback?: string): Questio
     taskId,
     kind,
     ...(str(pick(src, 'thread_id', 'threadId')) ? { threadId: str(pick(src, 'thread_id', 'threadId'))! } : {}),
-    askedAt: wireTimeToIso(pick(src, 'asked_at', 'askedAt', 'created_at', 'createdAt')) ?? new Date(0).toISOString(),
+    // A pending call carries no time; "now" (when it was read) beats 1970.
+    askedAt: wireTimeToIso(pick(src, 'asked_at', 'askedAt', 'created_at', 'createdAt')) ?? new Date().toISOString(),
   };
   const question = str(pick(src, 'question'));
   if (question) q.question = question;
@@ -568,6 +571,8 @@ export function taskEventFromWire(raw: unknown, sseEvent?: string, sseId?: strin
   if (id) ev.id = id;
   const taskId = str(pick(o, 'task_id', 'taskId')) ?? str(pick(inner, 'task_id', 'taskId'));
   if (taskId) ev.taskId = taskId;
+  const parentTaskId = str(pick(o, 'parent_task_id', 'parentTaskId')) ?? str(pick(inner, 'parent_task_id', 'parentTaskId'));
+  if (parentTaskId) ev.parentTaskId = parentTaskId;
   const callId = str(pick(o, 'call_id', 'callId')) ?? str(pick(inner, 'call_id', 'callId'));
   if (callId) ev.callId = callId;
   return ev;

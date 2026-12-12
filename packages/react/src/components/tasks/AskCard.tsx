@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Question, QuestionAnswer } from '@distri/core';
+import { ToolCallClosedError, type Question, type QuestionAnswer } from '@distri/core';
 import { cn } from '@/lib/utils';
 import { useTaskApi } from '../../tasks/TaskApiContext';
 import { ErrorLine, buttonClass, inputClass, shortTime } from './parts';
@@ -38,6 +38,7 @@ export function AskCard({ question, onAnswer, onAnswered, taskTitle, onOpenTask,
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [answered, setAnswered] = useState<QuestionAnswer | null>(null);
+  const [closed, setClosed] = useState(false);
 
   const send = async (a: QuestionAnswer) => {
     setSending(true);
@@ -49,6 +50,11 @@ export function AskCard({ question, onAnswer, onAnswered, taskTitle, onOpenTask,
       setAnswered(a);
       onAnswered?.(question.callId, a);
     } catch (e) {
+      if (e instanceof ToolCallClosedError) {
+        // Someone answered it first (another screen, a member for her).
+        setClosed(true);
+        return;
+      }
       setError(e instanceof Error ? e : new Error('Could not send the answer'));
     } finally {
       setSending(false);
@@ -89,6 +95,8 @@ export function AskCard({ question, onAnswer, onAnswered, taskTitle, onOpenTask,
 
       {answered ? (
         <div className="mt-2 text-xs text-run">Answered: {answerWords(answered)}</div>
+      ) : closed ? (
+        <div className="mt-2 text-xs text-muted-foreground">Already answered elsewhere.</div>
       ) : (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-1.5">
