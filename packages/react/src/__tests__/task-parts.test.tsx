@@ -125,6 +125,29 @@ describe('review fixes', () => {
   })
 })
 
+describe('cancel and try again', () => {
+  it('useTask.cancel stops the task and the ones under it', async () => {
+    const { api, wrapper } = setup()
+    const { result } = renderHook(() => useTask('task-41'), { wrapper })
+    await waitFor(() => expect(result.current.task?.childTasks).toHaveLength(3))
+    await act(() => result.current.cancel())
+    expect(result.current.task?.state).toBe('canceled')
+    expect(api.mock.all().find((t) => t.id === 'task-41-3')?.state).toBe('canceled')
+    expect(api.mock.all().find((t) => t.id === 'task-41-1')?.state).toBe('done')
+  })
+
+  it('TaskPage starts a failed task again with its inputs', async () => {
+    const { api, wrapper } = setup()
+    const onRetried = vi.fn()
+    const [first] = await api.createTasks([{ kind: 'create_lessons', inputs: { topic: 'Endings', class: '1A' } }])
+    act(() => api.mock.update(first.id, { state: 'failed', error: 'boom' }))
+    render(<TaskPage taskId={first.id} kinds={demoKinds} onRetried={onRetried} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(onRetried).toHaveBeenCalledTimes(1))
+    expect(onRetried.mock.calls[0][0]).toMatchObject({ title: 'Endings', kind: 'create_lessons' })
+  })
+})
+
 describe('TaskEventHub', () => {
   it('polls while the stream cannot open, and goes live when it does', async () => {
     vi.useFakeTimers()

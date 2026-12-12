@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import type { TaskKind, TaskRow } from '@distri/core';
 import { cn } from '@/lib/utils';
-import { useTask, useTaskKinds } from '../../tasks/useTasks';
+import { useState } from 'react';
+import { isTaskRowStateTerminal } from '@distri/core';
+import { useCreateTasks, useTask, useTaskKinds } from '../../tasks/useTasks';
 import { AskCard } from './AskCard';
 import { TaskLine } from './TaskList';
 import {
@@ -25,6 +27,10 @@ export interface TaskPageProps {
   /** Draws a thread under the task (e.g. distri's chat). Without it, the thread id is shown. */
   renderThread?: (threadId: string, task: TaskRow) => ReactNode;
   kinds?: TaskKind[];
+  /** Called with the new task after "Try again" (a failed task started again with its inputs). */
+  onRetried?: (task: TaskRow) => void;
+  /** Show Cancel and Try again. Default true. */
+  actions?: boolean;
   className?: string;
 }
 
@@ -48,8 +54,20 @@ function Card({ title, children, className }: { title: ReactNode; children: Reac
  * question the server is asking, answered right there; what it made (files
  * and what it saved into the product); the smaller tasks under it; facts.
  */
-export function TaskPage({ taskId, onOpenTask, onBack, renderThread, kinds: kindsProp, className }: TaskPageProps) {
-  const { task, loading, error, refetch, answer } = useTask(taskId);
+export function TaskPage({
+  taskId,
+  onOpenTask,
+  onBack,
+  renderThread,
+  kinds: kindsProp,
+  onRetried,
+  actions = true,
+  className,
+}: TaskPageProps) {
+  const { task, loading, error, refetch, answer, cancel } = useTask(taskId);
+  const { createTask, creating } = useCreateTasks();
+  const [actionError, setActionError] = useState<Error | null>(null);
+  const [canceling, setCanceling] = useState(false);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
   const kinds = kindsProp ?? loadedKinds;
 
@@ -91,6 +109,49 @@ export function TaskPage({ taskId, onOpenTask, onBack, renderThread, kinds: kind
           </div>
         </div>
         <ErrorLine error={error} onRetry={() => void refetch()} />
+        {actions && (
+          <div className="flex flex-wrap gap-2">
+            {!isTaskRowStateTerminal(task.state) && (
+              <button
+                type="button"
+                disabled={canceling}
+                className={buttonClass.secondary}
+                onClick={async () => {
+                  setCanceling(true);
+                  setActionError(null);
+                  try {
+                    await cancel();
+                  } catch (e) {
+                    setActionError(e instanceof Error ? e : new Error('Could not cancel'));
+                  } finally {
+                    setCanceling(false);
+                  }
+                }}
+              >
+                {canceling ? 'Canceling…' : task.childTasks.length ? 'Cancel it and the tasks under it' : 'Cancel'}
+              </button>
+            )}
+            {(task.state === 'failed' || task.state === 'canceled') && task.kind && task.inputs && (
+              <button
+                type="button"
+                disabled={creating}
+                className={buttonClass.primary}
+                onClick={async () => {
+                  setActionError(null);
+                  try {
+                    const again = await createTask({ kind: task.kind!, title: task.title || undefined, inputs: task.inputs!, tags: task.tags });
+                    onRetried?.(again);
+                  } catch (e) {
+                    setActionError(e instanceof Error ? e : new Error('Could not start it again'));
+                  }
+                }}
+              >
+                {creating ? 'Starting…' : 'Try again'}
+              </button>
+            )}
+          </div>
+        )}
+        <ErrorLine error={actionError} />
 
         {task.question && (
           <div>

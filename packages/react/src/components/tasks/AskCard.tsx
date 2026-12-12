@@ -53,6 +53,7 @@ export function AskCard({ question, onAnswer, onAnswered, taskTitle, onOpenTask,
       if (e instanceof ToolCallClosedError) {
         // Someone answered it first (another screen, a member for her).
         setClosed(true);
+        onAnswered?.(question.callId, a);
         return;
       }
       setError(e instanceof Error ? e : new Error('Could not send the answer'));

@@ -116,11 +116,15 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const answers: Array<{ callId: string; answer: QuestionAnswer }> = [];
   const resumes = new Map<string, () => void>();
+  /** Canceled tasks: their scripts stop. */
+  const stopped = new Set<string>();
+  const inputsOf = new Map<string, Record<string, unknown>>();
 
   const emit = (e: TaskEvent) => listeners.forEach((l) => l(e));
-  const later = (ms: number, fn: () => void) => {
+  const later = (ms: number, fn: () => void, taskId?: string) => {
     const t = setTimeout(() => {
       timers.delete(t);
+      if (taskId && stopped.has(taskId)) return;
       fn();
     }, ms * speed);
     timers.add(t);
@@ -182,19 +186,19 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
 
   const script = (id: string, asks: boolean) => {
     if (!simulate) return;
-    later(800, () => update(id, { state: 'working', step: 'Planning the lesson' }));
-    later(2000, () => update(id, { step: 'Writing pages 1 and 2' }));
+    later(800, () => update(id, { state: 'working', step: 'Planning the lesson' }), id);
+    later(2000, () => update(id, { step: 'Writing pages 1 and 2' }), id);
     const q = asks ? options.ask?.[tasks.get(id)?.kind ?? ''] : undefined;
     if (q) {
       later(3500, () => {
         ask(id, q);
         resumes.set(id, () => {
           update(id, { state: 'working', step: 'Writing page 3' });
-          later(2500, () => finish(id));
+          later(2500, () => finish(id), id);
         });
-      });
+      }, id);
     } else {
-      later(5000, () => finish(id));
+      later(5000, () => finish(id), id);
     }
   };
 
@@ -222,6 +226,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
       state: 'queued',
     });
     tasks.set(id, row);
+    inputsOf.set(id, inputs);
     emit({ type: 'task.created', taskId: id });
     script(id, first);
     return row;
@@ -250,9 +255,23 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
       guard((): TaskDetail => {
         const t = tasks.get(id);
         if (!t) throw Object.assign(new Error(`Task not found: ${id}`), { status: 404 });
-        return { ...withCounts(t), childTasks: childrenOf(id).map(withCounts) };
+        const inputs = inputsOf.get(id);
+        return { ...withCounts(t), childTasks: childrenOf(id).map(withCounts), ...(inputs ? { inputs } : {}) };
       }),
     createTask: (t: NewTask) => guard(() => start(t, true)),
+    cancelTaskById: (id: string) =>
+      guard(() => {
+        const t = tasks.get(id);
+        if (!t) throw Object.assign(new Error(`Task not found: ${id}`), { status: 404 });
+        const stop = (x: TaskRow) => {
+          if (['done', 'failed', 'canceled'].includes(x.state)) return;
+          resumes.delete(x.id);
+          stopped.add(x.id);
+          update(x.id, { state: 'canceled', step: null, question: null });
+          childrenOf(x.id).forEach(stop);
+        };
+        stop(t);
+      }),
     createTasks: (list: NewTask[]) =>
       guard(() => {
         // All or none: check every line first.

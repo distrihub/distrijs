@@ -13,6 +13,7 @@ export type TaskApi = Pick<
   | 'getTaskDetail'
   | 'createTask'
   | 'createTasks'
+  | 'cancelTaskById'
   | 'getTaskCounts'
   | 'listTaskKinds'
   | 'listQuestions'

@@ -237,6 +237,8 @@ export interface TaskRow {
 /** `useTask(id)`: the row plus its smaller tasks. */
 export interface TaskDetail extends TaskRow {
   childTasks: TaskRow[];
+  /** What it was started with (kind form values), for "Try again". */
+  inputs?: Record<string, unknown>;
 }
 
 /** One kind a person may start (`GET /v1/task-kinds`; already filtered by access). */

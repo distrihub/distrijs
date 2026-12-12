@@ -105,6 +105,9 @@ export class TaskEventHub {
         },
         () => {
           if (abort.signal.aborted || this.listeners.size === 0) return;
+          // A cross-origin server that does not allow Last-Event-ID fails the
+          // preflight: reopen without it (the catch-up refetch covers the gap).
+          this.lastEventId = undefined;
           this.startPolling();
           this.retryTimer = setTimeout(() => this.open(), this.options.retryMs);
         },

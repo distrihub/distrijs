@@ -163,7 +163,7 @@ export function TaskList({
         {loading && tasks.length === 0 ? (
           <div className="p-4 text-xs text-muted-foreground">Loading…</div>
         ) : shown.length === 0 ? (
-          <div className="p-4 text-xs text-muted-foreground">{emptyText}</div>
+          <div className="p-4 text-xs text-muted-foreground">{error ? 'Tasks could not be loaded.' : emptyText}</div>
         ) : (
           shown.map((t) => (
             <TaskLine

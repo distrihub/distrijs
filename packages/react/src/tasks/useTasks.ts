@@ -116,6 +116,8 @@ export interface UseTaskResult extends Loadable {
   live: TaskLiveMode;
   /** Answer this task's (or a smaller task's) question; refetches after. */
   answer: (callId: string, answer: QuestionAnswer) => Promise<void>;
+  /** Stop the task and the smaller tasks under it; refetches after. */
+  cancel: () => Promise<void>;
 }
 
 const FILE_LINK_REFRESH_MS = 10 * 60_000;
@@ -154,7 +156,13 @@ export function useTask(taskId: string | null | undefined, options: TaskLiveOpti
     },
     [api, refetch, setData],
   );
-  return { task: data, loading, error, refetch, live, answer };
+  const cancel = useCallback(async () => {
+    if (!api) throw new Error('Distri client not ready');
+    if (!taskId) return;
+    await api.cancelTaskById(taskId);
+    await refetch();
+  }, [api, taskId, refetch]);
+  return { task: data, loading, error, refetch, live, answer, cancel };
 }
 
 // ----- useCreateTasks -----

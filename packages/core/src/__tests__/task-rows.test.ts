@@ -198,6 +198,18 @@ describe('client calls', () => {
     expect(rows.map((r) => r.id)).toEqual(['r'])
   })
 
+  it('cancelTaskById posts to /tasks/{id}/cancel; getTaskDetail keeps inputs', async () => {
+    fetchMock.mockResolvedValueOnce(json({ ok: true }))
+    await makeClient().cancelTaskById('t 1')
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/tasks/t%201/cancel`)
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+    fetchMock.mockImplementation(async (u: string) =>
+      u.endsWith('/tasks/t2') ? json({ id: 't2', state: 'failed', created_at: 1_700_000_000_000, inputs: { topic: 'x' } }) : json({}, 404))
+    const d = await makeClient().getTaskDetail('t2')
+    expect(d.inputs).toEqual({ topic: 'x' })
+    expect(d.createdAt).toBe(new Date(1_700_000_000_000).toISOString())
+  })
+
   it('subscribeEvents resumes with Last-Event-ID', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
     await makeClient().subscribeEvents(() => undefined, { lastEventId: '41' })

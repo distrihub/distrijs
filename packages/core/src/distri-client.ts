@@ -2217,7 +2217,21 @@ export class DistriClient {
       const open = calls.find((c) => isQuestionCall(c) && c.status === 'pending');
       row.question = open ? questionFromWire(open, taskId) : null;
     }
-    return { ...row, childTasks };
+    const inputs = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown }).inputs : undefined;
+    return {
+      ...row,
+      childTasks,
+      ...(inputs && typeof inputs === 'object' && !Array.isArray(inputs) ? { inputs: inputs as Record<string, unknown> } : {}),
+    };
+  }
+
+  /**
+   * `POST /v1/tasks/{id}/cancel`: stop a task and the smaller tasks under it.
+   * Canceling a finished task is a no-op on the server. (Named apart from
+   * the A2A {@link cancelTask}(agentId, taskId).)
+   */
+  async cancelTaskById(taskId: string): Promise<void> {
+    await this.sendJson(`/tasks/${encodeURIComponent(taskId)}/cancel`, {}, `cancel task ${taskId}`);
   }
 
   /** `POST /v1/tasks`: start one task by kind (or agent). */
