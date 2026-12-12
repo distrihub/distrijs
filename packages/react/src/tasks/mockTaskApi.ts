@@ -92,7 +92,8 @@ export function mockTaskRow(partial: Partial<TaskRow> & { id: string }): TaskRow
 }
 
 function matches(t: TaskRow, q: TaskListQuery, me: TaskStartedBy): boolean {
-  if (q.startedOnly && !t.startedBy) return false;
+  // As the server: a task with a kind or a starter.
+  if (q.startedOnly && !t.startedBy && !t.kind) return false;
   if (q.startedBy && t.startedBy?.id !== (q.startedBy === 'me' ? me.id : q.startedBy)) return false;
   if (q.rootsOnly && t.parentTaskId) return false;
   if (q.parentTaskId && t.parentTaskId !== q.parentTaskId) return false;

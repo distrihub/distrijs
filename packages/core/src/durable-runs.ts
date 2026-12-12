@@ -311,8 +311,8 @@ export interface TaskListQuery {
   /** `'me'` (the caller in the token: Mine) or a starter's id ("For <end user>"). Absent: everyone the caller may see. */
   startedBy?: 'me' | (string & NonNullable<unknown>);
   /**
-   * Only tasks someone started (`POST /v1/tasks`, from a screen or a
-   * product), not every run an agent or a chat made. Filtered by the server.
+   * Only tasks someone started: those with a kind or a starter, not every
+   * run an agent or a chat made. Filtered by the server.
    */
   startedOnly?: boolean;
   state?: TaskRowState;
