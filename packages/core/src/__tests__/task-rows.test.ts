@@ -95,8 +95,9 @@ describe('startedBy', () => {
     expect(taskRowFromWire({ id: 'a', started_by: 'end_user:eu2' }).startedBy).toEqual({ kind: 'end_user', id: 'eu2' })
     expect(taskRowFromWire({ id: 'a' }).startedBy).toBeNull()
     fetchMock.mockResolvedValueOnce(json([{ id: 'x', started_by: { kind: 'member', id: 'm1' } }, { id: 'y', started_by: { kind: 'member', id: 'm2' } }]))
-    const rows = await makeClient().listTaskRows({ startedBy: 'm1' })
+    const rows = await makeClient().listTaskRows({ startedBy: 'm1', startedOnly: true })
     expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get('started_by')).toBe('m1')
+    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get('started_only')).toBe('true')
     expect(rows.map((r) => r.id)).toEqual(['x'])
   })
 })
@@ -134,6 +135,7 @@ describe('client calls', () => {
     expect(url.searchParams.get('state')).toBe('needs_input')
     expect(url.searchParams.get('roots_only')).toBe('true')
     expect(url.searchParams.get('limit')).toBe('5')
+    expect(url.searchParams.get('started_only')).toBeNull()
     expect(rows[0].state).toBe('needs_input')
   })
 

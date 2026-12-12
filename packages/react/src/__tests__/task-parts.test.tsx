@@ -137,6 +137,18 @@ describe('started by', () => {
   })
 })
 
+describe('started only', () => {
+  it('TaskList lists started tasks by default; All activity shows the rest', async () => {
+    const { api, wrapper } = setup()
+    act(() => api.mock.update('task-46', { startedBy: null }))
+    render(<TaskList initialShow="all" kinds={demoKinds} />, { wrapper })
+    await screen.findByText('Counter-arguments · Sec 1 English')
+    expect(screen.queryByText('How did 1A do on comprehension this term?')).toBeNull()
+    fireEvent.click(screen.getByLabelText('All activity'))
+    await screen.findByText('How did 1A do on comprehension this term?')
+  })
+})
+
 describe('cancel and try again', () => {
   it('useTask.cancel stops the task and the ones under it', async () => {
     const { api, wrapper } = setup()

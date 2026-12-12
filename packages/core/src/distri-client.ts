@@ -2148,6 +2148,7 @@ export class DistriClient {
     for (const tag of query.tags ?? []) sp.append('tag', tag);
     if (query.agentId) sp.set('agent_id', query.agentId);
     if (query.startedBy) sp.set('started_by', query.startedBy);
+    if (query.startedOnly) sp.set('started_only', 'true');
     if (query.state) sp.set('state', taskRowStateToWire(query.state));
     if (query.rootsOnly) sp.set('roots_only', 'true');
     if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);

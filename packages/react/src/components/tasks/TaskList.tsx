@@ -40,6 +40,11 @@ export interface TaskListProps {
   showStartedBy?: boolean;
   /** Start on Mine (with `showStartedBy`). Default false: Everyone. */
   initialMine?: boolean;
+  /**
+   * List only tasks someone started (`startedOnly`), with an "All activity"
+   * toggle that also shows the runs agents and chats made. Default true.
+   */
+  startedOnly?: boolean;
   /** Override the kinds used for kind titles (default: `useTaskKinds`). */
   kinds?: TaskKind[];
   emptyText?: ReactNode;
@@ -61,6 +66,7 @@ export function TaskList({
   answerInline = true,
   showStartedBy = false,
   initialMine = false,
+  startedOnly: startedOnlyDefault = true,
   kinds: kindsProp,
   emptyText = 'No tasks yet.',
   className,
@@ -69,14 +75,16 @@ export function TaskList({
   const [kind, setKind] = useState<string>('');
   const [tags, setTags] = useState<string[]>([]);
   const [mine, setMine] = useState(initialMine);
+  const [allActivity, setAllActivity] = useState(!startedOnlyDefault);
   const serverQuery = useMemo<TaskListQuery>(
     () => ({
       ...query,
       ...(kind ? { kind } : {}),
       ...(tags.length ? { tags: [...(query?.tags ?? []), ...tags] } : {}),
       ...(showStartedBy && mine ? { startedBy: 'me' as const } : {}),
+      ...(!allActivity && query?.startedOnly === undefined ? { startedOnly: true } : {}),
     }),
-    [query, kind, tags, showStartedBy, mine],
+    [query, kind, tags, showStartedBy, mine, allActivity],
   );
   const { tasks, loading, error, refetch, live } = useTasks(serverQuery);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
@@ -169,6 +177,10 @@ export function TaskList({
               <Chip>{t} ×</Chip>
             </button>
           ))}
+          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input type="checkbox" checked={allActivity} onChange={(e) => setAllActivity(e.target.checked)} />
+            All activity
+          </label>
           <span className="flex-1" />
           {onStart && (
             <button type="button" onClick={onStart} className={buttonClass.primary}>
