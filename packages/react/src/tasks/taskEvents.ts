@@ -28,6 +28,8 @@ export class TaskEventHub {
   private pollTimer?: ReturnType<typeof setInterval>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   mode: TaskLiveMode = 'connecting';
+  /** The last stream cursor seen; a reopened stream resumes after it. */
+  private lastEventId?: string;
 
   constructor(
     private readonly api: TaskApi,
@@ -78,9 +80,10 @@ export class TaskEventHub {
             this.stopPolling();
             this.setMode('live');
           }
+          if (ev.id) this.lastEventId = ev.id;
           this.emit(ev);
         },
-        { signal: abort.signal },
+        { signal: abort.signal, lastEventId: this.lastEventId },
       )
       .then(
         () => {

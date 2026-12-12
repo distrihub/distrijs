@@ -163,6 +163,8 @@ export interface Question {
   /** The pending call id; what `answer(callId, …)` takes. */
   callId: string;
   taskId: string;
+  /** The thread the asking task runs on, when the server sends it. */
+  threadId?: string;
   kind: QuestionKind;
   question?: string;
   choices?: string[];
@@ -175,7 +177,7 @@ export interface Question {
 }
 
 /** One answer: free text, one of the choices, or an approval verdict. */
-export type QuestionAnswer = { text: string } | { choice: string } | { approved: boolean };
+export type QuestionAnswer = { text: string } | { choice: string } | { approved: boolean; text?: string };
 
 /** A file an agent saved on a task; `url` is signed and lasts 15 minutes. */
 export interface TaskFile {
@@ -308,6 +310,8 @@ export interface TaskListQuery {
 export type TaskEventType = 'task.created' | 'task.changed' | 'question.opened' | 'question.answered';
 
 export interface TaskEvent {
+  /** The stream cursor (SSE `id:`); resumes the stream with `Last-Event-ID`. */
+  id?: string;
   type: TaskEventType | (string & NonNullable<unknown>);
   taskId?: string;
   callId?: string;
@@ -404,6 +408,7 @@ export function questionFromWire(raw: unknown, taskIdFallback?: string): Questio
     callId,
     taskId,
     kind,
+    ...(str(pick(src, 'thread_id', 'threadId')) ? { threadId: str(pick(src, 'thread_id', 'threadId'))! } : {}),
     askedAt: wireTimeToIso(pick(src, 'asked_at', 'askedAt', 'created_at', 'createdAt')) ?? new Date(0).toISOString(),
   };
   const question = str(pick(src, 'question'));
@@ -552,13 +557,15 @@ export function taskCountsFromWire(raw: unknown): TaskCounts {
   };
 }
 
-export function taskEventFromWire(raw: unknown, sseEvent?: string): TaskEvent | null {
-  if (!raw || typeof raw !== 'object') return sseEvent ? { type: sseEvent } : null;
+export function taskEventFromWire(raw: unknown, sseEvent?: string, sseId?: string): TaskEvent | null {
+  if (!raw || typeof raw !== 'object') return sseEvent ? { type: sseEvent, ...(sseId ? { id: sseId } : {}) } : null;
   const o = raw as Wire;
   const type = str(pick(o, 'type', 'event')) ?? sseEvent;
   if (!type) return null;
   const inner = (o.data && typeof o.data === 'object' ? (o.data as Wire) : {}) as Wire;
   const ev: TaskEvent = { type, data: o.data ?? raw };
+  const id = sseId ?? str(pick(o, 'id'));
+  if (id) ev.id = id;
   const taskId = str(pick(o, 'task_id', 'taskId')) ?? str(pick(inner, 'task_id', 'taskId'));
   if (taskId) ev.taskId = taskId;
   const callId = str(pick(o, 'call_id', 'callId')) ?? str(pick(inner, 'call_id', 'callId'));
@@ -579,7 +586,7 @@ export function newTaskToWire(task: NewTask): Record<string, unknown> {
 
 /** `QuestionAnswer` → the wire body of `POST /v1/pending-calls/{id}/answer`. */
 export function questionAnswerToWire(answer: QuestionAnswer): Record<string, unknown> {
-  if ('approved' in answer) return { approved: answer.approved };
+  if ('approved' in answer) return answer.text ? { approved: answer.approved, text: answer.text } : { approved: answer.approved };
   if ('choice' in answer) return { choice: answer.choice };
   return { text: answer.text };
 }

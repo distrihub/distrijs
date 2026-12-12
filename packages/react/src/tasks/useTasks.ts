@@ -107,6 +107,8 @@ export interface UseTaskResult extends Loadable {
   answer: (callId: string, answer: QuestionAnswer) => Promise<void>;
 }
 
+const FILE_LINK_REFRESH_MS = 10 * 60_000;
+
 /** One task with its smaller tasks, live. `null` id loads nothing. */
 export function useTask(taskId: string | null | undefined, options: TaskLiveOptions = {}): UseTaskResult {
   const { data, setData, loading, error, refetch, api } = useLoad<TaskDetail | null>(
@@ -123,6 +125,13 @@ export function useTask(taskId: string | null | undefined, options: TaskLiveOpti
     enabled: !!taskId,
     filter: (ev) => !ev.taskId || related.current.has(ev.taskId),
   });
+  // File links are signed for 15 minutes: refresh the task before they lapse.
+  const hasFiles = (data?.files.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasFiles) return;
+    const t = setInterval(() => void refetch(), FILE_LINK_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [hasFiles, refetch]);
   const answer = useCallback(
     async (callId: string, a: QuestionAnswer) => {
       if (!api) throw new Error('Distri client not ready');

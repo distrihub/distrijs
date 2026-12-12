@@ -2173,11 +2173,17 @@ export class DistriClient {
    */
   async getTaskDetail(taskId: string): Promise<TaskDetail> {
     const id = encodeURIComponent(taskId);
-    const [rowRaw, runRaw] = await Promise.all([
+    const [rowRaw, runRaw, filesRaw] = await Promise.all([
       this.getJson(`/tasks/${id}`, `fetch task ${taskId}`),
       this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined),
+      // Signed links (15 min) are made only here, not on list rows.
+      this.getJson(`/tasks/${id}/files`, `list files of ${taskId}`).catch(() => undefined),
     ]);
     const row = taskRowFromWire(rowRaw);
+    if (row.files.length === 0 && filesRaw) {
+      const files = Array.isArray(filesRaw) ? filesRaw : (filesRaw as { files?: unknown })?.files;
+      row.files = taskRowFromWire({ files }).files;
+    }
     let childTasks: TaskRow[];
     if (runRaw && typeof runRaw === 'object') {
       childTasks = childTasksFromRun(runRaw);
@@ -2260,10 +2266,16 @@ export class DistriClient {
    * resolves when the server closes the stream or `signal` aborts, and
    * rejects when the stream cannot be opened (the hooks then poll).
    */
-  async subscribeEvents(onEvent: (event: TaskEvent) => void, options?: { signal?: AbortSignal }): Promise<void> {
+  async subscribeEvents(
+    onEvent: (event: TaskEvent) => void,
+    options?: { signal?: AbortSignal; lastEventId?: string },
+  ): Promise<void> {
     const response = await this.fetch('/events', {
       method: 'GET',
-      headers: { Accept: 'text/event-stream' },
+      headers: {
+        Accept: 'text/event-stream',
+        ...(options?.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),
+      },
       signal: options?.signal,
     });
     if (!response.ok || !response.body) {
@@ -2273,10 +2285,12 @@ export class DistriClient {
     const decoder = new TextDecoder();
     let buffer = '';
     let eventName: string | undefined;
+    let eventId: string | undefined;
     let data: string[] = [];
     const dispatch = () => {
       if (data.length === 0) {
         eventName = undefined;
+        eventId = undefined;
         return;
       }
       const text = data.join('\n');
@@ -2287,8 +2301,9 @@ export class DistriClient {
       } catch {
         parsed = undefined;
       }
-      const ev = taskEventFromWire(parsed, eventName);
+      const ev = taskEventFromWire(parsed, eventName, eventId);
       eventName = undefined;
+      eventId = undefined;
       if (ev) onEvent(ev);
     };
     try {
@@ -2303,6 +2318,7 @@ export class DistriClient {
           if (line === '') dispatch();
           else if (line.startsWith(':')) continue;
           else if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('id:')) eventId = line.slice(3).trim();
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
         }
       }

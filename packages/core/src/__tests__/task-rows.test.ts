@@ -173,13 +173,41 @@ describe('client calls', () => {
   })
 
   it('subscribeEvents parses SSE frames', async () => {
-    const body = 'event: task.changed\ndata: {"task_id":"t1"}\n\n: ping\n\ndata: {"type":"question.opened","data":{"task_id":"t2","call_id":"c"}}\n\n'
+    const body = 'id: 7\nevent: task.changed\ndata: {"task_id":"t1"}\n\n: ping\n\ndata: {"type":"question.opened","data":{"task_id":"t2","call_id":"c"}}\n\n'
     fetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
     const seen: unknown[] = []
     await makeClient().subscribeEvents((e) => seen.push(e))
     expect(seen).toEqual([
-      { type: 'task.changed', taskId: 't1', data: { task_id: 't1' } },
+      { id: '7', type: 'task.changed', taskId: 't1', data: { task_id: 't1' } },
       { type: 'question.opened', taskId: 't2', callId: 'c', data: { task_id: 't2', call_id: 'c' } },
     ])
+  })
+
+  it('subscribeEvents resumes with Last-Event-ID', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
+    await makeClient().subscribeEvents(() => undefined, { lastEventId: '41' })
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Last-Event-ID')).toBe('41')
+  })
+
+  it('getTaskDetail reads files from /tasks/{id}/files', async () => {
+    fetchMock.mockImplementation(async (u: string) => {
+      if (u.endsWith('/tasks/t1')) return json({ id: 't1', state: 'done', files: [] })
+      if (u.endsWith('/tasks/t1/files')) return json([{ name: 'a.mdx', size: 3, mime: 'text/markdown', url: 'https://r2/a' }])
+      if (u.endsWith('/runs/t1')) return json({ task_id: 't1', state: 'done', children: [] })
+      return json({}, 404)
+    })
+    const d = await makeClient().getTaskDetail('t1')
+    expect(d.files).toEqual([{ name: 'a.mdx', size: 3, mime: 'text/markdown', url: 'https://r2/a' }])
+  })
+
+  it('S2 shapes: a question pending call, a /questions row, approval with text', async () => {
+    expect(questionFromWire({ id: 'c', task_id: 't', kind: 'question', tool_name: 'ask_user', request: { tool_call_id: 'c', tool_name: 'ask_user', input: { question: 'Q?', choices: ['a'], allow_text: false } }, status: 'pending' }))
+      .toMatchObject({ callId: 'c', kind: 'ask_user', question: 'Q?', choices: ['a'], allowText: false })
+    fetchMock.mockResolvedValueOnce(json([{ call_id: 'c2', task_id: 't', thread_id: 'th', kind: 'approval', summary: 'S', asked_at: '2026-12-13T10:00:00Z' }]))
+    const qs = await makeClient().listQuestions()
+    expect(qs[0]).toMatchObject({ callId: 'c2', taskId: 't', threadId: 'th', kind: 'approval', summary: 'S' })
+    fetchMock.mockResolvedValueOnce(json({ id: 'c2', status: 'completed' }))
+    await makeClient().answerQuestion('c2', { approved: false, text: 'Not yet' })
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ approved: false, text: 'Not yet' })
   })
 })
