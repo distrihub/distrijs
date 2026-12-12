@@ -6,6 +6,9 @@ export * from './useAgentDefinitions';
 export * from './useThreads';
 export * from './useModels';
 export * from './useBackgroundTasks';
+// Phase 1: tasks, questions and live updates (hooks, mock API, ready-made parts)
+export * from './tasks';
+export * from './components/tasks';
 
 // Component exports
 export * from './components/Chat';
