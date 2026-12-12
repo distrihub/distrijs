@@ -89,7 +89,7 @@ export function TaskList({
   const { tasks, loading, error, refetch, live } = useTasks(serverQuery);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
   const kinds = kindsProp ?? loadedKinds;
-  const { counts } = useTaskCounts({ enabled: showCounts });
+  const { counts } = useTaskCounts({ enabled: showCounts, startedOnly: !!serverQuery.startedOnly });
 
   const shown = tasks.filter((t) =>
     show === 'needs_input' ? t.needsInput : show === 'open' ? !isTaskRowStateTerminal(t.state) || t.needsInput : true,

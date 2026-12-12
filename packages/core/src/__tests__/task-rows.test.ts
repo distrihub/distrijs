@@ -224,6 +224,12 @@ describe('client calls', () => {
     expect(d.createdAt).toBe(new Date(1_700_000_000_000).toISOString())
   })
 
+  it('getTaskCounts sends started_only', async () => {
+    fetchMock.mockResolvedValueOnce(json({ queued: 1, working: 0, needs_input: 0, done: 0, failed: 0, canceled: 0, total: 1 }))
+    expect((await makeClient().getTaskCounts({ startedOnly: true })).queued).toBe(1)
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/runs/counts?started_only=true`)
+  })
+
   it('subscribeEvents resumes with Last-Event-ID', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
     await makeClient().subscribeEvents(() => undefined, { lastEventId: '41' })

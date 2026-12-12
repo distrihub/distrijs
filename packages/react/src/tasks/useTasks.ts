@@ -227,11 +227,11 @@ export interface UseTaskCountsResult extends Loadable {
 }
 
 /** The caller's tasks by state, live (`GET /v1/runs/counts`). */
-export function useTaskCounts(options: UseTasksOptions = {}): UseTaskCountsResult {
-  const { enabled = true } = options;
+export function useTaskCounts(options: UseTasksOptions & { startedOnly?: boolean } = {}): UseTaskCountsResult {
+  const { enabled = true, startedOnly = false } = options;
   const { data, loading, error, refetch } = useLoad<TaskCounts>(
-    enabled ? (api) => api.getTaskCounts() : null,
-    'counts',
+    enabled ? (api) => api.getTaskCounts(startedOnly ? { startedOnly } : {}) : null,
+    `counts:${startedOnly}`,
     ZERO_COUNTS,
   );
   const live = useTaskLive(() => void refetch(), { ...options, enabled });

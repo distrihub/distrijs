@@ -2260,8 +2260,9 @@ export class DistriClient {
   }
 
   /** `GET /v1/runs/counts`: the caller's tasks by state. */
-  async getTaskCounts(): Promise<TaskCounts> {
-    return taskCountsFromWire(await this.getJson('/runs/counts', 'fetch task counts'));
+  async getTaskCounts(query: { startedOnly?: boolean } = {}): Promise<TaskCounts> {
+    const path = query.startedOnly ? '/runs/counts?started_only=true' : '/runs/counts';
+    return taskCountsFromWire(await this.getJson(path, 'fetch task counts'));
   }
 
   /** `GET /v1/questions`: open questions across the caller's tasks. */

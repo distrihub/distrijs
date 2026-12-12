@@ -242,10 +242,11 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
     return row;
   };
 
-  const counts = (): TaskCounts => {
+  const counts = (q: { startedOnly?: boolean } = {}): TaskCounts => {
     const c: TaskCounts = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0 };
     for (const t of tasks.values()) {
       if (t.parentTaskId) continue;
+      if (q.startedOnly && !t.startedBy && !t.kind) continue;
       if (t.state === 'needs_input') c.needsInput++;
       else c[t.state]++;
     }
@@ -289,7 +290,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
         if (bad >= 0) throw Object.assign(new Error(`Line ${bad + 1}: unknown kind`), { status: 400 });
         return list.map((t, i) => start(t, i === 0));
       }),
-    getTaskCounts: () => guard(counts),
+    getTaskCounts: (q?: { startedOnly?: boolean }) => guard(() => counts(q)),
     listTaskKinds: () => guard(() => kinds),
     listQuestions: () =>
       guard(() =>

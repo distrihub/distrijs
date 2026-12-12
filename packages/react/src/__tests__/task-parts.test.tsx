@@ -147,6 +147,15 @@ describe('started only', () => {
     fireEvent.click(screen.getByLabelText('All activity'))
     await screen.findByText('How did 1A do on comprehension this term?')
   })
+
+  it('useTaskCounts({ startedOnly }) counts only started tasks', async () => {
+    const { api, wrapper } = setup()
+    act(() => api.mock.update('task-46', { startedBy: null, kind: null }))
+    const { result } = renderHook(() => ({ all: useTaskCounts(), started: useTaskCounts({ startedOnly: true }) }), { wrapper })
+    await waitFor(() => expect(result.current.all.counts.queued).toBe(1))
+    await waitFor(() => expect(result.current.started.loading).toBe(false))
+    expect(result.current.started.counts.queued).toBe(0)
+  })
 })
 
 describe('cancel and try again', () => {
