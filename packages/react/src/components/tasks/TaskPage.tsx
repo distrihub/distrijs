@@ -16,6 +16,7 @@ import {
   shortTime,
   taskNumber,
   taskStateWord,
+  startedByLabel,
 } from './parts';
 
 export interface TaskPageProps {
@@ -230,6 +231,8 @@ export function TaskPage({
           <dd className="m-0">{kt ?? '—'}</dd>
           <dt className="text-muted-foreground">Agent</dt>
           <dd className="m-0">{task.agentId ?? '—'}</dd>
+          <dt className="text-muted-foreground">For</dt>
+          <dd className="m-0">{task.startedBy ? startedByLabel(task.startedBy) : '—'}</dd>
           <dt className="text-muted-foreground">State</dt>
           <dd className="m-0">{taskStateWord(task)}</dd>
           <dt className="text-muted-foreground">Started</dt>

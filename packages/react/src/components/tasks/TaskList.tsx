@@ -13,6 +13,7 @@ import {
   shortTime,
   taskNumber,
   taskStateWord,
+  startedByLabel,
 } from './parts';
 
 export type TaskListShow = 'needs_input' | 'open' | 'all';
@@ -32,6 +33,13 @@ export interface TaskListProps {
   showCounts?: boolean;
   /** Answer a row's question in the row. Default true. */
   answerInline?: boolean;
+  /**
+   * A Mine · Everyone segment (a member's console; an end user sees only
+   * their own anyway) and "For <who>" on each row. Default false.
+   */
+  showStartedBy?: boolean;
+  /** Start on Mine (with `showStartedBy`). Default false: Everyone. */
+  initialMine?: boolean;
   /** Override the kinds used for kind titles (default: `useTaskKinds`). */
   kinds?: TaskKind[];
   emptyText?: ReactNode;
@@ -51,6 +59,8 @@ export function TaskList({
   showFilters = true,
   showCounts = true,
   answerInline = true,
+  showStartedBy = false,
+  initialMine = false,
   kinds: kindsProp,
   emptyText = 'No tasks yet.',
   className,
@@ -58,9 +68,15 @@ export function TaskList({
   const [show, setShow] = useState<TaskListShow>(initialShow);
   const [kind, setKind] = useState<string>('');
   const [tags, setTags] = useState<string[]>([]);
+  const [mine, setMine] = useState(initialMine);
   const serverQuery = useMemo<TaskListQuery>(
-    () => ({ ...query, ...(kind ? { kind } : {}), ...(tags.length ? { tags: [...(query?.tags ?? []), ...tags] } : {}) }),
-    [query, kind, tags],
+    () => ({
+      ...query,
+      ...(kind ? { kind } : {}),
+      ...(tags.length ? { tags: [...(query?.tags ?? []), ...tags] } : {}),
+      ...(showStartedBy && mine ? { startedBy: 'me' as const } : {}),
+    }),
+    [query, kind, tags, showStartedBy, mine],
   );
   const { tasks, loading, error, refetch, live } = useTasks(serverQuery);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
@@ -100,6 +116,24 @@ export function TaskList({
             {seg('open', 'Open')}
             {seg('all', 'All')}
           </span>
+          {showStartedBy && (
+            <span className="inline-flex overflow-hidden rounded-md border border-border bg-muted p-0.5">
+              {[true, false].map((m) => (
+                <button
+                  key={String(m)}
+                  type="button"
+                  aria-pressed={mine === m}
+                  onClick={() => setMine(m)}
+                  className={cn(
+                    'px-2.5 py-1 text-xs',
+                    mine === m ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {m ? 'Mine' : 'Everyone'}
+                </button>
+              ))}
+            </span>
+          )}
           {kindOptions.length > 0 && (
             <select
               aria-label="Kind"
@@ -172,6 +206,7 @@ export function TaskList({
               kinds={kinds}
               onOpen={onOpenTask}
               answerInline={answerInline}
+              showStartedBy={showStartedBy}
               onAnswered={() => void refetch()}
             />
           ))
@@ -186,11 +221,13 @@ export interface TaskLineProps {
   kinds?: TaskKind[];
   onOpen?: (task: TaskRow) => void;
   answerInline?: boolean;
+  /** "For <who>" on the line. */
+  showStartedBy?: boolean;
   onAnswered?: (callId: string, answer: QuestionAnswer) => void;
 }
 
 /** One task line (also used for smaller tasks on the task page). */
-export function TaskLine({ task: t, kinds = [], onOpen, answerInline = false, onAnswered }: TaskLineProps) {
+export function TaskLine({ task: t, kinds = [], onOpen, answerInline = false, showStartedBy = false, onAnswered }: TaskLineProps) {
   const kt = kindTitle(t.kind, kinds);
   const open = onOpen ? () => onOpen(t) : undefined;
   return (
@@ -215,6 +252,9 @@ export function TaskLine({ task: t, kinds = [], onOpen, answerInline = false, on
               {tag}
             </Chip>
           ))}
+          {showStartedBy && t.startedBy && (
+            <span className="text-[11px] text-muted-foreground">· for {startedByLabel(t.startedBy)}</span>
+          )}
           {t.children.total > 0 && (
             <span className="text-[11px] text-muted-foreground">
               · {t.children.done}/{t.children.total} done

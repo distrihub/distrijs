@@ -82,7 +82,7 @@ export const List: Story = {
   render: () => (
     <WithMock options={{ ...seeded, simulate: false }}>
       <div className="max-w-3xl">
-        <TaskList initialShow="all" onOpenTask={() => undefined} onStart={() => undefined} />
+        <TaskList initialShow="all" showStartedBy onOpenTask={() => undefined} onStart={() => undefined} />
       </div>
     </WithMock>
   ),

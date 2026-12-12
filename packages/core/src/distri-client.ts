@@ -2147,6 +2147,7 @@ export class DistriClient {
     if (query.kind) sp.set('kind', query.kind);
     for (const tag of query.tags ?? []) sp.append('tag', tag);
     if (query.agentId) sp.set('agent_id', query.agentId);
+    if (query.startedBy) sp.set('started_by', query.startedBy);
     if (query.state) sp.set('state', taskRowStateToWire(query.state));
     if (query.rootsOnly) sp.set('roots_only', 'true');
     if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
@@ -2171,6 +2172,8 @@ export class DistriClient {
           (!query.state || t.state === query.state) &&
           (!query.kind || t.kind === query.kind) &&
           (!query.agentId || t.agentId === query.agentId) &&
+          // 'me' is known only to the server (the token).
+          (!query.startedBy || query.startedBy === 'me' || !t.startedBy || t.startedBy.id === query.startedBy) &&
           (query.tags ?? []).every((tag) => t.tags.includes(tag)),
       );
   }

@@ -125,6 +125,18 @@ describe('review fixes', () => {
   })
 })
 
+describe('started by', () => {
+  it('Mine · Everyone filters by startedBy and rows say who for', async () => {
+    const { wrapper } = setup({ me: { kind: 'member', id: 'm-jun', label: 'jun@heyzippy.io' } })
+    render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })
+    await screen.findByText('Counter-arguments · Sec 1 English')
+    expect(screen.getAllByText('· for Ms Tan · end user').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    await waitFor(() => expect(screen.queryByText('Counter-arguments · Sec 1 English')).toBeNull())
+    expect(screen.getByText('How did 1A do on comprehension this term?')).toBeTruthy()
+  })
+})
+
 describe('cancel and try again', () => {
   it('useTask.cancel stops the task and the ones under it', async () => {
     const { api, wrapper } = setup()

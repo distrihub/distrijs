@@ -89,6 +89,18 @@ describe('taskRowFromWire', () => {
   })
 })
 
+describe('startedBy', () => {
+  it('reads an object or a prefixed string; sends started_by', async () => {
+    expect(taskRowFromWire({ id: 'a', started_by: { kind: 'end_user', id: 'eu1', label: 'Ms Tan' } }).startedBy).toEqual({ kind: 'end_user', id: 'eu1', label: 'Ms Tan' })
+    expect(taskRowFromWire({ id: 'a', started_by: 'end_user:eu2' }).startedBy).toEqual({ kind: 'end_user', id: 'eu2' })
+    expect(taskRowFromWire({ id: 'a' }).startedBy).toBeNull()
+    fetchMock.mockResolvedValueOnce(json([{ id: 'x', started_by: { kind: 'member', id: 'm1' } }, { id: 'y', started_by: { kind: 'member', id: 'm2' } }]))
+    const rows = await makeClient().listTaskRows({ startedBy: 'm1' })
+    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get('started_by')).toBe('m1')
+    expect(rows.map((r) => r.id)).toEqual(['x'])
+  })
+})
+
 describe('other mappers', () => {
   it('questionFromWire reads an approval pending call', () => {
     const q = questionFromWire({ id: 'c9', task_id: 't', kind: 'approval', request: { tool_call_id: 'c9', tool_name: 'approval', input: { summary: 'Save 4 drafts', details: 'L1..L4' } }, status: 'pending' })

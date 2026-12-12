@@ -12,4 +12,5 @@ export {
   TASK_STATE_WORDS,
   taskStateWord,
   taskNumber,
+  startedByLabel,
 } from './parts';

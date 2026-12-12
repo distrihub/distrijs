@@ -1,6 +1,9 @@
 import type { TaskKind, TaskRow } from '@distri/core';
 import { mockTaskRow } from '../../tasks/mockTaskApi';
 
+export const msTan = { kind: 'end_user' as const, id: 'eu-ms-tan', label: 'Ms Tan' };
+export const jun = { kind: 'member' as const, id: 'm-jun', label: 'jun@heyzippy.io' };
+
 /** Demo data for the stories and tests: Zippy's three kinds and a few of Ms Tan's tasks. */
 
 export const demoKinds: TaskKind[] = [
@@ -51,6 +54,7 @@ export const demoQuestionTask: TaskRow = mockTaskRow({
   kind: 'create_lessons',
   agentId: 'zippy_lessons',
   tags: ['class:1A', 'subject:english'],
+  startedBy: msTan,
   state: 'needs_input',
   needsInput: true,
   createdAt: minutesAgo(36),
@@ -77,6 +81,7 @@ export const demoUnitTask: TaskRow = mockTaskRow({
   kind: 'create_lessons',
   agentId: 'zippy_lessons',
   tags: ['class:1A', 'subject:english'],
+  startedBy: msTan,
   state: 'working',
   step: 'Writing lesson 3 of 3',
   createdAt: minutesAgo(50),
@@ -94,17 +99,17 @@ export const demoTasks: TaskRow[] = [
   demoUnitTask,
   mockTaskRow({
     id: 'task-46', n: 46, title: 'How did 1A do on comprehension this term?', kind: 'analyse_class', agentId: 'zippy_class_analyst',
-    tags: ['class:1A'], state: 'queued', createdAt: minutesAgo(1), updatedAt: minutesAgo(1),
+    tags: ['class:1A'], startedBy: jun, state: 'queued', createdAt: minutesAgo(1), updatedAt: minutesAgo(1),
   }),
   mockTaskRow({
     id: 'task-42', n: 42, title: 'What makes writing persuasive', kind: 'create_lessons', agentId: 'zippy_lessons',
-    tags: ['class:1A', 'subject:english'], state: 'done', result: 'Saved “What makes writing persuasive” as a draft.',
+    tags: ['class:1A', 'subject:english'], startedBy: msTan, state: 'done', result: 'Saved “What makes writing persuasive” as a draft.',
     createdAt: minutesAgo(90), updatedAt: minutesAgo(60), endedAt: minutesAgo(60),
     outputs: [{ kind: 'lesson', id: 'L-288', title: 'What makes writing persuasive', url: 'https://app.example/lessons/L-288' }],
   }),
   mockTaskRow({
     id: 'task-43', n: 43, title: 'Note for parents · term 4', kind: 'write_report', agentId: 'zippy_reporter',
-    tags: ['class:1A'], state: 'failed', error: 'Zippy said the key has lapsed: open Zippy again.',
+    tags: ['class:1A'], startedBy: msTan, state: 'failed', error: 'Zippy said the key has lapsed: open Zippy again.',
     createdAt: minutesAgo(80), updatedAt: minutesAgo(78), endedAt: minutesAgo(78),
   }),
 ];

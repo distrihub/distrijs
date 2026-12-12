@@ -9,6 +9,7 @@ import {
   type TaskKind,
   type TaskListQuery,
   type TaskRow,
+  type TaskStartedBy,
 } from '@distri/core';
 import type { TaskApi } from './TaskApiContext';
 
@@ -35,7 +36,11 @@ export interface MockTaskApiOptions {
   ask?: Record<string, Omit<Question, 'callId' | 'taskId' | 'askedAt'>>;
   /** Fail every call with this error (to show error states). */
   failWith?: Error;
+  /** Who the caller is: what `startedBy: 'me'` matches and what new tasks carry. Default Ms Tan, an end user. */
+  me?: TaskStartedBy;
 }
+
+const MS_TAN: TaskStartedBy = { kind: 'end_user', id: 'eu-ms-tan', label: 'Ms Tan' };
 
 export interface MockTaskApi extends TaskApi {
   /** Controls for stories and tests. */
@@ -81,11 +86,13 @@ export function mockTaskRow(partial: Partial<TaskRow> & { id: string }): TaskRow
     error: null,
     files: [],
     outputs: [],
+    startedBy: null,
     ...partial,
   };
 }
 
-function matches(t: TaskRow, q: TaskListQuery): boolean {
+function matches(t: TaskRow, q: TaskListQuery, me: TaskStartedBy): boolean {
+  if (q.startedBy && t.startedBy?.id !== (q.startedBy === 'me' ? me.id : q.startedBy)) return false;
   if (q.rootsOnly && t.parentTaskId) return false;
   if (q.parentTaskId && t.parentTaskId !== q.parentTaskId) return false;
   if (q.threadId && t.threadId !== q.threadId) return false;
@@ -101,7 +108,7 @@ function render(template: string, inputs: Record<string, unknown>): string {
 }
 
 export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi {
-  const { simulate = true, speed = 1, failWith } = options;
+  const { simulate = true, speed = 1, failWith, me = MS_TAN } = options;
   const tasks = new Map<string, TaskRow>();
   let n = 0;
   for (const t of options.tasks ?? []) {
@@ -224,6 +231,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
       agentId: kind?.agentId ?? t.agent ?? null,
       tags: [...new Set([...(kind?.tags ?? []).map((x) => render(x, inputs)), ...(t.tags ?? [])])],
       state: 'queued',
+      startedBy: me,
     });
     tasks.set(id, row);
     inputsOf.set(id, inputs);
@@ -246,7 +254,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
     listTaskRows: (q: TaskListQuery = {}) =>
       guard(() =>
         [...tasks.values()]
-          .filter((t) => matches(t, q))
+          .filter((t) => matches(t, q, me))
           .map(withCounts)
           .sort((a, b) => Number(b.needsInput) - Number(a.needsInput) || b.createdAt.localeCompare(a.createdAt))
           .slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 100)),

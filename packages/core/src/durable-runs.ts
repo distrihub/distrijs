@@ -232,6 +232,15 @@ export interface TaskRow {
   error: string | null;
   files: TaskFile[];
   outputs: TaskOutput[];
+  /** Who started it: a workspace member or a product's end user. Null on old rows. */
+  startedBy: TaskStartedBy | null;
+}
+
+/** Who started a task. `label` is a display name when the server knows one. */
+export interface TaskStartedBy {
+  kind: 'member' | 'end_user';
+  id: string;
+  label?: string;
 }
 
 /** `useTask(id)`: the row plus its smaller tasks. */
@@ -299,6 +308,8 @@ export interface TaskListQuery {
   /** `key:value` labels; a row must carry all of them. */
   tags?: string[];
   agentId?: string;
+  /** `'me'` (the caller in the token: Mine) or a starter's id ("For <end user>"). Absent: everyone the caller may see. */
+  startedBy?: 'me' | (string & NonNullable<unknown>);
   state?: TaskRowState;
   /** Only top-level tasks (default true in `useTasks`). */
   rootsOnly?: boolean;
@@ -520,7 +531,28 @@ export function taskRowFromWire(raw: unknown): TaskRow {
     error: str(pick(o, 'error')),
     files: filesFromWire(pick(o, 'files')),
     outputs: outputsFromWire(pick(o, 'outputs')),
+    startedBy: startedByFromWire(pick(o, 'started_by', 'startedBy')),
   };
+}
+
+/**
+ * `started_by` as `{kind, id, label?}`, or a string `end_user:<id>` /
+ * `member:<id>` (a bare id is taken as a member).
+ */
+export function startedByFromWire(v: unknown): TaskStartedBy | null {
+  if (typeof v === 'string' && v) {
+    const m = /^(member|end_user|end-user):(.+)$/.exec(v);
+    return m ? { kind: m[1] === 'member' ? 'member' : 'end_user', id: m[2] } : { kind: 'member', id: v };
+  }
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Wire;
+  const id = str(pick(o, 'id'));
+  if (!id) return null;
+  const kindRaw = str(pick(o, 'kind'));
+  const out: TaskStartedBy = { kind: kindRaw === 'end_user' || kindRaw === 'end-user' ? 'end_user' : 'member', id };
+  const label = str(pick(o, 'label', 'name'));
+  if (label) out.label = label;
+  return out;
 }
 
 /** A `/v1/runs/{id}` node's direct children → rows. */

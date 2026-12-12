@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { TaskKind, TaskRow, TaskRowState } from '@distri/core';
+import type { TaskKind, TaskRow, TaskRowState, TaskStartedBy } from '@distri/core';
 import { cn } from '@/lib/utils';
 
 /**
@@ -21,6 +21,11 @@ export const TASK_STATE_WORDS: Record<TaskRowState, string> = {
 export function taskStateWord(task: Pick<TaskRow, 'state' | 'step'>): string {
   if (task.state === 'working' && task.step) return task.step;
   return TASK_STATE_WORDS[task.state];
+}
+
+/** "Ms Tan · end user", "jun@… · member". */
+export function startedByLabel(by: TaskStartedBy): string {
+  return `${by.label ?? by.id} · ${by.kind === 'end_user' ? 'end user' : 'member'}`;
 }
 
 /** `T44` when the server gave a number, else a short id. */
