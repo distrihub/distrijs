@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ToolCallClosedError, type Question, type QuestionAnswer } from '@distri/core';
 import { cn } from '@/lib/utils';
-import { useTaskApi } from '../../tasks/TaskApiContext';
+import { useTaskApi } from '@distri/state/react';
 import { ErrorLine, buttonClass, inputClass, shortTime } from './parts';
 
 export interface AskCardProps {

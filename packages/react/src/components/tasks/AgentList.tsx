@@ -1,6 +1,6 @@
 import type { TaskKind } from '@distri/core';
 import { cn } from '@/lib/utils';
-import { useTaskKinds } from '../../tasks/useTasks';
+import { useTaskKinds } from '@distri/state/react';
 import { ErrorLine, PartRoot, buttonClass } from './parts';
 
 export interface AgentListProps {

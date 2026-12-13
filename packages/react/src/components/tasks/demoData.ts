@@ -1,5 +1,5 @@
 import type { TaskKind, TaskRow } from '@distri/core';
-import { mockTaskRow } from '../../tasks/mockTaskApi';
+import { mockTaskRow } from '@distri/state/react';
 
 export const msTan = { kind: 'end_user' as const, id: 'eu-ms-tan', label: 'Ms Tan' };
 export const jun = { kind: 'member' as const, id: 'm-jun', label: 'jun@heyzippy.io' };

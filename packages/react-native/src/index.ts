@@ -44,3 +44,8 @@ export { ToolSteps } from './renderers/ToolSteps';
 export type { ToolStepsProps } from './renderers/ToolSteps';
 export { TranscriptBlockView } from './renderers/TranscriptBlock';
 export type { TranscriptBlockContext } from './renderers/TranscriptBlock';
+
+// Tasks, questions and live updates: the same hooks as @distri/react, with no
+// DOM. DistriNativeProvider feeds them its client; pass `fetchImpl: fetch`
+// from 'expo/fetch' in its config for the live stream, else they poll.
+export * from '@distri/state/react';

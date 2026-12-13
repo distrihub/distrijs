@@ -3,7 +3,7 @@ import type { TaskKind, TaskRow } from '@distri/core';
 import { cn } from '@/lib/utils';
 import { useState } from 'react';
 import { isTaskRowStateTerminal } from '@distri/core';
-import { useCreateTasks, useTask, useTaskKinds } from '../../tasks/useTasks';
+import { useCreateTasks, useTask, useTaskKinds } from '@distri/state/react';
 import { AskCard } from './AskCard';
 import { TaskLine } from './TaskList';
 import {

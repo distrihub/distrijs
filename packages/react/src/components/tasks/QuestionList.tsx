@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { useQuestions, useTasks } from '../../tasks/useTasks';
+import { useQuestions, useTasks } from '@distri/state/react';
 import { AskCard } from './AskCard';
 import { ErrorLine, PartRoot } from './parts';
 
