@@ -101,3 +101,24 @@ describe('Agent tool merging with clientToolRegistry', () => {
     expect(meta.external_tools).toEqual([]);
   });
 });
+
+describe('waits_on_person on external tools', () => {
+  it('passes approval and question through, and drops any other value', () => {
+    const agent = makeAgent();
+    const def = (name: string, waits?: unknown): DistriBaseTool =>
+      ({ name, description: name, parameters: {}, type: 'function', ...(waits === undefined ? {} : { waits_on_person: waits }) }) as DistriBaseTool;
+    const params: any = { message: { messageId: 'm9', role: 'user', parts: [], kind: 'message' } };
+    const out = (agent as any).enhanceParamsWithTools(params, [
+      def('confirm_plan', 'approval'),
+      def('ask_class', 'question'),
+      def('plain'),
+      def('odd', 'later'),
+    ]);
+    const tools = (out.metadata as ExecutorContextMetadata).external_tools ?? [];
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+    expect(byName.confirm_plan.waits_on_person).toBe('approval');
+    expect(byName.ask_class.waits_on_person).toBe('question');
+    expect('waits_on_person' in byName.plain).toBe(false);
+    expect('waits_on_person' in byName.odd).toBe(false);
+  });
+});
