@@ -612,6 +612,9 @@ importers:
       '@distri/core':
         specifier: workspace:*
         version: link:../core
+      react:
+        specifier: '>=18.0.0'
+        version: 19.2.0
       zustand:
         specifier: ^5.0.7
         version: 5.0.8(@types/react@19.2.18)(immer@11.1.4)(react@19.2.0)(use-sync-external-store@1.5.0(react@19.2.0))
@@ -619,6 +622,9 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.2
+      '@types/react':
+        specifier: ~19.2.10
+        version: 19.2.18
       '@typescript-eslint/eslint-plugin':
         specifier: ^6.21.0
         version: 6.21.0(@typescript-eslint/parser@6.21.0(eslint@8.57.1)(typescript@5.9.3))(eslint@8.57.1)(typescript@5.9.3)
@@ -7253,6 +7259,7 @@ packages:
   image-size@0.5.5:
     resolution: {integrity: sha512-6TDAlDPZxUFCv+fuOkIoXT/V/f3Qbq8e37p+YOiYrUv3v9cc3/6x78VdfPgFVaB9dZYeLUfKgHRebpkm/oP2VQ==}
     engines: {node: '>=0.10.0'}
+    deprecated: Please migrate to image-size@2.x
     hasBin: true
 
   immer@11.1.4:

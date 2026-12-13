@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useContext, useMemo } from 'react';
 import { DistriClient, DistriClientConfig } from '@distri/core';
+import { DefaultTaskApiProvider } from '@distri/state/react';
 import { DistriNativeThemeInput, DistriThemeProvider } from './theme';
 
 export interface DistriNativeContextValue {
@@ -33,7 +34,10 @@ export function DistriNativeProvider({ config, theme, children }: DistriNativePr
 
   return (
     <DistriNativeContext.Provider value={value}>
-      <DistriThemeProvider theme={theme}>{children}</DistriThemeProvider>
+      {/* The task hooks (useTasks, useQuestions, …) use this client. */}
+      <DefaultTaskApiProvider api={value.client}>
+        <DistriThemeProvider theme={theme}>{children}</DistriThemeProvider>
+      </DefaultTaskApiProvider>
     </DistriNativeContext.Provider>
   );
 }

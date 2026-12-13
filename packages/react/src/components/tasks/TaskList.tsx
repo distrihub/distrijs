@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { isTaskRowStateTerminal, type QuestionAnswer, type TaskKind, type TaskListQuery, type TaskRow } from '@distri/core';
 import { cn } from '@/lib/utils';
-import { useTaskCounts, useTaskKinds, useTasks } from '../../tasks/useTasks';
+import { useTaskCounts, useTaskKinds, useTasks } from '@distri/state/react';
 import { AskCard } from './AskCard';
 import {
   Chip,

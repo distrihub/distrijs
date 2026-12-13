@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode, useMemo, useCallback } from 'react';
 import { DistriClient, DistriClientConfig } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
+import { DefaultTaskApiProvider } from '@distri/state/react';
 
 interface DistriContextValue {
   client: DistriClient | null;
@@ -119,7 +120,7 @@ function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'au
 
   return (
     <DistriContext.Provider value={contextValue}>
-      {children}
+      <DefaultTaskApiProvider api={contextValue.client}>{children}</DefaultTaskApiProvider>
     </DistriContext.Provider>
   );
 }

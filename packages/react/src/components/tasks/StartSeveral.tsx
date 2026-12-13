@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { NewTask, TaskInputProperty, TaskKind, TaskRow } from '@distri/core';
 import { uuidv4 } from '@distri/core';
 import { cn } from '@/lib/utils';
-import { useCreateTasks, useTaskKinds } from '../../tasks/useTasks';
+import { useCreateTasks, useTaskKinds } from '@distri/state/react';
 import { Chip, ErrorLine, PartRoot, buttonClass, inputClass } from './parts';
 
 /** One line of the sheet: a kind, its form values and its labels. */

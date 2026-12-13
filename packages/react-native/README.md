@@ -109,3 +109,31 @@ The package intentionally does not include browser-only iframe embedding for `li
 See [`samples/react-native-chat`](../../samples/react-native-chat) for the runnable Expo and on-device Storybook catalogs, including client tools, approval, custom renderers, rich content, and nested task streams.
 
 See [`samples/react-native-chat`](../../samples/react-native-chat) for a runnable Expo example targeting the local server.
+
+## Tasks, questions and live updates
+
+The task hooks of `@distri/react`, with no DOM: `useTasks`, `useTask` (with
+`cancel()`), `useCreateTasks`, `useTaskCounts`, `useTaskKinds`, `useQuestions`
+(with `answer(callId, {text} | {choice} | {approved})`). `DistriNativeProvider`
+feeds them its client, so no other provider is needed.
+
+```tsx
+import { fetch } from 'expo/fetch';
+import { DistriNativeProvider, useTasks, useQuestions } from '@distri/react-native';
+
+<DistriNativeProvider config={{ baseUrl, accessToken, fetchImpl: fetch }}>
+  <Actions />
+</DistriNativeProvider>
+
+function Actions() {
+  const { tasks, live } = useTasks({ startedOnly: true });
+  const { questions, answer } = useQuestions();
+  …
+}
+```
+
+The lists follow `GET /v1/events` when `fetchImpl` can stream a response body
+(`expo/fetch` can); with React Native's default `fetch` they poll every 10 s.
+To build before the server is there: `createMockTaskApi({ kinds, tasks })` inside
+`<TaskApiProvider api={…}>`. The same hooks are in `@distri/state/react` for any
+other React renderer.

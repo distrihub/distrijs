@@ -7,5 +7,5 @@ export default defineConfig({
   splitting: false,
   sourcemap: true,
   clean: true,
-  external: ['react', 'react-native', '@distri/core', '@distri/state'],
+  external: ['react', 'react-native', '@distri/core', '@distri/state', '@distri/state/react'],
 });
