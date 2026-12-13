@@ -51,6 +51,9 @@ export default {
           DEFAULT: "hsl(var(--popover))",
           foreground: "hsl(var(--popover-foreground))",
         },
+        // Task states (phase 1): a host overrides with --distri-wait / --distri-run.
+        wait: `color-mix(in srgb, var(--distri-wait, hsl(var(--wait, 35 92% 42%))) calc(<alpha-value> * 100%), transparent)`,
+        run: `color-mix(in srgb, var(--distri-run, hsl(var(--run, 142 64% 34%))) calc(<alpha-value> * 100%), transparent)`,
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",

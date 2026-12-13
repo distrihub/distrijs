@@ -67,6 +67,10 @@
   --sidebar-border: 220 13% 91%;
   --sidebar-ring: 188 100% 32%;
 
+  /* Task states: waiting on a person (amber) and working (green) */
+  --wait: 35 92% 42%;
+  --run: 142 64% 34%;
+
   /* Layout */
   --thread-content-max-width: 768px;
 }
@@ -117,6 +121,9 @@
   --sidebar-accent-foreground: 210 33% 95%;
   --sidebar-border: 220 18% 18%;
   --sidebar-ring: 188 70% 45%;
+
+  --wait: 38 92% 56%;
+  --run: 142 60% 48%;
 
   /* Layout */
   --thread-content-max-width: 768px;

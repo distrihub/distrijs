@@ -215,3 +215,37 @@ Then add a custom renderer in `MessageComponents.tsx`:
 - `useChat` - Chat functionality with automatic tool call state management
 - `useThreads` - Thread management
 - `useTools` - Tool registration and management
+
+## Tasks, questions and live updates
+
+Ready-made parts for tasks an agent runs on the server: start several at once,
+follow them live, answer the questions the server asks.
+
+```tsx
+import { TaskList, TaskPage, StartSeveral, QuestionList, AgentList } from '@distri/react';
+
+<DistriProvider config={{ baseUrl, accessToken }}>
+  <StartSeveral defaultTags={['class:1A']} onStarted={(rows) => …} />
+  <QuestionList onOpenTask={open} />
+  <TaskList onOpenTask={(t) => open(t.id)} />
+  <TaskPage taskId={id} onBack={…} />
+</DistriProvider>
+```
+
+Hooks under them: `useTasks(query)`, `useTask(id)`, `useCreateTasks()`,
+`useTaskCounts()`, `useTaskKinds()`, `useQuestions()` (with
+`answer(callId, {text} | {choice} | {approved})`). Lists follow `GET /v1/events`
+(one stream per page, fetch-based so the bearer header goes with it) and poll
+every 10 s while it is down. The server scopes every list to the person in the
+token.
+
+Build before the server is there with the in-memory API:
+
+```tsx
+const api = createMockTaskApi({ kinds, tasks, ask: { create_lessons: { kind: 'ask_user', question: 'Which game?', choices: ['A', 'B'] } } });
+<TaskApiProvider api={api}><TaskList /></TaskApiProvider>
+```
+
+The parts read the theme tokens (`--distri-accent`, `--distri-surface`,
+`--distri-radius`, …) plus `--distri-wait` (a question, amber) and
+`--distri-run` (working, green). Storybook: `Tasks/Ready-made parts`.

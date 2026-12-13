@@ -51,6 +51,25 @@ import {
   PendingCall,
   ToolCallClosedError,
   cardHasDurableRuns,
+  NewTask,
+  Question,
+  QuestionAnswer,
+  TaskCounts,
+  TaskDetail,
+  TaskEvent,
+  TaskKind,
+  TaskListQuery,
+  TaskRow,
+  childTasksFromRun,
+  isQuestionCall,
+  newTaskToWire,
+  questionAnswerToWire,
+  questionFromWire,
+  taskCountsFromWire,
+  taskEventFromWire,
+  taskKindFromWire,
+  taskRowFromWire,
+  taskRowStateToWire,
 } from './durable-runs';
 import {
   A2A_EXTENSIONS_HEADER,
@@ -2112,6 +2131,262 @@ export class DistriClient {
       throw new ApiError(`Failed to claim pending call ${id}: ${response.statusText || response.status}`, response.status, payload);
     }
     return { claimed: true, ...(typeof payload?.until === 'string' ? { until: payload.until } : {}) };
+  }
+
+  // ============================================================
+  // Tasks, questions and live events (phase 1)
+  // ============================================================
+  // Screen-facing calls. Every list is scoped by the server to the caller
+  // in the token (an end user sees only their own tasks); nothing here
+  // passes a user. Rows come back as camelCase TaskRow via the tolerant
+  // `*FromWire` mappers in durable-runs.ts.
+
+  /** `GET /v1/tasks` with the phase-1 filters, as {@link TaskRow}s. */
+  async listTaskRows(query: TaskListQuery = {}): Promise<TaskRow[]> {
+    const sp = new URLSearchParams();
+    if (query.kind) sp.set('kind', query.kind);
+    for (const tag of query.tags ?? []) sp.append('tag', tag);
+    if (query.agentId) sp.set('agent_id', query.agentId);
+    if (query.startedBy) sp.set('started_by', query.startedBy);
+    if (query.startedOnly) sp.set('started_only', 'true');
+    if (query.state) sp.set('state', taskRowStateToWire(query.state));
+    if (query.rootsOnly) sp.set('roots_only', 'true');
+    if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
+    if (query.threadId) sp.set('thread_id', query.threadId);
+    if (query.limit !== undefined) sp.set('limit', String(query.limit));
+    if (query.offset !== undefined) sp.set('offset', String(query.offset));
+    const qs = sp.toString();
+    const payload = await this.getJson(qs ? `/tasks?${qs}` : '/tasks', 'list tasks');
+    const rows = Array.isArray(payload)
+      ? payload
+      : Array.isArray((payload as { tasks?: unknown })?.tasks)
+        ? (payload as { tasks: unknown[] }).tasks
+        : [];
+    // Also filtered here, so a server that ignores a filter (today's
+    // /v1/tasks reads only thread_id, parent_task_id and status) still
+    // returns what was asked.
+    return rows
+      .map((r) => taskRowFromWire(r))
+      .filter(
+        (t) =>
+          (!query.rootsOnly || !t.parentTaskId) &&
+          (!query.state || t.state === query.state) &&
+          (!query.kind || t.kind === query.kind) &&
+          (!query.agentId || t.agentId === query.agentId) &&
+          // 'me' is known only to the server (the token).
+          (!query.startedBy || query.startedBy === 'me' || !t.startedBy || t.startedBy.id === query.startedBy) &&
+          (query.tags ?? []).every((tag) => t.tags.includes(tag)),
+      );
+  }
+
+  /**
+   * One task with its smaller tasks: the row from `GET /v1/tasks/{id}`,
+   * the children from the run tree `GET /v1/runs/{id}` (falling back to
+   * `GET /v1/tasks?parent_task_id=` direct children when the run route is
+   * closed to the caller).
+   *
+   * @throws ApiError 404 when the task is unknown or not the caller's.
+   */
+  async getTaskDetail(taskId: string): Promise<TaskDetail> {
+    const id = encodeURIComponent(taskId);
+    const [rowRaw, runRaw, filesRaw] = await Promise.all([
+      this.getJson(`/tasks/${id}`, `fetch task ${taskId}`),
+      this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined),
+      // Signed links (15 min) are made only here, not on list rows.
+      this.getJson(`/tasks/${id}/files`, `list files of ${taskId}`).catch(() => undefined),
+    ]);
+    const row = taskRowFromWire(rowRaw);
+    if (row.files.length === 0 && filesRaw) {
+      const files = Array.isArray(filesRaw) ? filesRaw : (filesRaw as { files?: unknown })?.files;
+      row.files = taskRowFromWire({ files }).files;
+    }
+    let childTasks: TaskRow[];
+    if (runRaw && typeof runRaw === 'object') {
+      childTasks = childTasksFromRun(runRaw);
+    } else {
+      const under = await this.listTaskRows({ parentTaskId: taskId }).catch(() => [] as TaskRow[]);
+      childTasks = under.filter((t) => t.parentTaskId === taskId);
+    }
+    if (row.children.total === 0 && childTasks.length > 0) {
+      row.children = {
+        total: childTasks.length,
+        done: childTasks.filter((t) => t.state === 'done').length,
+        failed: childTasks.filter((t) => t.state === 'failed').length,
+        needsInput: childTasks.filter((t) => t.needsInput).length,
+      };
+    }
+    // The row's own question, else an open one from its pending calls.
+    if (!row.question && row.state === 'needs_input') {
+      const calls = await this.listPendingCalls({ taskId }).catch(() => [] as PendingCall[]);
+      const open = calls.find((c) => isQuestionCall(c) && c.status === 'pending');
+      row.question = open ? questionFromWire(open, taskId) : null;
+    }
+    const inputs = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown }).inputs : undefined;
+    return {
+      ...row,
+      childTasks,
+      ...(inputs && typeof inputs === 'object' && !Array.isArray(inputs) ? { inputs: inputs as Record<string, unknown> } : {}),
+    };
+  }
+
+  /**
+   * `POST /v1/tasks/{id}/cancel`: stop a task and the smaller tasks under it.
+   * Canceling a finished task is a no-op on the server. (Named apart from
+   * the A2A {@link cancelTask}(agentId, taskId).)
+   */
+  async cancelTaskById(taskId: string): Promise<void> {
+    await this.sendJson(`/tasks/${encodeURIComponent(taskId)}/cancel`, {}, `cancel task ${taskId}`);
+  }
+
+  /** `POST /v1/tasks`: start one task by kind (or agent). */
+  async createTask(task: NewTask): Promise<TaskRow> {
+    const payload = await this.sendJson('/tasks', newTaskToWire(task), 'start task');
+    const raw = (payload as { task?: unknown })?.task ?? payload;
+    return taskRowFromWire(raw);
+  }
+
+  /** `POST /v1/tasks/batch`: start several at once, all or none. */
+  async createTasks(tasks: NewTask[]): Promise<TaskRow[]> {
+    const payload = await this.sendJson('/tasks/batch', { tasks: tasks.map(newTaskToWire) }, 'start tasks');
+    const raw = Array.isArray(payload) ? payload : (payload as { tasks?: unknown[] })?.tasks ?? [];
+    return raw.map((r) => taskRowFromWire(r));
+  }
+
+  /** `GET /v1/task-kinds`: the kinds the caller may start (filtered by the server). */
+  async listTaskKinds(): Promise<TaskKind[]> {
+    const payload = await this.getJson('/task-kinds', 'list task kinds');
+    const raw = Array.isArray(payload) ? payload : (payload as { kinds?: unknown[] })?.kinds ?? [];
+    return raw.map((k) => taskKindFromWire(k)).filter((k): k is TaskKind => k !== null);
+  }
+
+  /** `GET /v1/runs/counts`: the caller's tasks by state. */
+  async getTaskCounts(query: { startedOnly?: boolean } = {}): Promise<TaskCounts> {
+    const path = query.startedOnly ? '/runs/counts?started_only=true' : '/runs/counts';
+    return taskCountsFromWire(await this.getJson(path, 'fetch task counts'));
+  }
+
+  /** `GET /v1/questions`: open questions across the caller's tasks. */
+  async listQuestions(): Promise<Question[]> {
+    const payload = await this.getJson('/questions', 'list questions');
+    const raw = Array.isArray(payload) ? payload : (payload as { questions?: unknown[] })?.questions ?? [];
+    return raw.map((q) => questionFromWire(q)).filter((q): q is Question => q !== null);
+  }
+
+  /**
+   * `POST /v1/pending-calls/{callId}/answer`: answer a server question with
+   * text, a choice or an approval. The server checks the caller may read the
+   * task and wakes the run. A 409 means it was already answered or closed.
+   */
+  async answerQuestion(callId: string, answer: QuestionAnswer): Promise<void> {
+    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer));
+    if (response.status === 409) {
+      throw new ToolCallClosedError(callId, 'conflict', await this.readJson(response));
+    }
+    if (!response.ok) {
+      throw new ApiError(`Failed to answer ${callId}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
+    }
+  }
+
+  /**
+   * The caller's live stream, `GET /v1/events` (SSE over fetch, so the
+   * bearer header goes with it). `onEvent` runs once per event; the promise
+   * resolves when the server closes the stream or `signal` aborts, and
+   * rejects when the stream cannot be opened (the hooks then poll).
+   */
+  async subscribeEvents(
+    onEvent: (event: TaskEvent) => void,
+    options?: { signal?: AbortSignal; lastEventId?: string; onOpen?: () => void },
+  ): Promise<void> {
+    const response = await this.fetch('/events', {
+      method: 'GET',
+      headers: {
+        Accept: 'text/event-stream',
+        ...(options?.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),
+      },
+      signal: options?.signal,
+    });
+    if (!response.ok || !response.body) {
+      throw new ApiError(`Failed to open events: ${response.statusText || response.status}`, response.status);
+    }
+    options?.onOpen?.();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let eventName: string | undefined;
+    let eventId: string | undefined;
+    let data: string[] = [];
+    const dispatch = () => {
+      if (data.length === 0) {
+        eventName = undefined;
+        eventId = undefined;
+        return;
+      }
+      const text = data.join('\n');
+      data = [];
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = undefined;
+      }
+      const ev = taskEventFromWire(parsed, eventName, eventId);
+      eventName = undefined;
+      eventId = undefined;
+      if (ev) onEvent(ev);
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        // Line ends are CRLF, LF or CR; a CR at the chunk's end may be half of a CRLF.
+        let m: RegExpExecArray | null;
+        while ((m = /\r\n|\n|\r(?=[^\n])/.exec(buffer))) {
+          const line = buffer.slice(0, m.index);
+          buffer = buffer.slice(m.index + m[0].length);
+          if (line === '') dispatch();
+          else if (line.startsWith(':')) continue;
+          else if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('id:')) eventId = line.slice(3).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+        }
+      }
+      // An event cut off by the end of the stream is discarded (SSE spec).
+    } catch (error) {
+      if (options?.signal?.aborted) return;
+      throw error;
+    } finally {
+      reader.releaseLock?.();
+    }
+  }
+
+  private async getJson(path: string, what: string): Promise<unknown> {
+    const response = await this.fetch(path);
+    if (!response.ok) {
+      throw new ApiError(`Failed to ${what}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
+    }
+    return this.readJson(response);
+  }
+
+  /**
+   * A POST that is sent once: starting a task, cancelling, answering. The client's default retries would
+   * start a task twice when the first try reached the server and only the reply was lost, and turn an
+   * answer that went through into a 409.
+   */
+  private postOnce(path: string, body: unknown): Promise<Response> {
+    return this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, { retryAttempts: 0 });
+  }
+
+  private async sendJson(path: string, body: unknown, what: string): Promise<unknown> {
+    const response = await this.postOnce(path, body);
+    if (!response.ok) {
+      throw new ApiError(`Failed to ${what}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
+    }
+    return this.readJson(response);
   }
 
   private async readJson(response: Response): Promise<unknown> {

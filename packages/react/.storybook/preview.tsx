@@ -1,5 +1,7 @@
 import type { Preview } from '@storybook/react';
 import './preview-styles.css';
+// The library's scoped resets (preflight is off), so stories look as they do in a host app.
+import '../src/globals.css';
 
 const preview: Preview = {
   parameters: {
