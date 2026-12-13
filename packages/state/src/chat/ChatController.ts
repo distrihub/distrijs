@@ -17,7 +17,11 @@ import {
 import { ChatStore } from './chatStore';
 import { ReplayDeduper } from './durable';
 
-/** Resubscribe attempts after a dropped stream before giving up (durable runs). */
+/**
+ * Resubscribe attempts in a row that deliver nothing before giving up
+ * (durable runs). A pass that shows new events, or that the server ended
+ * cleanly (`stream_closed`), does not count.
+ */
 const MAX_RESUBSCRIBES = 3;
 
 /** What one pass over a stream saw. */
@@ -28,6 +32,23 @@ interface PumpResult {
   dropped: boolean;
   /** The dropped transport's message, for onError. */
   dropMessage?: string;
+  /** The server ended the stream cleanly (`stream_closed`): the run goes on. */
+  closed: boolean;
+  /** New events (not replays) were shown. */
+  delivered: boolean;
+}
+
+/**
+ * Counts resubscribe passes that got nowhere. Returns the wait before the
+ * next pass, or `undefined` to give up.
+ */
+function nextResubscribe(result: PumpResult, state: { misses: number }): number | undefined {
+  if (result.delivered) state.misses = 0;
+  // A clean close is the server's own idle limit: resubscribe at once.
+  if (result.closed) return 0;
+  state.misses += 1;
+  if (state.misses > MAX_RESUBSCRIBES) return undefined;
+  return state.misses;
 }
 
 interface PumpOptions {
@@ -445,10 +466,14 @@ export class ChatController {
     let result = await this.pump(stream, ac, { live: true, durable, record: deduper });
     if (!durable || result.terminal || ac.signal.aborted) return;
 
-    for (let attempt = 1; attempt <= MAX_RESUBSCRIBES; attempt++) {
+    const misses = { misses: 0 };
+    for (;;) {
       const taskId = this.store.getState().currentTaskId;
       if (!taskId || ac.signal.aborted) return;
-      if (attempt > 1 || result.dropped) await this.resubscribeDelay(attempt);
+      const attempt = nextResubscribe(result, misses);
+      if (attempt === undefined) break;
+      // The first resubscribe after a plain close goes at once (as before).
+      if (attempt > 1 || (attempt === 1 && result.dropped)) await this.resubscribeDelay(attempt);
       if (ac.signal.aborted) return;
       result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
         live: false,
@@ -473,10 +498,14 @@ export class ChatController {
     try {
       const deduper = new ReplayDeduper();
       let skipUntilParked: Set<string> | undefined = pending;
-      for (let attempt = 0; attempt <= MAX_RESUBSCRIBES; attempt++) {
+      const misses = { misses: 0 };
+      let result: PumpResult | undefined;
+      for (;;) {
+        const attempt = result ? nextResubscribe(result, misses) : 0;
+        if (attempt === undefined) return;
         if (attempt > 0) await this.resubscribeDelay(attempt);
         if (ac.signal.aborted) return;
-        const result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
+        result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
           live: false,
           durable: true,
           record: deduper,
@@ -511,12 +540,20 @@ export class ChatController {
     let terminal = false;
     let dropped = false;
     let dropMessage: string | undefined;
+    let closed = false;
+    let delivered = false;
     let skipping = opts.skipUntilParked && opts.skipUntilParked.size > 0 ? opts.skipUntilParked : undefined;
 
     for await (const event of stream) {
       if (ac.signal.aborted) break;
       const evt = isDistriEvent(event) ? (event as DistriEvent) : undefined;
       const isRoot = !evt?.parentTaskId;
+
+      // The server ended this stream; the run goes on (resubscribe follows).
+      if (evt?.type === 'stream_closed') {
+        if (isRoot) closed = true;
+        continue;
+      }
 
       // The transport failed: Agent turns it into an in-band run_error.
       if (evt?.type === 'run_error' && evt.data.code === 'STREAM_ERROR' && isRoot) {
@@ -541,12 +578,13 @@ export class ChatController {
       if (opts.replay?.isReplayed(event)) continue;
 
       opts.record?.record(event);
+      delivered = true;
       processMessage(event, opts.live);
       if (isTerminal && !(evt?.type === 'run_error' && evt.data.code === 'STREAM_ERROR')) {
         terminal = true;
       }
     }
-    return { terminal, dropped, dropMessage };
+    return { terminal, dropped, dropMessage, closed, delivered };
   }
 
   /** Abort any in-flight stream. Call on unmount/disposal. */

@@ -774,6 +774,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // State actions
   processMessage: (message: DistriChatMessage, isFromStream: boolean = false) => {
     const arrivedAt = Date.now(); // Fallback for frames without a server time
+    // The server ended a stream (idle limit): about the transport, not the run.
+    if (isDistriEvent(message) && (message as DistriEvent).type === 'stream_closed') return;
     const isDebugEnabled = get().debug;
 
     if (isDebugEnabled) {

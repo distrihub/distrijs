@@ -1,7 +1,7 @@
 import { Message, Part, FileWithBytes, FileWithUri } from '@a2a-js/sdk';
 import { DistriMessage, DistriMessageMetadata, PartMetadata, DistriPart, MessageRole, InvokeContext, ToolCall, ToolResult, FileUrl, FileBytes, DistriChatMessage } from './types';
 import { DistriEvent, RunStartedEvent, RunFinishedEvent, PlanStartedEvent, PlanFinishedEvent, ToolExecutionStartEvent, ToolExecutionEndEvent, TextMessageStartEvent, TextMessageContentEvent, TextMessageEndEvent, ToolCallsEvent, ToolResultsEvent, RunErrorEvent, InlineHookRequestedEvent, BrowserSessionStartedEvent, TodosUpdatedEvent, TodoItem, TodoStatus, LiveViewEvent } from './events';
-import type { RunParkedEvent } from './durable-runs';
+import type { RunParkedEvent, StreamClosedEvent } from './durable-runs';
 import { PART_TYPE_KEY, createdAtOf, fromWire, normalizeRole, normalizeTaskState, parseA2ATimestamp } from './a2a';
 
 /**
@@ -166,6 +166,19 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
           ...(typeof metadata.deadline === 'string' ? { deadline: metadata.deadline } : {}),
         },
       } as RunParkedEvent);
+    }
+
+    case 'stream_closed': {
+      // Not terminal: the server ended this stream (idle limit or a call's
+      // deadline) while the run goes on. A follower resubscribes.
+      const closed: StreamClosedEvent = {
+        type: 'stream_closed',
+        data: {
+          taskId: metadata.task_id ?? statusUpdate.taskId,
+          reason: typeof metadata.reason === 'string' ? metadata.reason : 'idle',
+        },
+      };
+      return out(closed);
     }
 
     case 'plan_started': {

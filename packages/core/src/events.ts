@@ -1,5 +1,5 @@
 import { ToolResult } from "./types";
-import type { RunParkedEvent } from "./durable-runs";
+import type { RunParkedEvent, StreamClosedEvent } from "./durable-runs";
 
 export type Role = 'user' | 'system' | 'assistant';
 
@@ -328,6 +328,7 @@ export type DistriEvent =
   | WithEnvelope<RunFinishedEvent>
   | WithEnvelope<RunErrorEvent>
   | WithEnvelope<RunParkedEvent>
+  | WithEnvelope<StreamClosedEvent>
   | WithEnvelope<PlanStartedEvent>
   | WithEnvelope<PlanFinishedEvent>
   | WithEnvelope<PlanPrunedEvent>

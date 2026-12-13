@@ -63,10 +63,16 @@ export class TaskStreamingController {
 
         let sawTransientError = false;
         let sawTerminal = false;
+        let sawClosed = false;
         try {
           const stream: AsyncGenerator<DistriChatMessage> = agent.resubscribe(taskId, { signal: ac.signal });
           for await (const evt of stream) {
             if (this.cancelled || ac.signal.aborted) break;
+            if ((evt as { type?: string }).type === 'stream_closed') {
+              // The server ended the stream at its idle limit; the run goes on.
+              sawClosed = true;
+              continue;
+            }
             // A follow is observational: its tool calls are replays and never
             // run here (`isFromStream` false). A durable run's waits are
             // answered through the pending-calls list by the owning chat.
@@ -90,6 +96,11 @@ export class TaskStreamingController {
         }
 
         if (this.cancelled || ac.signal.aborted) return;
+        if (!sawTerminal && sawClosed) {
+          // A clean close at the server's idle limit: follow again at once.
+          attempt = 0;
+          continue;
+        }
         if (sawTerminal || !sawTransientError) {
           // Terminal frame seen, or the server closed the stream cleanly
           // (it only closes on the task's own terminal — `until_own_terminal`).

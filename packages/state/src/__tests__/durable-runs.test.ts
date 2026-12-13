@@ -499,3 +499,87 @@ describe('segment attempts (S6)', () => {
     expect(text(store)).toEqual(['full answer']);
   });
 });
+
+describe('a stream the server closed at its idle limit (stream_closed)', () => {
+  const started = { type: 'run_started', taskId: 'task-1', data: { taskId: 'task-1' } };
+  const closed = { type: 'stream_closed', taskId: 'task-1', data: { taskId: 'task-1', reason: 'idle' } };
+  const finished = { type: 'run_finished', taskId: 'task-1', data: { taskId: 'task-1' } };
+  const delta = (i: number) => ({ type: 'text_message_content', taskId: 'task-1', data: { message_id: 'm1', step_id: 's1', delta: String(i) } });
+  const textStart = { type: 'text_message_start', taskId: 'task-1', data: { message_id: 'm1', step_id: 's1', role: 'assistant' } };
+
+  it('resubscribes after each clean close without counting it, however many there are', async () => {
+    let pass = 0;
+    const agent = fakeServer().agentFor({
+      invokeStream: vi.fn(async () => streamOf([started, closed])),
+      // Five quiet closes, then the run ends.
+      resubscribe: vi.fn(() => streamOf(++pass <= 5 ? [started, closed] : [started, finished])),
+    });
+    const onError = vi.fn();
+    const delay = vi.fn(async () => {});
+    const { store, controller } = setup(agent, []);
+    controller.resubscribeDelay = delay;
+    controller.setCallbacks({ onError });
+
+    await controller.sendMessage('hi');
+    expect(agent.resubscribe).toHaveBeenCalledTimes(6);
+    expect(delay).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
+    expect(store.getState().messages.some((m) => (m as { type?: string }).type === 'stream_closed')).toBe(false);
+  });
+
+  it('resets the count when a pass shows new events', async () => {
+    // Each pass replays the log so far plus one new delta, then ends with no
+    // stream_closed: six passes would exceed the cap of 3 without the reset.
+    const log: unknown[] = [started, textStart, delta(0)];
+    const agent = fakeServer().agentFor({
+      invokeStream: vi.fn(async () => streamOf([...log])),
+      resubscribe: vi.fn(() => {
+        log.push(log.length < 9 ? delta(log.length - 2) : finished);
+        return streamOf([...log]);
+      }),
+    });
+    const onError = vi.fn();
+    const { store, controller } = setup(agent, []);
+    controller.setCallbacks({ onError });
+
+    await controller.sendMessage('hi');
+    expect(agent.resubscribe).toHaveBeenCalledTimes(7);
+    expect(onError).not.toHaveBeenCalled();
+    expect(text(store)).toEqual(['0123456']);
+    expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
+  });
+
+  it('still gives up after 3 passes that end with no stream_closed and no events', async () => {
+    const agent = fakeServer().agentFor({
+      invokeStream: vi.fn(async () => streamOf([started])),
+      resubscribe: vi.fn(() => streamOf([started])),
+    });
+    const onError = vi.fn();
+    const { controller } = setup(agent, []);
+    controller.setCallbacks({ onError });
+
+    await controller.sendMessage('hi');
+    expect(agent.resubscribe).toHaveBeenCalledTimes(3);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('continues on the server') }));
+  });
+
+  it('a follow (TaskStreamingController) reconnects after a clean close instead of ending', async () => {
+    const store = createChatStore();
+    let pass = 0;
+    const agent = {
+      resubscribe: vi.fn(() => streamOf(++pass === 1 ? [started, closed] : [started, finished])),
+    } as unknown as Agent;
+    const terminal: boolean[] = [];
+    await new Promise<void>((resolve) => {
+      new TaskStreamingController(store).start({
+        agent,
+        taskId: 'task-1',
+        onTerminalChange: (t) => { terminal.push(t); if (t) resolve(); },
+      });
+    });
+    expect(agent.resubscribe).toHaveBeenCalledTimes(2);
+    expect(terminal).toEqual([false, true]);
+    expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
+  });
+});

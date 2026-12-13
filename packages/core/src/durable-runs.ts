@@ -110,6 +110,20 @@ export interface RunParkedEvent {
 }
 
 /**
+ * The server ended a stream at its idle limit or a pending call's deadline
+ * (`metadata.type: 'stream_closed'`, `final: false`). The run goes on: a
+ * client that still follows it resubscribes (`tasks/resubscribe`).
+ */
+export interface StreamClosedEvent {
+  type: 'stream_closed';
+  data: {
+    taskId?: string;
+    /** `'idle'` | `'deadline'` today; a newer server may send others. */
+    reason: string;
+  };
+}
+
+/**
  * Whether an agent card advertises durable runs: an entry in
  * `capabilities.extensions` with uri {@link DURABLE_RUNS_EXTENSION_URI}.
  */
