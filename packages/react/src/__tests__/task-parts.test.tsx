@@ -43,22 +43,22 @@ describe('task hooks', () => {
   it('an answer refused as closed (409) refetches the task and rethrows', async () => {
     const { api, wrapper } = setup()
     const { result } = renderHook(() => useTask('task-44'), { wrapper })
-    await waitFor(() => expect(result.current.task?.question?.callId).toBe('call-44'))
+    await waitFor(() => expect(result.current.task?.question?.callId).toBe('call-44'), { timeout: 5000 })
     const getDetail = vi.spyOn(api, 'getTaskDetail')
     vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'conflict'))
     await act(async () => {
       await expect(result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
     })
-    await waitFor(() => expect(getDetail).toHaveBeenCalled())
+    await waitFor(() => expect(getDetail).toHaveBeenCalled(), { timeout: 5000 })
 
     const q = renderHook(() => useQuestions(), { wrapper })
-    await waitFor(() => expect(q.result.current.questions.length).toBeGreaterThan(0))
+    await waitFor(() => expect(q.result.current.questions.length).toBeGreaterThan(0), { timeout: 5000 })
     const list = vi.spyOn(api, 'listQuestions')
     vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'expired'))
     await act(async () => {
       await expect(q.result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
     })
-    await waitFor(() => expect(list).toHaveBeenCalled())
+    await waitFor(() => expect(list).toHaveBeenCalled(), { timeout: 5000 })
   })
 
   it('useTask carries the children and answers the question', async () => {

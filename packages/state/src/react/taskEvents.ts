@@ -72,6 +72,7 @@ export class TaskEventHub {
     this.clearTimers();
     const abort = new AbortController();
     this.abort = abort;
+    let openedAt = 0;
     if (!this.pollTimer) this.setMode('connecting');
     this.api
       .subscribeEvents(
@@ -86,6 +87,7 @@ export class TaskEventHub {
           lastEventId: this.lastEventId,
           onOpen: () => {
             if (abort.signal.aborted) return;
+            openedAt = Date.now();
             const wasPolling = !!this.pollTimer;
             this.stopPolling();
             this.setMode('live');
@@ -98,6 +100,9 @@ export class TaskEventHub {
         () => {
           if (abort.signal.aborted || this.listeners.size === 0) return;
           // The server closed the stream: reopen with backoff, refetch once.
+          // A stream that stayed open a while (the server ends quiet streams
+          // every few minutes) was healthy: reopen fast.
+          if (openedAt && Date.now() - openedAt > 30_000) this.reopenMs = 1000;
           this.setMode('connecting');
           this.emit(null);
           this.retryTimer = setTimeout(() => this.open(), this.reopenMs);
