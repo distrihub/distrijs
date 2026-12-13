@@ -230,6 +230,17 @@ describe('client calls', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/runs/counts?started_only=true`)
   })
 
+  it('getTaskCounts sends started_by (me or an id) with started_only, and nothing by default', async () => {
+    const counts = { queued: 0, working: 0, needs_input: 0, done: 0, failed: 0, canceled: 0, total: 0 }
+    fetchMock.mockResolvedValueOnce(json(counts)).mockResolvedValueOnce(json(counts)).mockResolvedValueOnce(json(counts))
+    await makeClient().getTaskCounts({ startedOnly: true, startedBy: 'me' })
+    await makeClient().getTaskCounts({ startedBy: 'm 1' })
+    await makeClient().getTaskCounts()
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/runs/counts?started_only=true&started_by=me`)
+    expect(new URL(fetchMock.mock.calls[1][0] as string).searchParams.get('started_by')).toBe('m 1')
+    expect(fetchMock.mock.calls[2][0]).toBe(`${BASE_URL}/runs/counts`)
+  })
+
   it('subscribeEvents reads S2 frames: id + data only, retry lines', async () => {
     const body = 'retry: 1000\n\nid: 17\ndata: {"id":"17","type":"question.opened","task_id":"t","call_id":"c","at":1700000000000}\n\n'
     fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }))

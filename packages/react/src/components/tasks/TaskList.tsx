@@ -89,7 +89,11 @@ export function TaskList({
   const { tasks, loading, error, refetch, live } = useTasks(serverQuery);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
   const kinds = kindsProp ?? loadedKinds;
-  const { counts } = useTaskCounts({ enabled: showCounts, startedOnly: !!serverQuery.startedOnly });
+  const { counts } = useTaskCounts({
+    enabled: showCounts,
+    startedOnly: !!serverQuery.startedOnly,
+    ...(serverQuery.startedBy ? { startedBy: serverQuery.startedBy } : {}),
+  });
 
   const shown = tasks.filter((t) =>
     show === 'needs_input' ? t.needsInput : show === 'open' ? !isTaskRowStateTerminal(t.state) || t.needsInput : true,
@@ -197,6 +201,7 @@ export function TaskList({
               {counts.needsInput} {counts.needsInput === 1 ? 'needs' : 'need'} an answer
             </span>{' '}
             · {counts.done} done
+            {counts.failed > 0 && <span className="text-destructive"> · {counts.failed} failed</span>}
           </span>
           <span className="flex-1" />
           <span title={live === 'live' ? 'Updates live' : live === 'polling' ? 'Live updates are down; checking every few seconds' : 'Connecting'}>

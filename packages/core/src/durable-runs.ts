@@ -320,6 +320,14 @@ export interface TaskCounts {
   canceled: number;
 }
 
+/** Filters of `GET /v1/runs/counts` (the same rules as the list). */
+export interface TaskCountsQuery {
+  /** Only tasks someone started (a kind, or a starter). */
+  startedOnly?: boolean;
+  /** `'me'` (the caller, from the token) or a starter's id. */
+  startedBy?: TaskListQuery['startedBy'];
+}
+
 /** Filters of `GET /v1/tasks`. The server scopes to the caller from the token. */
 export interface TaskListQuery {
   kind?: string;

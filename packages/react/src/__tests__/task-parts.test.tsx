@@ -156,6 +156,29 @@ describe('started by', () => {
     await waitFor(() => expect(screen.queryByText('Counter-arguments · Sec 1 English')).toBeNull())
     expect(screen.getByText('How did 1A do on comprehension this term?')).toBeTruthy()
   })
+
+  it('the counts line follows Mine · Everyone and shows failed tasks', async () => {
+    const { wrapper } = setup({ me: { kind: 'member', id: 'm-jun', label: 'jun@heyzippy.io' } })
+    const { container } = render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })
+    const line = () => container.querySelector('[aria-live="polite"]')?.textContent ?? ''
+    // Everyone: Ms Tan's working, needs-an-answer, done and failed tasks, Jun's queued one.
+    await waitFor(() => expect(line()).toContain('1 working · 1 queued'), { timeout: 5000 })
+    expect(line()).toContain('1 failed')
+    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    await waitFor(() => expect(line()).toContain('0 working · 1 queued'), { timeout: 5000 })
+    expect(line()).toContain('0 need an answer')
+    expect(line()).not.toContain('failed')
+  })
+
+  it('useTaskCounts({ startedBy }) counts only that starter\'s tasks', async () => {
+    const { wrapper } = setup({ me: { kind: 'member', id: 'm-jun', label: 'jun@heyzippy.io' } })
+    const { result } = renderHook(() => ({ me: useTaskCounts({ startedBy: 'me' }), tan: useTaskCounts({ startedBy: 'eu-ms-tan' }) }), { wrapper })
+    await waitFor(() => expect(result.current.me.counts.queued).toBe(1), { timeout: 5000 })
+    expect(result.current.me.counts.working).toBe(0)
+    await waitFor(() => expect(result.current.tan.loading).toBe(false), { timeout: 5000 })
+    expect(result.current.tan.counts.queued).toBe(0)
+    expect(result.current.tan.counts.working).toBe(1)
+  })
 })
 
 describe('started only', () => {

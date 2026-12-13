@@ -55,6 +55,7 @@ import {
   Question,
   QuestionAnswer,
   TaskCounts,
+  TaskCountsQuery,
   TaskDetail,
   TaskEvent,
   TaskKind,
@@ -2268,9 +2269,12 @@ export class DistriClient {
   }
 
   /** `GET /v1/runs/counts`: the caller's tasks by state. */
-  async getTaskCounts(query: { startedOnly?: boolean } = {}): Promise<TaskCounts> {
-    const path = query.startedOnly ? '/runs/counts?started_only=true' : '/runs/counts';
-    return taskCountsFromWire(await this.getJson(path, 'fetch task counts'));
+  async getTaskCounts(query: TaskCountsQuery = {}): Promise<TaskCounts> {
+    const params = new URLSearchParams();
+    if (query.startedOnly) params.set('started_only', 'true');
+    if (query.startedBy) params.set('started_by', query.startedBy);
+    const qs = params.toString();
+    return taskCountsFromWire(await this.getJson(qs ? `/runs/counts?${qs}` : '/runs/counts', 'fetch task counts'));
   }
 
   /** `GET /v1/questions`: open questions across the caller's tasks. */
