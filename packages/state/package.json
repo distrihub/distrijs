@@ -28,7 +28,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "react"
   ],
   "dependencies": {
     "zustand": "^5.0.7"
@@ -60,6 +61,11 @@
       "react": [
         "dist/react/index.d.ts"
       ]
+    }
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
     }
   }
 }
