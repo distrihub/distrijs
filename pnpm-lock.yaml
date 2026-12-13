@@ -616,9 +616,6 @@ importers:
         specifier: ^5.0.7
         version: 5.0.8(@types/react@19.2.18)(immer@11.1.4)(react@19.2.0)(use-sync-external-store@1.5.0(react@19.2.0))
     devDependencies:
-      '@testing-library/react':
-        specifier: ^16.3.2
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.2(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.2
@@ -634,9 +631,6 @@ importers:
       eslint:
         specifier: ^8.57.0
         version: 8.57.1
-      jsdom:
-        specifier: ^29.0.1
-        version: 29.0.1
       react:
         specifier: 19.2.0
         version: 19.2.0
