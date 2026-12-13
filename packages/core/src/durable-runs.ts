@@ -450,13 +450,30 @@ export function isQuestionCall(call: Pick<PendingCall, 'kind'>): boolean {
   return call.kind === 'question' || call.kind === 'approval';
 }
 
+/**
+ * A link the parts may put in an href: an absolute http(s) URL, or a path on the same site ("/v1/…", the
+ * artifact route of a server without a bucket). Anything else (javascript:, data:, a protocol-relative "//")
+ * comes from a tool's output or a stored file and is never made a link.
+ */
+export function safeLink(u: string | undefined | null): string | undefined {
+  if (!u) return undefined;
+  const s = u.trim();
+  if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/\\')) return s;
+  try {
+    const p = new URL(s).protocol;
+    return p === 'https:' || p === 'http:' ? s : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function filesFromWire(v: unknown): TaskFile[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((f) => {
     if (!f || typeof f !== 'object') return [];
     const o = f as Wire;
     const name = str(pick(o, 'name'));
-    const url = str(pick(o, 'url'));
+    const url = safeLink(str(pick(o, 'url')));
     if (!name || !url) return [];
     return [{ name, url, size: num(pick(o, 'size')), mime: str(pick(o, 'mime', 'content_type')) ?? 'application/octet-stream' }];
   });
@@ -469,7 +486,7 @@ function outputsFromWire(v: unknown): TaskOutput[] {
     const o = x as Wire;
     const id = str(pick(o, 'id'));
     if (!id) return [];
-    return [{ kind: str(pick(o, 'kind')) ?? 'asset', id, title: str(pick(o, 'title')) ?? id, url: str(pick(o, 'url')) ?? '' }];
+    return [{ kind: str(pick(o, 'kind')) ?? 'asset', id, title: str(pick(o, 'title')) ?? id, url: safeLink(str(pick(o, 'url'))) ?? '' }];
   });
 }
 

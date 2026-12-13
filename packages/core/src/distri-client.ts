@@ -2278,11 +2278,7 @@ export class DistriClient {
    * task and wakes the run. A 409 means it was already answered or closed.
    */
   async answerQuestion(callId: string, answer: QuestionAnswer): Promise<void> {
-    const response = await this.fetch(`/pending-calls/${encodeURIComponent(callId)}/answer`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(questionAnswerToWire(answer)),
-    });
+    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer));
     if (response.status === 409) {
       throw new ToolCallClosedError(callId, 'conflict', await this.readJson(response));
     }
@@ -2372,12 +2368,21 @@ export class DistriClient {
     return this.readJson(response);
   }
 
-  private async sendJson(path: string, body: unknown, what: string): Promise<unknown> {
-    const response = await this.fetch(path, {
+  /**
+   * A POST that is sent once: starting a task, cancelling, answering. The client's default retries would
+   * start a task twice when the first try reached the server and only the reply was lost, and turn an
+   * answer that went through into a 409.
+   */
+  private postOnce(path: string, body: unknown): Promise<Response> {
+    return this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, { retryAttempts: 0 });
+  }
+
+  private async sendJson(path: string, body: unknown, what: string): Promise<unknown> {
+    const response = await this.postOnce(path, body);
     if (!response.ok) {
       throw new ApiError(`Failed to ${what}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
     }

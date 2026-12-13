@@ -9,6 +9,7 @@ import type {
   TaskListQuery,
   TaskRow,
 } from '@distri/core';
+import { ToolCallClosedError } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
 import { useTaskLive, type TaskLiveMode, type TaskLiveOptions } from './taskEvents';
 
@@ -149,7 +150,13 @@ export function useTask(taskId: string | null | undefined, options: TaskLiveOpti
   const answer = useCallback(
     async (callId: string, a: QuestionAnswer) => {
       if (!api) throw new Error('Distri client not ready');
-      await api.answerQuestion(callId, a);
+      try {
+        await api.answerQuestion(callId, a);
+      } catch (e) {
+        // answered or closed elsewhere (409): show the task as it is now, then let the card say so
+        if (e instanceof ToolCallClosedError) void refetch();
+        throw e;
+      }
       // Optimistic: the question closes at once; the refetch brings the new state.
       setData((t) => (t && t.question?.callId === callId ? { ...t, question: null } : t));
       await refetch();
@@ -280,7 +287,12 @@ export function useQuestions(options: UseTasksOptions = {}): UseQuestionsResult 
   const answer = useCallback(
     async (callId: string, a: QuestionAnswer) => {
       if (!api) throw new Error('Distri client not ready');
-      await api.answerQuestion(callId, a);
+      try {
+        await api.answerQuestion(callId, a);
+      } catch (e) {
+        if (e instanceof ToolCallClosedError) void refetch();
+        throw e;
+      }
       setData((qs) => qs.filter((q) => q.callId !== callId));
       void refetch();
     },

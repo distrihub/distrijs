@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import React from 'react'
 import { render, renderHook, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
-import type { TaskEvent } from '@distri/core'
+import { ToolCallClosedError, type TaskEvent } from '@distri/core'
 import { TaskApiProvider } from '../tasks/TaskApiContext'
 import { createMockTaskApi, type MockTaskApi } from '../tasks/mockTaskApi'
 import { useCreateTasks, useQuestions, useTask, useTaskCounts, useTasks } from '../tasks/useTasks'
@@ -38,6 +38,27 @@ describe('task hooks', () => {
     const { wrapper } = setup()
     const { result } = renderHook(() => useTasks({ kind: 'write_report' }), { wrapper })
     await waitFor(() => expect(result.current.tasks.map((t) => t.id)).toEqual(['task-43']))
+  })
+
+  it('an answer refused as closed (409) refetches the task and rethrows', async () => {
+    const { api, wrapper } = setup()
+    const { result } = renderHook(() => useTask('task-44'), { wrapper })
+    await waitFor(() => expect(result.current.task?.question?.callId).toBe('call-44'))
+    const getDetail = vi.spyOn(api, 'getTaskDetail')
+    vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'conflict'))
+    await act(async () => {
+      await expect(result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
+    })
+    await waitFor(() => expect(getDetail).toHaveBeenCalled())
+
+    const q = renderHook(() => useQuestions(), { wrapper })
+    await waitFor(() => expect(q.result.current.questions.length).toBeGreaterThan(0))
+    const list = vi.spyOn(api, 'listQuestions')
+    vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'expired'))
+    await act(async () => {
+      await expect(q.result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
+    })
+    await waitFor(() => expect(list).toHaveBeenCalled())
   })
 
   it('useTask carries the children and answers the question', async () => {
