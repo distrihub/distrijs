@@ -230,6 +230,15 @@ describe('client calls', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/runs/counts?started_only=true`)
   })
 
+  it('subscribeEvents reads S2 frames: id + data only, retry lines', async () => {
+    const body = 'retry: 1000\n\nid: 17\ndata: {"id":"17","type":"question.opened","task_id":"t","call_id":"c","at":1700000000000}\n\n'
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }))
+    const seen: Array<{ id?: string; type: string; taskId?: string; callId?: string }> = []
+    await makeClient().subscribeEvents((e) => seen.push(e))
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ id: '17', type: 'question.opened', taskId: 't', callId: 'c' })
+  })
+
   it('subscribeEvents resumes with Last-Event-ID', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
     await makeClient().subscribeEvents(() => undefined, { lastEventId: '41' })

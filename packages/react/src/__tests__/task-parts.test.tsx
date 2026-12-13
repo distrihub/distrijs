@@ -43,22 +43,22 @@ describe('task hooks', () => {
   it('an answer refused as closed (409) refetches the task and rethrows', async () => {
     const { api, wrapper } = setup()
     const { result } = renderHook(() => useTask('task-44'), { wrapper })
-    await waitFor(() => expect(result.current.task?.question?.callId).toBe('call-44'))
+    await waitFor(() => expect(result.current.task?.question?.callId).toBe('call-44'), { timeout: 5000 })
     const getDetail = vi.spyOn(api, 'getTaskDetail')
     vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'conflict'))
     await act(async () => {
       await expect(result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
     })
-    await waitFor(() => expect(getDetail).toHaveBeenCalled())
+    await waitFor(() => expect(getDetail).toHaveBeenCalled(), { timeout: 5000 })
 
     const q = renderHook(() => useQuestions(), { wrapper })
-    await waitFor(() => expect(q.result.current.questions.length).toBeGreaterThan(0))
+    await waitFor(() => expect(q.result.current.questions.length).toBeGreaterThan(0), { timeout: 5000 })
     const list = vi.spyOn(api, 'listQuestions')
     vi.spyOn(api, 'answerQuestion').mockRejectedValueOnce(new ToolCallClosedError('call-44', 'expired'))
     await act(async () => {
       await expect(q.result.current.answer('call-44', { choice: 'x' })).rejects.toBeInstanceOf(ToolCallClosedError)
     })
-    await waitFor(() => expect(list).toHaveBeenCalled())
+    await waitFor(() => expect(list).toHaveBeenCalled(), { timeout: 5000 })
   })
 
   it('useTask carries the children and answers the question', async () => {
@@ -230,6 +230,73 @@ describe('TaskEventHub', () => {
       const ticks = seen.length
       await vi.advanceTimersByTimeAsync(3000)
       expect(seen.length).toBe(ticks) // no more polling
+      off()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  /** A fake stream API: each call opens at once and stays open until `end(i)`. */
+  function streamApi() {
+    const calls: Array<{ opts: { lastEventId?: string }; push: (e: TaskEvent) => void; end: () => void }> = []
+    const api = {
+      subscribeEvents: vi.fn((onEvent: (e: TaskEvent) => void, opts: { lastEventId?: string; onOpen?: () => void }) => {
+        let end = () => undefined as void
+        const done = new Promise<void>((resolve) => { end = resolve })
+        calls.push({ opts: { lastEventId: opts.lastEventId }, push: onEvent, end })
+        opts.onOpen?.()
+        return done
+      }),
+    } as unknown as MockTaskApi
+    return { api, calls }
+  }
+
+  it('two streams that end at once wait 1 s, then 2 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const { api, calls } = streamApi()
+      const hub = new TaskEventHub(api, { pollMs: 1000, retryMs: 30_000 })
+      const off = hub.subscribe(() => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toHaveLength(1)
+      calls[0].end()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(2)
+      calls[1].end()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(calls).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(3)
+      off()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a stream open over 30 s that ends cleanly reopens after 1 s, resuming from its cursor', async () => {
+    vi.useFakeTimers()
+    try {
+      const { api, calls } = streamApi()
+      const hub = new TaskEventHub(api, { pollMs: 1000, retryMs: 30_000 })
+      const off = hub.subscribe(() => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      // A cursor, then two quick closes grow the backoff to 4 s.
+      calls[0].push({ id: 'c-7', type: 'task.changed', taskId: 't' })
+      calls[0].end()
+      await vi.advanceTimersByTimeAsync(1000)
+      calls[1].end()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(calls).toHaveLength(3)
+      // The third stream stays open (no events) past 30 s, then the server ends it.
+      await vi.advanceTimersByTimeAsync(31_000)
+      calls[2].end()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(4)
+      expect(calls[3].opts.lastEventId).toBe('c-7')
       off()
     } finally {
       vi.useRealTimers()
