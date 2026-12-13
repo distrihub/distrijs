@@ -18,6 +18,9 @@ export function wrapFnToolAsUiTool(
     type: 'ui',
     description: fnTool.description,
     parameters: fnTool.parameters,
+    // what the engine reads from the definition travels with the wrapped tool
+    ...(fnTool.is_final !== undefined ? { is_final: fnTool.is_final } : {}),
+    ...(fnTool.waits_on_person !== undefined ? { waits_on_person: fnTool.waits_on_person } : {}),
     component: (props: UiToolProps) => {
       return React.createElement(DefaultToolActions, {
         ...props,

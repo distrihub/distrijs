@@ -40,6 +40,21 @@ export interface ExternalToolDefinition {
   parameters: object; // JSON Schema
   is_final?: boolean;
   prompt?: string;
+  /** The tool waits on a person; see {@link ToolWaitsOnPerson}. */
+  waits_on_person?: ToolWaitsOnPerson;
+}
+
+/**
+ * Marks a client tool that waits on a person (an approval or a question).
+ * The server keeps such a call through compaction and exempts it from the
+ * repeated-call guard. Any other value fails the request, so the client
+ * sends only these two.
+ */
+export type ToolWaitsOnPerson = 'approval' | 'question';
+
+/** True for a value the server accepts as `waits_on_person`. */
+export function isToolWaitsOnPerson(value: unknown): value is ToolWaitsOnPerson {
+  return value === 'approval' || value === 'question';
 }
 
 /**
@@ -621,6 +636,8 @@ export interface ToolDefinition {
 export interface DistriBaseTool extends ToolDefinition {
   type: 'function' | 'ui';
   is_final?: boolean;
+  /** Sent as `waits_on_person` on the tool's definition (see {@link ToolWaitsOnPerson}). */
+  waits_on_person?: ToolWaitsOnPerson;
   autoExecute?: boolean;
   isExternal?: boolean; // True if frontend handles execution, false if backend handles it
   /**

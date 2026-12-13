@@ -8,6 +8,7 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - Tasks, questions and live updates (#107): `DistriClient.listTaskRows`, `getTaskDetail`, `createTask` / `createTasks`, `cancelTaskById`, `listTaskKinds`, `getTaskCounts`, `listQuestions`, `answerQuestion` and `subscribeEvents` (one live stream, resumed with `Last-Event-ID`). Types `TaskRow`, `TaskDetail`, `Question`, `TaskFile`, `TaskKind`, `TaskCounts`, `TaskEvent`; states queued, working, needs_input, done, failed, canceled. The mappers also read today's `/v1/tasks` rows.
 - Starting, cancelling and answering are sent once, never retried; file and output links are kept only when http(s) or a same-site path (`safeLink`) (#107).
 - `TaskListQuery` filters by `startedBy` ('me' or an id) and `startedOnly`; also exported: `NewTask`, `QuestionAnswer`, `TaskListQuery`, `TaskOutput`.
+- A client tool can declare `waits_on_person: 'approval' | 'question'` (e.g. `confirm_plan`); it is sent in `metadata.external_tools[]`, and any other value is dropped so it cannot fail the request (#111). `wrapTools` keeps it.
 - `PendingCallKind` gains `'question'`: an exhaustive `switch` on it needs the new case.
 
 ### @distri/state

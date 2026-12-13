@@ -9,6 +9,7 @@ import {
   DynamicMetadata,
   ExecutorContextMetadata,
   TraceContext,
+  isToolWaitsOnPerson,
 } from './types';
 import { Message, MessageSendParams } from '@a2a-js/sdk';
 import { A2AStreamDecoder } from './encoder';
@@ -395,6 +396,8 @@ export class Agent {
         description: tool.description,
         parameters: tool.parameters,
         is_final: tool.is_final,
+        // Only the two values the server accepts; anything else would fail the request.
+        ...(isToolWaitsOnPerson(tool.waits_on_person) ? { waits_on_person: tool.waits_on_person } : {}),
       })),
     };
 
