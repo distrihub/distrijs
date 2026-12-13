@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0
+
+Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.5.0 → 0.6.0). Angular, components and fs are unchanged and not published.
+
+### @distri/core
+- Tasks, questions and live updates (#107): `DistriClient.listTaskRows`, `getTaskDetail`, `createTask` / `createTasks`, `cancelTaskById`, `listTaskKinds`, `getTaskCounts`, `listQuestions`, `answerQuestion` and `subscribeEvents` (one live stream, resumed with `Last-Event-ID`). Types `TaskRow`, `TaskDetail`, `Question`, `TaskFile`, `TaskKind`, `TaskCounts`, `TaskEvent`; states queued, working, needs_input, done, failed, canceled. The mappers also read today's `/v1/tasks` rows.
+- Starting, cancelling and answering are sent once, never retried; file and output links are kept only when http(s) or a same-site path (`safeLink`) (#107).
+- `TaskListQuery` filters by `startedBy` ('me' or an id) and `startedOnly`; also exported: `NewTask`, `QuestionAnswer`, `TaskListQuery`, `TaskOutput`.
+- `PendingCallKind` gains `'question'`: an exhaustive `switch` on it needs the new case.
+
+### @distri/state
+- New entry `@distri/state/react` (#108): the task hooks `useTasks`, `useTask`, `useCreateTasks`, `useTaskCounts`, `useTaskKinds`, `useQuestions`, with `TaskApiProvider`, `TaskEventHub`, `useTaskLive` and the mock task server `createMockTaskApi`, with no browser code. A `react/` folder serves resolvers that ignore package exports (Metro before 0.82).
+- React is an optional peer: the main entry never imports it.
+- The live stream reopens about a second after the server's planned 5-minute close of a quiet stream (one open over 30 s), resuming from `Last-Event-ID`, instead of backing off (#109).
+- With no provider, the hooks stay loading instead of throwing (#108). Also exported: `DefaultTaskApiProvider`, `useTaskApi`, `mockTaskRow`.
+
+### @distri/react
+- Ready-made task parts (#107): `TaskList`, `TaskPage`, `StartSeveral`, `AskCard`, `AgentList` (a named export; the default export of `components/AgentList` is unchanged), `QuestionList`, styled from distri's theme tokens.
+- `TaskList` shows started tasks by default (an 'All activity' toggle) with Mine · Everyone; `TaskPage` shows the task's files (signed links, refreshed before they lapse), Cancel and Try again (`useTask(id).cancel()`).
+- `DistriProvider` feeds the task hooks; no `TaskApiProvider` is needed. Also exported: `TaskStateMark`, `TASK_STATE_WORDS`, `taskStateWord`, `taskNumber`, `startedByLabel`.
+- New theme variables a host can set: `--distri-wait` and `--distri-run`.
+- Re-exports the task hooks of `@distri/state/react` by name (#108).
+
+### @distri/react-native
+- The task hooks, re-exported from `@distri/state/react`; `useDistriNative().client` feeds them with no setup. With `expo/fetch` the live stream works; with React Native's plain fetch the hooks poll every 10 s (#108).
+
 ## 0.5.0
 
 Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.4.7 → 0.5.0; `@distri/react` skips 0.4.7, it was 0.5.0 already on main). npm has 0.4.6 for core, state and react, and 0.1.0 for react-native.
