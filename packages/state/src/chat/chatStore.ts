@@ -1504,6 +1504,30 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
 
   executeTool: (toolCall: ToolCall, distriTool: DistriAnyTool) => {
+    const completeToolFn = (result: ToolResult) => {
+      try {
+        get().completeTool(toolCall, result);
+      } catch (error) {
+        console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
+        // Update tool call with error status
+        get().updateToolCallStatus(toolCall.tool_call_id, {
+          status: 'error',
+          error: error instanceof Error ? error.message : 'Tool completion failed',
+          endTime: Date.now(),
+        });
+      }
+    };
+    // Every path that cannot run the tool still answers the call with a
+    // failed result. executeTool runs only for a live call this client owns
+    // (initToolCall's isFromStream, or a durable claim), so an unanswered
+    // call is never answered by anyone else: the agent waits for it forever
+    // (a durable run shows "Waiting for you"). A failed result lets the agent
+    // see the error and repair its input.
+    const answerFailed = (message: string) => {
+      completeToolFn(
+        createFailedToolResult(toolCall.tool_call_id, toolCall.tool_name, message, 'Tool execution failed'),
+      );
+    };
     try {
       const commonProps = {
         tool_name: toolCall.tool_name,
@@ -1512,19 +1536,6 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         isExternal: !!distriTool, // Only mark as external if it's actually an external tool
         status: 'running' as ToolCallStatus,
       };
-      const completeToolFn = (result: ToolResult) => {
-        try {
-          get().completeTool(toolCall, result);
-        } catch (error) {
-          console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
-          // Update tool call with error status
-          get().updateToolCallStatus(toolCall.tool_call_id, {
-            status: 'error',
-            error: error instanceof Error ? error.message : 'Tool completion failed',
-            endTime: Date.now(),
-          });
-        }
-      }
       const toolCallState = get().toolCalls.get(toolCall.tool_call_id);
 
       console.log('distriTool', distriTool);
@@ -1634,6 +1645,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
               completeTool: completeToolFn,
             });
           }
+        } else {
+          // Neither a ui nor a function tool: nothing here can run it.
+          throw new Error(`Unsupported tool type: ${String((distriTool as { type?: unknown } | undefined)?.type)}`);
         }
       } catch (componentError) {
         console.error(`❌ Error creating component for tool ${toolCall.tool_name}:`, componentError);
@@ -1648,6 +1662,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           component,
           endTime: Date.now(),
         });
+        // Answer the call: the error (e.g. input that is not valid JSON)
+        // goes back to the agent, which can repair it, instead of the run
+        // waiting forever on a call nobody answers.
+        answerFailed(componentError instanceof Error ? componentError.message : 'Unknown component error');
         return;
       }
 
@@ -1657,20 +1675,26 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       });
     } catch (error) {
       console.error(`❌ Critical error in executeTool for ${toolCall.tool_name}:`, error);
-      // Fallback: create minimal error state
-      get().updateToolCallStatus(toolCall.tool_call_id, {
-        tool_name: toolCall.tool_name,
-        input: toolCall.input,
-        status: 'error',
-        error: `Tool execution failed: ${error instanceof Error ? error.message : 'Critical error'}`,
-        startTime: Date.now(),
-        endTime: Date.now(),
-        isExternal: true,
-        component: renderTool?.({
-          kind: 'error',
-          message: `Critical tool error: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        }),
-      });
+      // Fallback: create minimal error state. The error renderer may be what
+      // threw, so a failure here must not skip answering the call below.
+      try {
+        get().updateToolCallStatus(toolCall.tool_call_id, {
+          tool_name: toolCall.tool_name,
+          input: toolCall.input,
+          status: 'error',
+          error: `Tool execution failed: ${error instanceof Error ? error.message : 'Critical error'}`,
+          startTime: Date.now(),
+          endTime: Date.now(),
+          isExternal: true,
+          component: renderTool?.({
+            kind: 'error',
+            message: `Critical tool error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          }),
+        });
+      } catch (statusError) {
+        console.error(`❌ Could not record the error of ${toolCall.tool_name}:`, statusError);
+      }
+      answerFailed(error instanceof Error ? error.message : 'Critical error');
     }
   },
 
