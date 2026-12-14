@@ -9,6 +9,7 @@ import {
   PartRoot,
   TaskStateMark,
   buttonClass,
+  segmentClass,
   kindTitle,
   shortTime,
   taskNumber,
@@ -34,11 +35,13 @@ export interface TaskListProps {
   /** Answer a row's question in the row. Default true. */
   answerInline?: boolean;
   /**
-   * A Mine · Everyone segment (a member's console; an end user sees only
-   * their own anyway) and "For <who>" on each row. Default false.
+   * A Mine · All mine segment (a member's console; an end user sees only
+   * their own anyway) and "For <who>" on each row. Mine: the tasks the caller
+   * started. All mine: all of the caller's tasks, including those its end
+   * users started (not other members'). Default false.
    */
   showStartedBy?: boolean;
-  /** Start on Mine (with `showStartedBy`). Default false: Everyone. */
+  /** Start on Mine (with `showStartedBy`). Default false: All mine. */
   initialMine?: boolean;
   /**
    * List only tasks someone started (`startedOnly`), with an "All activity"
@@ -109,11 +112,7 @@ export function TaskList({
       type="button"
       aria-pressed={show === value}
       onClick={() => setShow(value)}
-      className={cn(
-        'px-2.5 py-1 text-xs',
-        show === value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-        value === 'needs_input' && 'text-wait',
-      )}
+      className={cn(segmentClass.item, show === value ? segmentClass.on : segmentClass.off, value === 'needs_input' && 'text-wait')}
     >
       {label}
     </button>
@@ -123,25 +122,23 @@ export function TaskList({
     <PartRoot className={cn('flex flex-col gap-2', className)} label="Tasks">
       {showFilters && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex overflow-hidden rounded-md border border-border bg-muted p-0.5">
+          <span className={segmentClass.group}>
             {seg('needs_input', '◆ Needs an answer')}
             {seg('open', 'Open')}
             {seg('all', 'All')}
           </span>
           {showStartedBy && (
-            <span className="inline-flex overflow-hidden rounded-md border border-border bg-muted p-0.5">
+            <span className={segmentClass.group}>
               {[true, false].map((m) => (
                 <button
                   key={String(m)}
                   type="button"
                   aria-pressed={mine === m}
                   onClick={() => setMine(m)}
-                  className={cn(
-                    'px-2.5 py-1 text-xs',
-                    mine === m ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-                  )}
+                  title={m ? 'Tasks you started' : 'All your tasks, including those your end users started'}
+                  className={cn(segmentClass.item, mine === m ? segmentClass.on : segmentClass.off)}
                 >
-                  {m ? 'Mine' : 'Everyone'}
+                  {m ? 'Mine' : 'All mine'}
                 </button>
               ))}
             </span>

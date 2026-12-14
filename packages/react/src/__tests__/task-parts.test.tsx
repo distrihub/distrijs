@@ -147,7 +147,7 @@ describe('review fixes', () => {
 })
 
 describe('started by', () => {
-  it('Mine · Everyone filters by startedBy and rows say who for', async () => {
+  it('Mine · All mine filters by startedBy and rows say who for', async () => {
     const { wrapper } = setup({ me: { kind: 'member', id: 'm-jun', label: 'jun@heyzippy.io' } })
     render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })
     await screen.findByText('Counter-arguments · Sec 1 English')
@@ -157,11 +157,34 @@ describe('started by', () => {
     expect(screen.getByText('How did 1A do on comprehension this term?')).toBeTruthy()
   })
 
-  it('the counts line follows Mine · Everyone and shows failed tasks', async () => {
+  it('labels the wider choice All mine (never Everyone), with a tooltip', async () => {
+    const { wrapper } = setup()
+    render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })
+    await screen.findByText('Counter-arguments · Sec 1 English')
+    expect(screen.queryByText('Everyone')).toBeNull()
+    const allMine = screen.getByRole('button', { name: 'All mine' })
+    expect(allMine.getAttribute('aria-pressed')).toBe('true')
+    expect(allMine.getAttribute('title')).toMatch(/end users/)
+    expect(screen.getByRole('button', { name: 'Mine' }).getAttribute('title')).toBe('Tasks you started')
+  })
+
+  it('the selected segment has a background even with no host theme (fallback colours)', async () => {
+    const { wrapper } = setup()
+    render(<TaskList initialShow="all" kinds={demoKinds} />, { wrapper })
+    await screen.findByText('Counter-arguments · Sec 1 English')
+    const all = screen.getByRole('button', { name: 'All' })
+    expect(all.getAttribute('aria-pressed')).toBe('true')
+    // With --background unset, the fallback (distri's light theme) applies.
+    expect(all.className).toContain('hsl(var(--background,0_0%_100%))')
+    expect(all.parentElement?.className).toContain('hsl(var(--muted,210_40%_96%))')
+    expect(screen.getByRole('button', { name: 'Open' }).className).not.toContain('--background')
+  })
+
+  it('the counts line follows Mine · All mine and shows failed tasks', async () => {
     const { wrapper } = setup({ me: { kind: 'member', id: 'm-jun', label: 'jun@heyzippy.io' } })
     const { container } = render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })
     const line = () => container.querySelector('[aria-live="polite"]')?.textContent ?? ''
-    // Everyone: Ms Tan's working, needs-an-answer, done and failed tasks, Jun's queued one.
+    // All mine: Ms Tan's working, needs-an-answer, done and failed tasks, Jun's queued one.
     await waitFor(() => expect(line()).toContain('1 working · 1 queued'), { timeout: 5000 })
     expect(line()).toContain('1 failed')
     fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
