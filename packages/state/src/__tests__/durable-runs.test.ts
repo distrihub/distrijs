@@ -252,6 +252,30 @@ describe('a live call on a durable server', () => {
   });
 });
 
+describe('a live call with input that is not valid JSON (Zippy, 0.5.0 hang)', () => {
+  it('is answered on the server with a failed result, so the run goes on', async () => {
+    const server = fakeServer();
+    const agent = server.agentFor();
+    const { tool, handler } = bookTable();
+    const { store } = setup(agent, [tool]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    store.getState().setDurableRuns(true);
+    store.getState().processMessage(ev({ type: 'run_started', taskId: 'task-1', data: { taskId: 'task-1' } }), true);
+    store.getState().processMessage(ev({
+      type: 'tool_calls', taskId: 'task-1',
+      data: { tool_calls: [{ tool_call_id: 'bad-1', tool_name: 'book_table', input: '{"party": 2, ' }] },
+    }), true);
+    await vi.waitFor(() => expect(server.completed).toHaveLength(1));
+    expect(agent.claimPendingCall).toHaveBeenCalledWith('bad-1', store.getState().instanceId);
+    expect(handler).not.toHaveBeenCalled();
+    const result = server.completed[0] as unknown as { tool_call_id: string; parts: Array<{ data: { success: boolean; error: string } }> };
+    expect(result.tool_call_id).toBe('bad-1');
+    expect(result.parts[0].data.success).toBe(false);
+    expect(result.parts[0].data.error).toMatch(/not a valid JSON/);
+    expect(store.getState().toolCalls.get('bad-1')?.status).toBe('error');
+  });
+});
+
 describe('a call the server expired (S5)', () => {
   it('marks the call expired when its timed-out result arrives', () => {
     const { tool } = bookTable();
