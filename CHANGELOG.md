@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.5.0 → 0.5.1, in lockstep: they pin each other exactly). A patch from `release/0.5.x` (tag v0.5.0); only `@distri/state` changes.
+
+### @distri/state
+- `executeTool` answers every call it cannot run with a failed result. A tool call whose input is not valid JSON (and a renderer that throws, or a tool of an unknown type) used to set the call's status to `error` and post nothing, so the agent waited forever and a durable run stayed on "Waiting for you". The agent now gets the error back and can repair its input.
+
 ## 0.5.0
 
 Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.4.7 → 0.5.0; `@distri/react` skips 0.4.7, it was 0.5.0 already on main). npm has 0.4.6 for core, state and react, and 0.1.0 for react-native.
