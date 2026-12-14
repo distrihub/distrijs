@@ -49,4 +49,33 @@ describe('useChat parity with @distri/react', () => {
     expect(result.current.messages).toEqual([initialMessage]);
     expect(result.current.store.getState().messages).toEqual([]);
   });
+
+  it('recovers pending tool calls on load, as @distri/react does (durable runs)', async () => {
+    const handler = vi.fn(async () => ({ ok: true }));
+    const call = {
+      id: 'call-1', task_id: 'task-1', thread_id: 'thread-3', kind: 'client_tool', tool_name: 'confirm_plan',
+      request: { tool_call_id: 'call-1', tool_name: 'confirm_plan', input: {} }, status: 'pending',
+    };
+    const agent = {
+      ...makeAgent(),
+      supportsDurableRuns: vi.fn(async () => true),
+      listPendingCalls: vi.fn(async () => [call]),
+      claimPendingCall: vi.fn(async () => ({ claimed: true, until: 'later' })),
+      completeTool: vi.fn(async () => ({ status: 'completed' })),
+      resubscribe: vi.fn(() => emptyStream()),
+    } as unknown as Agent;
+    const tool = { type: 'function' as const, name: 'confirm_plan', description: '', parameters: {}, handler, autoExecute: true, isExternal: true };
+    const externalTools = [tool];
+    renderHook(() => useChat({ threadId: 'thread-3', agent, externalTools }));
+
+    await vi.waitFor(() => expect(agent.listPendingCalls).toHaveBeenCalledWith({ threadId: 'thread-3' }));
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+  });
+
+  it('does not probe a thread it was told is new (threadKnown: false)', async () => {
+    const agent = { ...makeAgent(), supportsDurableRuns: vi.fn(async () => true), listPendingCalls: vi.fn(async () => []) } as unknown as Agent;
+    renderHook(() => useChat({ threadId: 'thread-4', agent, threadKnown: false }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(agent.listPendingCalls).not.toHaveBeenCalled();
+  });
 });

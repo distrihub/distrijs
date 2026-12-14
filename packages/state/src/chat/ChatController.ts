@@ -123,10 +123,27 @@ export class ChatController {
   constructor(private readonly store: ChatStore, threadId: string, options: { threadKnown?: boolean } = {}) {
     this.threadId = threadId;
     this.threadKnown = options.threadKnown !== false;
+    store.getState().setOnToolDelivered(this.onToolDelivered);
   }
+
+  /**
+   * Durable runs: an answer reached the server and the run resumes there.
+   * With no stream open (the turn's stream ended, e.g. at the server's idle
+   * limit), follow the task so the resumed run shows up live.
+   */
+  private readonly onToolDelivered = (taskId: string | undefined, toolCallId: string): void => {
+    const { agent } = this;
+    if (!agent || this.abortController || this.store.getState().isStreaming) return;
+    const id = taskId ?? this.store.getState().currentTaskId;
+    if (!id) return;
+    // Skip the history up to the park that waited on this call.
+    void this.followParked(agent, id, new Set([toolCallId]));
+  };
 
   setAgent(agent: Agent | null): void {
     this.agent = agent;
+    // Again here: a StrictMode remount disposes the controller, then sets the agent.
+    this.store.getState().setOnToolDelivered(this.onToolDelivered);
   }
 
   setExternalTools(tools: DistriBaseTool[] | undefined): void {
@@ -353,6 +370,8 @@ export class ChatController {
     if (!agent || typeof agent.listPendingCalls !== 'function') return [];
     const durable = await this.refreshDurableRuns(agent);
     if (!durable) return [];
+    // Answers that could not be sent before go again now.
+    void this.store.getState().resendUndelivered();
 
     const calls = (await agent.listPendingCalls({ threadId: this.threadId }))
       .filter((c) => c.status === 'pending');
@@ -475,6 +494,8 @@ export class ChatController {
       // The first resubscribe after a plain close goes at once (as before).
       if (attempt > 1 || (attempt === 1 && result.dropped)) await this.resubscribeDelay(attempt);
       if (ac.signal.aborted) return;
+      // An answer that could not be sent before is sent again on reconnect.
+      void this.store.getState().resendUndelivered();
       result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
         live: false,
         durable,
@@ -505,6 +526,7 @@ export class ChatController {
         if (attempt === undefined) return;
         if (attempt > 0) await this.resubscribeDelay(attempt);
         if (ac.signal.aborted) return;
+        if (attempt > 0) void this.store.getState().resendUndelivered();
         result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
           live: false,
           durable: true,
@@ -589,6 +611,9 @@ export class ChatController {
 
   /** Abort any in-flight stream. Call on unmount/disposal. */
   dispose(): void {
+    if (this.store.getState().onToolDelivered === this.onToolDelivered) {
+      this.store.getState().setOnToolDelivered(undefined);
+    }
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;

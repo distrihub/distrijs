@@ -89,6 +89,23 @@ describe('claimPendingCall', () => {
 })
 
 describe('completeTool', () => {
+  it('with the default retries, outlasts a 502 that lasts 20 s (an API restart)', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = Date.now()
+      fetchMock.mockImplementation(async () =>
+        Date.now() - start < 20_000 ? json({ error: 'bad gateway' }, 502) : json({ status: 'completed' }))
+      const client = new DistriClient({ baseUrl: BASE_URL, headers: { Authorization: 'Bearer test-token' }, retryAttempts: 0 })
+      const out = client.completeTool('agent', result)
+      const settled = out.then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, e }))
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(await settled).toEqual({ ok: true, v: { status: 'completed' } })
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('posts the result and reports completed', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'ok' }))
     const out = await makeClient().completeTool('agent', result)

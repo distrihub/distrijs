@@ -322,9 +322,9 @@ export class DistriClient {
       headers,
       interceptor: config.interceptor ?? (async (init?: RequestInit) => Promise.resolve(init)),
       completeToolRetry: {
-        attempts: config.completeToolRetry?.attempts ?? 5,
-        baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 300,
-        maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 5000,
+        attempts: config.completeToolRetry?.attempts ?? 7,
+        baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 1000,
+        maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 8000,
       },
       onTokenRefresh: config.onTokenRefresh,
       clientId: config.clientId,

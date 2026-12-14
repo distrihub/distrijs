@@ -157,6 +157,12 @@ export interface ToolCallState {
    * the claim and runs the tool.
    */
   remoteStatus?: 'expired' | 'running_elsewhere';
+  /**
+   * Durable runs: answered here, but sending the answer failed after every
+   * retry (e.g. the API was restarting). The answer is kept and sent again
+   * on the next reconnect or recover; the call is not marked failed.
+   */
+  undelivered?: boolean;
 }
 
 export interface ChatState {
@@ -317,6 +323,14 @@ export interface ChatStateStore extends ChatState {
    *  answer lands in the SAME turn. */
   resumeWithToolResult?: (parts: DistriPart[]) => Promise<void>;
   setResumeWithToolResult: (fn: ((parts: DistriPart[]) => Promise<void>) | undefined) => void;
+  /**
+   * Durable runs: called after an answer reached the server (`complete-tool`).
+   * The ChatController sets it to follow the resumed run when no stream is open.
+   */
+  onToolDelivered?: (taskId: string | undefined, toolCallId: string) => void;
+  setOnToolDelivered: (fn: ((taskId: string | undefined, toolCallId: string) => void) | undefined) => void;
+  /** Durable runs: send again every answer kept as `undelivered`. */
+  resendUndelivered: () => Promise<void>;
   /** Durable runs: set whether the server parks runs (see `durableRuns`). */
   setDurableRuns: (durable: boolean) => void;
   /** `durableRuns`: the agent card declares the durable-runs extension. */
@@ -1345,6 +1359,18 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
   resumeWithToolResult: undefined,
   setResumeWithToolResult: (fn) => set({ resumeWithToolResult: fn }),
+  onToolDelivered: undefined,
+  setOnToolDelivered: (fn) => set({ onToolDelivered: fn }),
+
+  resendUndelivered: async () => {
+    const sends: Promise<void>[] = [];
+    for (const call of get().toolCalls.values()) {
+      if (!call.undelivered || !call.result || completingToolCallIds.has(call.tool_call_id)) continue;
+      const toolCall: ToolCall = { tool_call_id: call.tool_call_id, tool_name: call.tool_name, input: call.input ?? {} };
+      sends.push(get().completeTool(toolCall, call.result));
+    }
+    await Promise.all(sends);
+  },
 
   setDurableRuns: (durable: boolean) => set({ durableRuns: durable }),
 
@@ -1450,6 +1476,11 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
         await agent.completeTool(result);
+        if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
+          get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: undefined });
+        }
+        // The run resumes on the server: follow it if no stream is open.
+        get().onToolDelivered?.(ownerTaskId, toolCall.tool_call_id);
       } else if (!get().isStreaming && resume) {
         console.log(`↻ Tool ${toolCall.tool_name} answered after timeout — resuming via new tool message`);
         await resume([...result.parts]);
@@ -1475,15 +1506,11 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       }
       if (get().isDurable()) {
         // The server still holds the call (retries are exhausted, not the
-        // wait): show the failure on this call only, and let the next sync
-        // send the stored result again.
-        console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
+        // wait, e.g. the API was restarting): keep the answer and send it
+        // again on the next reconnect or recover. The call is not failed.
+        console.warn(`Could not send the answer to ${toolCall.tool_name} yet; it is kept and sent again on reconnect:`, error);
         startedToolCallIds.delete(toolCall.tool_call_id);
-        get().updateToolCallStatus(toolCall.tool_call_id, {
-          status: 'error',
-          error: error instanceof Error ? error.message : 'Tool completion failed',
-          endTime: Date.now(),
-        });
+        get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: true });
         return;
       }
       console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);

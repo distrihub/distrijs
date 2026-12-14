@@ -583,3 +583,64 @@ describe('a stream the server closed at its idle limit (stream_closed)', () => {
     expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
   });
 });
+
+describe('an answer after the turn\'s stream ended (0.6.0 fixes)', () => {
+  const history = [
+    { type: 'run_started', taskId: 'task-1', data: { taskId: 'task-1' } },
+    { type: 'tool_calls', taskId: 'task-1', data: { tool_calls: [{ tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} }] } },
+    { type: 'run_parked', taskId: 'task-1', data: { taskId: 'task-1', pending: ['c1'] } },
+  ];
+  const resumed = [
+    { type: 'tool_results', taskId: 'task-1', data: { results: [{ tool_call_id: 'c1', tool_name: 'confirm_plan', parts: [] }] } },
+    { type: 'text_message_start', taskId: 'task-1', data: { message_id: 'm2', step_id: 's2', role: 'assistant' } },
+    { type: 'text_message_content', taskId: 'task-1', data: { message_id: 'm2', step_id: 's2', delta: 'Plan saved.' } },
+    { type: 'run_finished', taskId: 'task-1', data: { taskId: 'task-1' } },
+  ];
+  const answer = { tool_call_id: 'c1', tool_name: 'confirm_plan', parts: [{ part_type: 'data' as const, data: { approved: true } }] };
+  const call = { tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} };
+
+  it('follows the task again after complete-tool when no stream is open, so the resumed run shows', async () => {
+    let answered = false;
+    const server = fakeServer();
+    const agent = server.agentFor({
+      // The turn's stream ends while parked (the server's idle close) and the
+      // follow gives up; then the person answers.
+      invokeStream: vi.fn(async () => streamOf(history)),
+      resubscribe: vi.fn(() => streamOf(answered ? [...history, ...resumed] : history)),
+      completeTool: vi.fn(async () => { answered = true; return { status: 'completed' }; }),
+    });
+    const { store, controller } = setup(agent, []);
+    await controller.sendMessage('plan it');
+    expect(store.getState().isStreaming).toBe(false);
+    const before = (agent.resubscribe as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    await store.getState().completeTool(call, answer);
+    await vi.waitFor(() => expect(text(store)).toEqual(['Plan saved.']));
+    expect((agent.resubscribe as ReturnType<typeof vi.fn>).mock.calls.length).toBe(before + 1);
+    expect(agent.resubscribe).toHaveBeenLastCalledWith('task-1', expect.anything());
+    await vi.waitFor(() => expect(store.getState().isStreaming).toBe(false));
+    expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
+  });
+
+  it('keeps an answer it could not send (not failed) and sends it again on recover', async () => {
+    const server = fakeServer([pendingCall('c1', { tool_name: 'confirm_plan', request: { tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} } })]);
+    const completeTool = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Failed to complete tool: Bad Gateway'), { statusCode: 502 }))
+      .mockResolvedValue({ status: 'completed' });
+    const agent = server.agentFor({ completeTool, resubscribe: vi.fn(() => streamOf([])) });
+    const { store, controller } = setup(agent, []);
+    store.getState().setDurableRuns(true);
+    store.getState().processMessage(history[1] as DistriChatMessage, false);
+
+    await store.getState().completeTool(call, answer);
+    const kept = store.getState().toolCalls.get('c1');
+    expect(kept?.status).toBe('completed');
+    expect(kept?.undelivered).toBe(true);
+    expect(kept?.error).toBeUndefined();
+
+    await controller.recoverPendingCalls({ follow: false });
+    await vi.waitFor(() => expect(completeTool).toHaveBeenCalledTimes(2));
+    expect(completeTool.mock.calls[1][0]).toMatchObject({ tool_call_id: 'c1', parts: answer.parts });
+    await vi.waitFor(() => expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined());
+  });
+});
