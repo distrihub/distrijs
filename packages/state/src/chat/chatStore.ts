@@ -505,6 +505,15 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   const isClosedCallError = (err: unknown): err is ToolCallClosedError =>
     err instanceof ToolCallClosedError || (err as { name?: string } | null)?.name === 'ToolCallClosedError';
 
+  /**
+   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`)
+   * or the server answered 5xx. Any other error (a 4xx) will not.
+   */
+  const isTransientSendError = (err: unknown): boolean => {
+    const e = err as { code?: string; statusCode?: number } | null;
+    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && e.statusCode >= 500);
+  };
+
   return createStore<ChatStateStore>((set, get) => ({
   isStreaming: false,
   isLoading: false,
@@ -1476,11 +1485,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
         await agent.completeTool(result);
-        if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
-          get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: undefined });
+        // The send can take up to ~31 s: the chat may have been cleared or
+        // switched agent meanwhile. Only a call still shown here, on the same
+        // agent, updates the chat or follows its task.
+        const stillHere = get().agent === agent && get().toolCalls.has(toolCall.tool_call_id);
+        if (stillHere) {
+          if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
+            get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: undefined });
+          }
+          // The run resumes on the server: follow it if no stream is open.
+          get().onToolDelivered?.(ownerTaskId, toolCall.tool_call_id);
         }
-        // The run resumes on the server: follow it if no stream is open.
-        get().onToolDelivered?.(ownerTaskId, toolCall.tool_call_id);
       } else if (!get().isStreaming && resume) {
         console.log(`↻ Tool ${toolCall.tool_name} answered after timeout — resuming via new tool message`);
         await resume([...result.parts]);
@@ -1496,6 +1511,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // this call is over; the run is not.
         get().updateToolCallStatus(toolCall.tool_call_id, {
           status: 'error',
+          undelivered: undefined,
           remoteStatus: error.reason === 'expired' ? 'expired' : undefined,
           error: error.reason === 'expired'
             ? 'Expired: the agent stopped waiting for this result'
@@ -1504,13 +1520,30 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         });
         return;
       }
-      if (get().isDurable()) {
-        // The server still holds the call (retries are exhausted, not the
-        // wait, e.g. the API was restarting): keep the answer and send it
-        // again on the next reconnect or recover. The call is not failed.
+      if (get().isDurable() && isTransientSendError(error)) {
+        // The server still holds the call; the send failed on the network or
+        // a 5xx after every retry (e.g. the API was restarting): keep the
+        // answer (in memory) and send it again on the next reconnect or
+        // recover. The call is not failed.
         console.warn(`Could not send the answer to ${toolCall.tool_name} yet; it is kept and sent again on reconnect:`, error);
         startedToolCallIds.delete(toolCall.tool_call_id);
-        get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: true });
+        if (get().toolCalls.has(toolCall.tool_call_id)) {
+          get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: true });
+        }
+        return;
+      }
+      if (get().isDurable()) {
+        // Any other refusal (a 4xx such as no such pending call): show the
+        // failure on this call only; the next sync may send the stored
+        // result again.
+        console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
+        startedToolCallIds.delete(toolCall.tool_call_id);
+        get().updateToolCallStatus(toolCall.tool_call_id, {
+          status: 'error',
+          undelivered: undefined,
+          error: error instanceof Error ? error.message : 'Tool completion failed',
+          endTime: Date.now(),
+        });
         return;
       }
       console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);

@@ -2,6 +2,10 @@ import { Agent, DistriChatMessage } from '@distri/core';
 import { ChatStore } from './chatStore';
 
 const MAX_RECONNECTS = 3;
+/** A `stream_closed` sooner than this is a failed attempt, not the server's idle limit. */
+const MIN_IDLE_CLOSE_MS = 10_000;
+/** Wait after a clean close before following again. */
+const CLOSED_REOPEN_MS = 1000;
 
 /**
  * Seed the fork task-tree from persisted history (render-only — never pumped
@@ -64,6 +68,7 @@ export class TaskStreamingController {
         let sawTransientError = false;
         let sawTerminal = false;
         let sawClosed = false;
+        const passStartedAt = Date.now();
         try {
           const stream: AsyncGenerator<DistriChatMessage> = agent.resubscribe(taskId, { signal: ac.signal });
           for await (const evt of stream) {
@@ -97,8 +102,19 @@ export class TaskStreamingController {
 
         if (this.cancelled || ac.signal.aborted) return;
         if (!sawTerminal && sawClosed) {
-          // A clean close at the server's idle limit: follow again at once.
-          attempt = 0;
+          // A clean close at the server's idle limit: follow again after a
+          // second. A close sooner than an idle limit could be (a proxy, a
+          // short setting) counts as a failed attempt, so it cannot loop.
+          if (Date.now() - passStartedAt < MIN_IDLE_CLOSE_MS) {
+            attempt += 1;
+            if (attempt > MAX_RECONNECTS) {
+              onTerminalChange?.(true);
+              return;
+            }
+          } else {
+            attempt = 0;
+          }
+          await new Promise((r) => setTimeout(r, CLOSED_REOPEN_MS));
           continue;
         }
         if (sawTerminal || !sawTransientError) {

@@ -20,9 +20,16 @@ import { ReplayDeduper } from './durable';
 /**
  * Resubscribe attempts in a row that deliver nothing before giving up
  * (durable runs). A pass that shows new events, or that the server ended
- * cleanly (`stream_closed`), does not count.
+ * cleanly (`stream_closed`) after a while, does not count.
  */
 const MAX_RESUBSCRIBES = 3;
+
+/**
+ * A `stream_closed` pass that showed nothing and lasted less than this is a
+ * miss, not the server's idle limit (a proxy or a misconfigured limit would
+ * otherwise make a tight loop).
+ */
+const MIN_IDLE_CLOSE_MS = 10_000;
 
 /** What one pass over a stream saw. */
 interface PumpResult {
@@ -36,16 +43,19 @@ interface PumpResult {
   closed: boolean;
   /** New events (not replays) were shown. */
   delivered: boolean;
+  /** How long the pass lasted (ms). */
+  durationMs: number;
 }
 
 /**
- * Counts resubscribe passes that got nowhere. Returns the wait before the
- * next pass, or `undefined` to give up.
+ * Counts resubscribe passes that got nowhere. Returns the miss count (0 for
+ * a clean close that does not count), or `undefined` to give up.
  */
 function nextResubscribe(result: PumpResult, state: { misses: number }): number | undefined {
   if (result.delivered) state.misses = 0;
-  // A clean close is the server's own idle limit: resubscribe at once.
-  if (result.closed) return 0;
+  // The server's idle limit: not a miss when the pass showed something or
+  // stayed open a while.
+  if (result.closed && (result.delivered || result.durationMs >= MIN_IDLE_CLOSE_MS)) return 0;
   state.misses += 1;
   if (state.misses > MAX_RESUBSCRIBES) return undefined;
   return state.misses;
@@ -115,6 +125,10 @@ export class ChatController {
   /** Sleep used between resubscribe attempts (tests shorten it). */
   resubscribeDelay: (attempt: number) => Promise<void> = (attempt) =>
     new Promise((r) => setTimeout(r, 500 * attempt));
+  /** Wait after a stream the server closed (`stream_closed`) before resubscribing (tests shorten it). */
+  closedDelay: () => Promise<void> = () => new Promise((r) => setTimeout(r, 1000));
+  /** Clock for pass durations (tests set it). */
+  clock: () => number = () => Date.now();
 
   /**
    * @param options.threadKnown `false` for a thread id the client just minted
@@ -133,7 +147,8 @@ export class ChatController {
    */
   private readonly onToolDelivered = (taskId: string | undefined, toolCallId: string): void => {
     const { agent } = this;
-    if (!agent || this.abortController || this.store.getState().isStreaming) return;
+    if (!agent || agent !== this.store.getState().agent) return;
+    if (this.abortController || this.store.getState().isStreaming) return;
     const id = taskId ?? this.store.getState().currentTaskId;
     if (!id) return;
     // Skip the history up to the park that waited on this call.
@@ -156,6 +171,7 @@ export class ChatController {
    * current id only `known: true` applies: a sent-on thread stays known.
    */
   setThreadId(threadId: string, options: { known?: boolean } = {}): void {
+    this.store.getState().setOnToolDelivered(this.onToolDelivered);
     if (threadId !== this.threadId) {
       this.threadId = threadId;
       this.threadKnown = options.known !== false;
@@ -491,6 +507,7 @@ export class ChatController {
       if (!taskId || ac.signal.aborted) return;
       const attempt = nextResubscribe(result, misses);
       if (attempt === undefined) break;
+      if (result.closed) await this.closedDelay();
       // The first resubscribe after a plain close goes at once (as before).
       if (attempt > 1 || (attempt === 1 && result.dropped)) await this.resubscribeDelay(attempt);
       if (ac.signal.aborted) return;
@@ -524,9 +541,10 @@ export class ChatController {
       for (;;) {
         const attempt = result ? nextResubscribe(result, misses) : 0;
         if (attempt === undefined) return;
+        if (result?.closed) await this.closedDelay();
         if (attempt > 0) await this.resubscribeDelay(attempt);
         if (ac.signal.aborted) return;
-        if (attempt > 0) void this.store.getState().resendUndelivered();
+        if (result) void this.store.getState().resendUndelivered();
         result = await this.pump(agent.resubscribe(taskId, { signal: ac.signal }), ac, {
           live: false,
           durable: true,
@@ -564,6 +582,7 @@ export class ChatController {
     let dropMessage: string | undefined;
     let closed = false;
     let delivered = false;
+    const startedAt = this.clock();
     let skipping = opts.skipUntilParked && opts.skipUntilParked.size > 0 ? opts.skipUntilParked : undefined;
 
     for await (const event of stream) {
@@ -606,14 +625,14 @@ export class ChatController {
         terminal = true;
       }
     }
-    return { terminal, dropped, dropMessage, closed, delivered };
+    return { terminal, dropped, dropMessage, closed, delivered, durationMs: this.clock() - startedAt };
   }
 
   /** Abort any in-flight stream. Call on unmount/disposal. */
   dispose(): void {
-    if (this.store.getState().onToolDelivered === this.onToolDelivered) {
-      this.store.getState().setOnToolDelivered(undefined);
-    }
+    // The hook stays: useChat disposes on a thread switch and keeps using
+    // this controller. A delivered answer only follows when the call is
+    // still in the store, on the same agent (chatStore.completeTool).
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;

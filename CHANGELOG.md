@@ -10,7 +10,7 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - `TaskListQuery` filters by `startedBy` ('me' or an id) and `startedOnly`; also exported: `NewTask`, `QuestionAnswer`, `TaskListQuery`, `TaskOutput`.
 - A client tool can declare `waits_on_person: 'approval' | 'question'` (e.g. `confirm_plan`); it is sent in `metadata.external_tools[]`, and any other value is dropped so it cannot fail the request (#111). `wrapTools` keeps it.
 - `PendingCallKind` gains `'question'`: an exhaustive `switch` on it needs the new case.
-- Fix: `completeTool` retries for about 31 s (7 attempts, waits of 1, 2, 4, 8, 8 and 8 s), up from about 4.5 s, so an API restart no longer drops an answer (#112).
+- Fix: `completeTool` retries network errors and 5xx for about 31 s (7 attempts, waits of 1, 2, 4, 8, 8 and 8 s), up from about 4.5 s, so an API restart no longer drops an answer (#112). This applies to every server, durable or not: an answer that keeps failing now errors after about 31 s instead of 4.5 s, and the retries are not cut short when the chat unmounts. `completeToolRetry` in the client config sets other values.
 - `stream_closed`: a stream the server ended at its idle limit decodes to a `StreamClosedEvent` (in `DistriEvent`), not a terminal event, also when the run is parked (#112).
 
 ### @distri/state
@@ -18,9 +18,9 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - React is an optional peer: the main entry never imports it.
 - The live stream reopens about a second after the server's planned 5-minute close of a quiet stream (one open over 30 s), resuming from `Last-Event-ID`, instead of backing off (#109).
 - With no provider, the hooks stay loading instead of throwing (#108). Also exported: `DefaultTaskApiProvider`, `useTaskApi`, `mockTaskRow`.
-- Fix: after an answer reaches a durable server with no stream open, the chat follows the task again (`tasks/resubscribe`), so the resumed run shows (#112).
-- Fix: an answer that could not be sent after every retry is kept (`undelivered` on the tool call), not marked failed, and sent again on the next reconnect or recover (#112).
-- Fix: a stream the server closed at its idle limit (`stream_closed`) resubscribes at once and does not use up the chat's 3 retries; a pass with new events resets the count. A task follow (`TaskStreamingController`) reconnects instead of reporting the task finished (#112).
+- Fix: after an answer reaches a durable server with no stream open, the chat follows the task again (`tasks/resubscribe`), so the resumed run shows, also after a thread switch in the same chat. An answer that lands after the chat was cleared or its agent changed follows nothing (#112).
+- Fix: on a durable server, an answer whose send failed on the network or a 5xx after every retry is kept (`undelivered` on the tool call), not marked failed, and sent again on the next reconnect or recover. A 4xx shows the error on the call as before, and a 409 ends it. Kept answers live in memory only: a reload or a thread switch drops them, and the next recover asks the person again (#112).
+- Fix: a stream the server closed at its idle limit (`stream_closed`) resubscribes after about a second and does not use up the chat's 3 retries; a pass with new events resets the count. A close that showed nothing and came within 10 s counts as a retry, so a proxy that closes at once cannot loop. A task follow (`TaskStreamingController`) reconnects after such a close instead of reporting the task finished (#112).
 
 ### @distri/react
 - Ready-made task parts (#107): `TaskList`, `TaskPage`, `StartSeveral`, `AskCard`, `AgentList` (a named export; the default export of `components/AgentList` is unchanged), `QuestionList`, styled from distri's theme tokens.
