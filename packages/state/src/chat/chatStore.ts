@@ -1518,12 +1518,19 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       }
     };
     // Every path that cannot run the tool still answers the call with a
-    // failed result. executeTool runs only for a live call this client owns
-    // (initToolCall's isFromStream, or a durable claim), so an unanswered
-    // call is never answered by anyone else: the agent waits for it forever
-    // (a durable run shows "Waiting for you"). A failed result lets the agent
-    // see the error and repair its input.
+    // failed result. A live call this client owns (initToolCall's
+    // isFromStream, or a durable claim: live and still pending here) is
+    // answered by nobody else, so leaving it unanswered makes the agent wait
+    // forever (a durable run shows "Waiting for you"). A failed result lets
+    // the agent see the error and repair its input. A call this client does
+    // not own (a replay, a manual trigger with no store entry, one already
+    // settled or running) is never answered from here.
+    const startState = get().toolCalls.get(toolCall.tool_call_id);
+    const owned = startState?.isLiveStream === true && startState.status === 'pending';
+    // Once the handler started, its own completion answers the call.
+    let handlerStarted = false;
     const answerFailed = (message: string) => {
+      if (!owned || handlerStarted) return;
       completeToolFn(
         createFailedToolResult(toolCall.tool_call_id, toolCall.tool_name, message, 'Tool execution failed'),
       );
@@ -1604,6 +1611,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
               // still renders via MinimalToolRow because the
               // `tool_calls` event lives in `messages` regardless.
             } else {
+              handlerStarted = true;
               (async () => {
                 try {
                   const handlerResult = await fnTool.handler(toolCall.input);
@@ -2085,9 +2093,13 @@ function validateToolCallInput(toolCall: ToolCall): string | null {
     try {
       JSON.parse(toolCall.input);
       return null;
-    } catch {
-      return notValidJson;
+    } catch (parseError) {
+      // The agent reads this and retries: say what was wrong and what to send.
+      const why = parseError instanceof Error ? ` (${parseError.message})` : '';
+      return `${notValidJson}${why}. Send the tool's arguments as one complete JSON object.`;
     }
   }
-  return typeof toolCall.input === 'object' ? null : notValidJson;
+  return typeof toolCall.input === 'object'
+    ? null
+    : `${notValidJson} (got a ${typeof toolCall.input}). Send the tool's arguments as one JSON object.`;
 }

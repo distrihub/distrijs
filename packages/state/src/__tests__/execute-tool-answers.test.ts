@@ -35,6 +35,13 @@ describe('executeTool answers a call it cannot run', () => {
     expect(data.error).toMatch(pattern);
   };
 
+  /** A call as it arrives live: shown pending, owned by this client. */
+  const live = (store: ReturnType<typeof createChatStore>, call: { tool_call_id: string; tool_name: string; input: unknown }) => {
+    store.getState().initToolCall(call as never, undefined, false);
+    store.getState().updateToolCallStatus(call.tool_call_id, { isLiveStream: true, status: 'pending' });
+    return call as never;
+  };
+
   const fnTool = (over: Record<string, unknown> = {}) => ({
     type: 'function', name: 'db_put', description: '', parameters: {},
     handler: vi.fn(async () => ({ ok: true })), autoExecute: true, ...over,
@@ -43,20 +50,18 @@ describe('executeTool answers a call it cannot run', () => {
   it('input that is not valid JSON: a failed result goes back to the agent', () => {
     const { store, completeTool } = setup();
     const tool = fnTool();
-    const call = { tool_call_id: 'bad', tool_name: 'db_put', input: '{"key": "a", ' } as never;
-    // As it arrives live: shown pending, then run here.
-    store.getState().initToolCall(call, undefined, false);
-    store.getState().updateToolCallStatus('bad', { isLiveStream: true, status: 'pending' });
+    const call = live(store, { tool_call_id: 'bad', tool_name: 'db_put', input: '{"key": "a", ' });
     store.getState().executeTool(call, tool);
-    failedWith(completeTool, 'bad', /not a valid JSON/);
+    // The agent is told what was wrong and what to send.
+    failedWith(completeTool, 'bad', /not a valid JSON string or object \(.+\)\. Send the tool's arguments as one complete JSON object/);
     expect((tool as { handler: ReturnType<typeof vi.fn> }).handler).not.toHaveBeenCalled();
     expect(store.getState().toolCalls.get('bad')?.status).toBe('error');
   });
 
   it('a confirm tool with bad input is answered too (no UI is shown for it)', () => {
     const { store, completeTool } = setup();
-    store.getState().executeTool({ tool_call_id: 'c', tool_name: 'send', input: 42 } as never, fnTool({ autoExecute: false }));
-    failedWith(completeTool, 'c', /not a valid JSON/);
+    store.getState().executeTool(live(store, { tool_call_id: 'c', tool_name: 'send', input: 42 }), fnTool({ autoExecute: false }));
+    failedWith(completeTool, 'c', /not a valid JSON string or object \(got a number\)/);
   });
 
   it('a renderer that throws for the tool is answered', () => {
@@ -66,7 +71,7 @@ describe('executeTool answers a call it cannot run', () => {
     });
     const { store, completeTool } = setup(renderTool as never);
     const ui = { type: 'ui', name: 'pick', description: '', parameters: {}, component: () => null } as never;
-    store.getState().executeTool({ tool_call_id: 'u', tool_name: 'pick', input: {} } as never, ui);
+    store.getState().executeTool(live(store, { tool_call_id: 'u', tool_name: 'pick', input: {} }), ui);
     failedWith(completeTool, 'u', /render boom/);
   });
 
@@ -74,24 +79,37 @@ describe('executeTool answers a call it cannot run', () => {
     const renderTool = vi.fn(() => { throw new Error('renderer down'); });
     const { store, completeTool } = setup(renderTool as never);
     const ui = { type: 'ui', name: 'pick', description: '', parameters: {}, component: () => null } as never;
-    store.getState().executeTool({ tool_call_id: 'o', tool_name: 'pick', input: {} } as never, ui);
+    store.getState().executeTool(live(store, { tool_call_id: 'o', tool_name: 'pick', input: {} }), ui);
     failedWith(completeTool, 'o', /renderer down/);
   });
 
   it('a tool of an unknown type is answered', () => {
     const { store, completeTool } = setup();
-    store.getState().executeTool({ tool_call_id: 'x', tool_name: 'odd', input: {} } as never, { type: 'mystery', name: 'odd' } as never);
+    store.getState().executeTool(live(store, { tool_call_id: 'x', tool_name: 'odd', input: {} }), { type: 'mystery', name: 'odd' } as never);
     failedWith(completeTool, 'x', /Unsupported tool type: mystery/);
   });
 
   it('valid input still runs the handler and answers with its result', async () => {
     const { store, completeTool } = setup();
     const tool = fnTool();
-    store.getState().initToolCall({ tool_call_id: 'ok', tool_name: 'db_put', input: {} }, undefined, false);
-    store.getState().updateToolCallStatus('ok', { isLiveStream: true, status: 'pending' });
-    store.getState().executeTool({ tool_call_id: 'ok', tool_name: 'db_put', input: '{"key":"a"}' } as never, tool);
+    store.getState().executeTool(live(store, { tool_call_id: 'ok', tool_name: 'db_put', input: '{"key":"a"}' }), tool);
     await vi.waitFor(() => expect(completeTool).toHaveBeenCalledTimes(1));
     const data = ((completeTool.mock.calls[0][1] as ToolResult).parts[0] as { data: { success: boolean } }).data;
     expect(data.success).toBe(true);
+  });
+
+  it('a call this client does not own is never answered from here', () => {
+    const { store, completeTool } = setup();
+    const bad = '{"key": ';
+    // A replayed call (history): shown, not live.
+    store.getState().initToolCall({ tool_call_id: 'r', tool_name: 'db_put', input: bad } as never, undefined, false);
+    store.getState().executeTool({ tool_call_id: 'r', tool_name: 'db_put', input: bad } as never, fnTool());
+    // A manual trigger: no store entry, no call the agent issued.
+    store.getState().executeTool({ tool_call_id: 'manual_1', tool_name: 'db_put', input: bad } as never, fnTool());
+    // A live call already settled.
+    live(store, { tool_call_id: 's', tool_name: 'db_put', input: bad });
+    store.getState().updateToolCallStatus('s', { status: 'completed' });
+    store.getState().executeTool({ tool_call_id: 's', tool_name: 'db_put', input: bad } as never, fnTool());
+    expect(completeTool).not.toHaveBeenCalled();
   });
 });
