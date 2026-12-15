@@ -20,6 +20,7 @@ export type {
   CompleteToolOutcome,
   CompleteToolRetryOptions,
   RunParkedEvent,
+  StreamClosedEvent,
   TaskRowState,
   QuestionKind,
   Question,
@@ -36,6 +37,7 @@ export type {
   NewTask,
   TaskCounts,
   TaskListQuery,
+  TaskCountsQuery,
   TaskEventType,
   TaskEvent,
 } from './durable-runs';
