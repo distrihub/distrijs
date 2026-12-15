@@ -87,11 +87,15 @@ export class ToolCallClosedError extends ApiError {
 
 /** Retry policy for `complete-tool` (network errors and 5xx). */
 export interface CompleteToolRetryOptions {
-  /** Attempts in total, including the first (default 5). */
+  /**
+   * Attempts in total, including the first (default 7). With the defaults
+   * the waits are 1, 2, 4, 8, 8 and 8 s: about 31 s, longer than an API
+   * restart (20-30 s).
+   */
   attempts?: number;
-  /** First backoff in ms; doubles each retry (default 300). */
+  /** First backoff in ms; doubles each retry (default 1000). */
   baseDelayMs?: number;
-  /** Backoff cap in ms (default 5000). */
+  /** Backoff cap in ms (default 8000). */
   maxDelayMs?: number;
 }
 
@@ -106,6 +110,20 @@ export interface RunParkedEvent {
     taskId?: string;
     pending: string[];
     deadline?: string;
+  };
+}
+
+/**
+ * The server ended a stream at its idle limit or a pending call's deadline
+ * (`metadata.type: 'stream_closed'`, `final: false`). The run goes on: a
+ * client that still follows it resubscribes (`tasks/resubscribe`).
+ */
+export interface StreamClosedEvent {
+  type: 'stream_closed';
+  data: {
+    taskId?: string;
+    /** `'idle'` | `'deadline'` today; a newer server may send others. */
+    reason: string;
   };
 }
 

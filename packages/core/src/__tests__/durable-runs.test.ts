@@ -89,6 +89,23 @@ describe('claimPendingCall', () => {
 })
 
 describe('completeTool', () => {
+  it('with the default retries, outlasts a 502 that lasts 20 s (an API restart)', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = Date.now()
+      fetchMock.mockImplementation(async () =>
+        Date.now() - start < 20_000 ? json({ error: 'bad gateway' }, 502) : json({ status: 'completed' }))
+      const client = new DistriClient({ baseUrl: BASE_URL, headers: { Authorization: 'Bearer test-token' }, retryAttempts: 0 })
+      const out = client.completeTool('agent', result)
+      const settled = out.then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, e }))
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(await settled).toEqual({ ok: true, v: { status: 'completed' } })
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('posts the result and reports completed', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'ok' }))
     const out = await makeClient().completeTool('agent', result)
@@ -106,6 +123,35 @@ describe('completeTool', () => {
     const out = await makeClient().completeTool('agent', result)
     expect(out).toEqual({ status: 'completed' })
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries a network failure of any error class (expo/fetch throws FetchError, not TypeError)', async () => {
+    class FetchError extends Error {}
+    fetchMock
+      .mockRejectedValueOnce(new FetchError('Network request failed'))
+      .mockRejectedValueOnce(new FetchError('Network request failed'))
+      .mockResolvedValueOnce(json({ status: 'ok' }))
+    expect(await makeClient().completeTool('agent', result)).toEqual({ status: 'completed' })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('a network failure on every attempt ends as COMPLETE_TOOL_ERROR (the chat keeps the answer)', async () => {
+    class FetchError extends Error {}
+    fetchMock.mockRejectedValue(new FetchError('Network request failed'))
+    await expect(makeClient().completeTool('agent', result)).rejects.toMatchObject({ code: 'COMPLETE_TOOL_ERROR' })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('an error before the request (an interceptor, an expired token) is thrown as is, not retried', async () => {
+    const boom = new Error('token expired')
+    const client = new DistriClient({
+      baseUrl: BASE_URL,
+      retryAttempts: 0,
+      completeToolRetry: { attempts: 4, baseDelayMs: 1, maxDelayMs: 2 },
+      interceptor: async () => { throw boom },
+    })
+    await expect(client.completeTool('agent', result)).rejects.toBe(boom)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('gives up after the configured attempts', async () => {

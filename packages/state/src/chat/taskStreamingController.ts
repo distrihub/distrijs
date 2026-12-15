@@ -2,6 +2,10 @@ import { Agent, DistriChatMessage } from '@distri/core';
 import { ChatStore } from './chatStore';
 
 const MAX_RECONNECTS = 3;
+/** A `stream_closed` sooner than this is a failed attempt, not the server's idle limit. */
+const MIN_IDLE_CLOSE_MS = 10_000;
+/** Wait after a clean close before following again. */
+const CLOSED_REOPEN_MS = 1000;
 
 /**
  * Seed the fork task-tree from persisted history (render-only — never pumped
@@ -55,6 +59,9 @@ export class TaskStreamingController {
 
     const run = async () => {
       let attempt = 0;
+      // Each pass replays the whole log: a pass that saw more events than any
+      // before it made progress.
+      let mostSeen = 0;
       while (!this.cancelled && !ac.signal.aborted) {
         // Fresh (re)connect: resubscribe replays the full log from position 0,
         // so wipe the store first and rebuild — avoids doubled text deltas.
@@ -63,10 +70,19 @@ export class TaskStreamingController {
 
         let sawTransientError = false;
         let sawTerminal = false;
+        let sawClosed = false;
+        let seen = 0;
+        const passStartedAt = Date.now();
         try {
           const stream: AsyncGenerator<DistriChatMessage> = agent.resubscribe(taskId, { signal: ac.signal });
           for await (const evt of stream) {
             if (this.cancelled || ac.signal.aborted) break;
+            if ((evt as { type?: string }).type === 'stream_closed') {
+              // The server ended the stream at its idle limit; the run goes on.
+              sawClosed = true;
+              continue;
+            }
+            seen += 1;
             // A follow is observational: its tool calls are replays and never
             // run here (`isFromStream` false). A durable run's waits are
             // answered through the pending-calls list by the owning chat.
@@ -90,6 +106,25 @@ export class TaskStreamingController {
         }
 
         if (this.cancelled || ac.signal.aborted) return;
+        if (!sawTerminal && sawClosed) {
+          // A clean close at the server's idle limit: follow again after a
+          // second. A close that showed nothing new and came sooner than an
+          // idle limit could (a proxy, a short setting) counts as a failed
+          // attempt, so it cannot loop.
+          const progressed = seen > mostSeen;
+          mostSeen = Math.max(mostSeen, seen);
+          if (!progressed && Date.now() - passStartedAt < MIN_IDLE_CLOSE_MS) {
+            attempt += 1;
+            if (attempt > MAX_RECONNECTS) {
+              onTerminalChange?.(true);
+              return;
+            }
+          } else {
+            attempt = 0;
+          }
+          await new Promise((r) => setTimeout(r, CLOSED_REOPEN_MS));
+          continue;
+        }
         if (sawTerminal || !sawTransientError) {
           // Terminal frame seen, or the server closed the stream cleanly
           // (it only closes on the task's own terminal — `until_own_terminal`).

@@ -282,6 +282,9 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   return out;
 }
 
+/** Errors thrown by `fetchImpl` itself: the request failed on the way (see completeTool). */
+const requestFailures = new WeakSet<object>();
+
 export class DistriClient {
   private config: ResolvedConfig;
   private accessToken?: string;
@@ -322,9 +325,9 @@ export class DistriClient {
       headers,
       interceptor: config.interceptor ?? (async (init?: RequestInit) => Promise.resolve(init)),
       completeToolRetry: {
-        attempts: config.completeToolRetry?.attempts ?? 5,
-        baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 300,
-        maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 5000,
+        attempts: config.completeToolRetry?.attempts ?? 7,
+        baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 1000,
+        maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 8000,
       },
       onTokenRefresh: config.onTokenRefresh,
       clientId: config.clientId,
@@ -1995,6 +1998,11 @@ export class DistriClient {
           body,
         }, { retryAttempts: 0 });
       } catch (error) {
+        // Only the request failing on the way (thrown by fetchImpl, whatever
+        // its class) may work on a retry. An error before the request (an
+        // expired token with no refresh, an interceptor that throws) is the
+        // caller's to see: thrown as it is, never retried or kept.
+        if (!(error !== null && typeof error === 'object' && requestFailures.has(error))) throw error;
         lastError = new DistriError(
           `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
           'COMPLETE_TOOL_ERROR',
@@ -2644,6 +2652,11 @@ export class DistriClient {
             signal: controller.signal,
             headers,
           });
+        } catch (fetchError) {
+          // The request itself failed (any fetch: the platform's TypeError,
+          // expo/fetch's FetchError, a timeout's abort): a retry may work.
+          if (fetchError !== null && typeof fetchError === 'object') requestFailures.add(fetchError);
+          throw fetchError;
         } finally {
           clearTimeout(timeoutId);
         }

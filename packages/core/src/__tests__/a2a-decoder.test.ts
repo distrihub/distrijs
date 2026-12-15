@@ -232,3 +232,44 @@ describe('part metadata round trip', () => {
     expect(fromWire({ task: { id: 't', contextId: 'c', status: { state: 'TASK_STATE_INPUT_REQUIRED' } } })).toMatchObject({ kind: 'task', status: { state: 'input-required' } })
   })
 })
+
+describe('stream_closed (the server ended a stream; the run goes on)', () => {
+  const frame = (reason?: string) => ({
+    statusUpdate: {
+      taskId: 't', contextId: 'c',
+      status: { state: 'TASK_STATE_WORKING', timestamp: '2026-12-13T12:00:00.000Z' },
+      final: false,
+      metadata: { type: 'stream_closed', ...(reason ? { reason } : {}) },
+    },
+  })
+
+  it('decodes to a stream_closed event in both modes, never a terminal one', () => {
+    for (const eventStream of [true, false]) {
+      const out = new A2AStreamDecoder({ eventStream }).decode(frame('deadline'))
+      expect(out).toEqual([expect.objectContaining({ type: 'stream_closed', taskId: 't', data: { taskId: 't', reason: 'deadline' } })])
+    }
+    expect(decodeA2AStreamEvent(frame())).toMatchObject({ type: 'stream_closed', data: { reason: 'idle' } })
+  })
+
+  it('a parked run\'s close (input-required) is still only a stream_closed, never a new park', () => {
+    // distri#226: the state is input-required while a pending call is open.
+    // No `final`, as on a 1.0 frame: metadata.final (false) decides.
+    const parked = {
+      statusUpdate: {
+        taskId: 't', contextId: 'c',
+        status: {
+          state: 'TASK_STATE_INPUT_REQUIRED',
+          message: { messageId: 'w', role: 'ROLE_AGENT', parts: [{ data: { tool_call_id: 'c1', tool_name: 'pick_color', input: {} } }] },
+          timestamp: '2026-12-13T12:00:00.000Z',
+        },
+        metadata: { type: 'stream_closed', reason: 'idle', final: false },
+      },
+    }
+    for (const eventStream of [true, false]) {
+      expect(new A2AStreamDecoder({ eventStream }).decode(parked)).toEqual([
+        expect.objectContaining({ type: 'stream_closed', data: { taskId: 't', reason: 'idle' } }),
+      ])
+    }
+    expect(fromWire(parked)).toMatchObject({ kind: 'status-update', final: false })
+  })
+})

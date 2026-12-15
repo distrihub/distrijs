@@ -122,6 +122,9 @@ export interface ToolRenderContext {
 
 export type RenderToolFn = (ctx: ToolRenderContext) => unknown;
 
+/** Waits between the timed resends of a kept answer (about 8 minutes in all). */
+const RESEND_DELAYS_MS = [15_000, 30_000, 60_000, 60_000, 60_000, 120_000, 120_000];
+
 export interface ToolCallState {
   tool_call_id: string;
   /**
@@ -157,6 +160,12 @@ export interface ToolCallState {
    * the claim and runs the tool.
    */
   remoteStatus?: 'expired' | 'running_elsewhere';
+  /**
+   * Durable runs: answered here, but sending the answer failed after every
+   * retry (e.g. the API was restarting). The answer is kept and sent again
+   * on the next reconnect or recover; the call is not marked failed.
+   */
+  undelivered?: boolean;
 }
 
 export interface ChatState {
@@ -317,6 +326,14 @@ export interface ChatStateStore extends ChatState {
    *  answer lands in the SAME turn. */
   resumeWithToolResult?: (parts: DistriPart[]) => Promise<void>;
   setResumeWithToolResult: (fn: ((parts: DistriPart[]) => Promise<void>) | undefined) => void;
+  /**
+   * Durable runs: called after an answer reached the server (`complete-tool`).
+   * The ChatController sets it to follow the resumed run when no stream is open.
+   */
+  onToolDelivered?: (taskId: string | undefined, toolCallId: string) => void;
+  setOnToolDelivered: (fn: ((taskId: string | undefined, toolCallId: string) => void) | undefined) => void;
+  /** Durable runs: send again every answer kept as `undelivered`. */
+  resendUndelivered: () => Promise<void>;
   /** Durable runs: set whether the server parks runs (see `durableRuns`). */
   setDurableRuns: (durable: boolean) => void;
   /** `durableRuns`: the agent card declares the durable-runs extension. */
@@ -411,6 +428,18 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // Scoped to this store so two chats can't suppress each other's tool
   // completions.
   const completingToolCallIds = new Set<string>();
+  /**
+   * Durable runs: kept answers are also resent on a timer, so one is sent
+   * even when no stream reconnects (the follow gave up during a long API
+   * outage). Bounded: after the last wait the call shows an error, and the
+   * answer is still sent on the next reconnect or recover.
+   */
+  const resends = new Map<string, { round: number; timer?: ReturnType<typeof setTimeout> }>();
+  const stopResend = (id: string) => {
+    const r = resends.get(id);
+    if (r?.timer) clearTimeout(r.timer);
+    resends.delete(id);
+  };
 
   // Durable runs: tool calls this store has started (claimed and run). A
   // client tool runs at most once here, whichever path brought it — the live
@@ -490,6 +519,15 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
   const isClosedCallError = (err: unknown): err is ToolCallClosedError =>
     err instanceof ToolCallClosedError || (err as { name?: string } | null)?.name === 'ToolCallClosedError';
+
+  /**
+   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`)
+   * or the server answered 5xx. Any other error (a 4xx) will not.
+   */
+  const isTransientSendError = (err: unknown): boolean => {
+    const e = err as { code?: string; statusCode?: number } | null;
+    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && e.statusCode >= 500);
+  };
 
   return createStore<ChatStateStore>((set, get) => ({
   isStreaming: false,
@@ -774,6 +812,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // State actions
   processMessage: (message: DistriChatMessage, isFromStream: boolean = false) => {
     const arrivedAt = Date.now(); // Fallback for frames without a server time
+    // The server ended a stream (idle limit): about the transport, not the run.
+    if (isDistriEvent(message) && (message as DistriEvent).type === 'stream_closed') return;
     const isDebugEnabled = get().debug;
 
     if (isDebugEnabled) {
@@ -1343,6 +1383,18 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
   resumeWithToolResult: undefined,
   setResumeWithToolResult: (fn) => set({ resumeWithToolResult: fn }),
+  onToolDelivered: undefined,
+  setOnToolDelivered: (fn) => set({ onToolDelivered: fn }),
+
+  resendUndelivered: async () => {
+    const sends: Promise<void>[] = [];
+    for (const call of get().toolCalls.values()) {
+      if (!call.undelivered || !call.result || completingToolCallIds.has(call.tool_call_id)) continue;
+      const toolCall: ToolCall = { tool_call_id: call.tool_call_id, tool_name: call.tool_name, input: call.input ?? {} };
+      sends.push(get().completeTool(toolCall, call.result));
+    }
+    await Promise.all(sends);
+  },
 
   setDurableRuns: (durable: boolean) => set({ durableRuns: durable }),
 
@@ -1411,12 +1463,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     const resultIndicatesError = toolResultData?.success === false || Boolean(toolResultData?.error);
     const resultErrorMessage = toolResultData?.error ?? (toolResultData?.success === false ? 'Tool execution failed' : undefined);
 
-    get().updateToolCallStatus(toolCall.tool_call_id, {
-      status: resultIndicatesError ? 'error' : 'completed',
-      result,
-      error: resultIndicatesError ? resultErrorMessage : undefined,
-      endTime: Date.now(),
-    });
+    // A resend of a kept answer leaves the call as it shows (it may say
+    // "Not sent yet") until the send succeeds.
+    const resending = get().toolCalls.get(toolCall.tool_call_id)?.undelivered === true;
+    if (!resending) {
+      get().updateToolCallStatus(toolCall.tool_call_id, {
+        status: resultIndicatesError ? 'error' : 'completed',
+        result,
+        error: resultIndicatesError ? resultErrorMessage : undefined,
+        endTime: Date.now(),
+      });
+    }
 
     const state = get();
     const agent = state.agent;
@@ -1448,6 +1505,22 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
         await agent.completeTool(result);
+        // The send can take up to ~31 s: the chat may have been cleared or
+        // switched agent meanwhile. Only a call still shown here, on the same
+        // agent, updates the chat or follows its task.
+        stopResend(toolCall.tool_call_id);
+        const stillHere = get().agent === agent && get().toolCalls.has(toolCall.tool_call_id);
+        if (stillHere) {
+          if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
+            get().updateToolCallStatus(toolCall.tool_call_id, {
+              undelivered: undefined,
+              status: resultIndicatesError ? 'error' : 'completed',
+              error: resultIndicatesError ? resultErrorMessage : undefined,
+            });
+          }
+          // The run resumes on the server: follow it if no stream is open.
+          get().onToolDelivered?.(ownerTaskId, toolCall.tool_call_id);
+        }
       } else if (!get().isStreaming && resume) {
         console.log(`↻ Tool ${toolCall.tool_name} answered after timeout — resuming via new tool message`);
         await resume([...result.parts]);
@@ -1458,11 +1531,13 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
     } catch (error) {
       if (isClosedCallError(error)) {
+        stopResend(toolCall.tool_call_id);
         // 409: the call is closed. Expired → the agent got a timed-out
         // result and moved on; conflict → another answer won. Either way
         // this call is over; the run is not.
         get().updateToolCallStatus(toolCall.tool_call_id, {
           status: 'error',
+          undelivered: undefined,
           remoteStatus: error.reason === 'expired' ? 'expired' : undefined,
           error: error.reason === 'expired'
             ? 'Expired: the agent stopped waiting for this result'
@@ -1471,14 +1546,51 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         });
         return;
       }
+      if (get().isDurable() && isTransientSendError(error)) {
+        // The server still holds the call; the send failed on the network or
+        // a 5xx after every retry (e.g. the API was restarting): keep the
+        // answer (in memory) and send it again on the next reconnect or
+        // recover. The call is not failed.
+        console.warn(`Could not send the answer to ${toolCall.tool_name} yet; it is kept and sent again on reconnect:`, error);
+        startedToolCallIds.delete(toolCall.tool_call_id);
+        if (!get().toolCalls.has(toolCall.tool_call_id)) return;
+        const id = toolCall.tool_call_id;
+        const prev = resends.get(id);
+        // One timer per call: a reconnect resend that failed replaces it.
+        if (prev?.timer) clearTimeout(prev.timer);
+        const round = (prev?.round ?? 0) + 1;
+        if (round > RESEND_DELAYS_MS.length) {
+          // Out of timed resends: say so on the call. The answer is kept and
+          // goes on the next reconnect or recover; a resend that fails again
+          // comes straight back here (the round stays past the last), so
+          // the error shows again and no new cycle starts.
+          resends.set(id, { round: RESEND_DELAYS_MS.length });
+          get().updateToolCallStatus(id, {
+            undelivered: true,
+            status: 'error',
+            error: 'Not sent yet: the server could not be reached. It is sent again when the chat reconnects.',
+          });
+          return;
+        }
+        get().updateToolCallStatus(id, { undelivered: true });
+        const timer = setTimeout(() => {
+          const kept = get().toolCalls.get(id);
+          if (!kept?.undelivered || !kept.result || completingToolCallIds.has(id)) return;
+          void get().completeTool({ tool_call_id: id, tool_name: kept.tool_name, input: kept.input ?? {} }, kept.result);
+        }, RESEND_DELAYS_MS[round - 1]);
+        resends.set(id, { round, timer });
+        return;
+      }
       if (get().isDurable()) {
-        // The server still holds the call (retries are exhausted, not the
-        // wait): show the failure on this call only, and let the next sync
-        // send the stored result again.
+        // Any other refusal (a 4xx such as no such pending call): show the
+        // failure on this call only; the next sync may send the stored
+        // result again.
+        stopResend(toolCall.tool_call_id);
         console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
         startedToolCallIds.delete(toolCall.tool_call_id);
         get().updateToolCallStatus(toolCall.tool_call_id, {
           status: 'error',
+          undelivered: undefined,
           error: error instanceof Error ? error.message : 'Tool completion failed',
           endTime: Date.now(),
         });
@@ -1756,6 +1868,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
 
   clearAllStates: () => {
+    for (const id of [...resends.keys()]) stopResend(id);
     set({
       contextBudgets: new Map(),
       tasks: new Map(),

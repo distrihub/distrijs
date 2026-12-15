@@ -25,6 +25,12 @@ export interface UseChatOptions {
   initialMessages?: DistriChatMessage[];
   beforeSendMessage?: (message: DistriMessage) => Promise<DistriMessage>;
   store?: ChatStore;
+  /**
+   * Whether the server has this thread. Default `true`. Pass `false` for a
+   * thread id you just minted: nothing asks the server about it (no
+   * pending-calls probe) until its first send makes it known.
+   */
+  threadKnown?: boolean;
 }
 
 export interface UseChatReturn {
@@ -52,12 +58,14 @@ export function useChat({
   beforeSendMessage,
   initialMessages,
   store: providedStore,
+  threadKnown,
 }: UseChatOptions): UseChatReturn {
   const [ownedStore] = useState<ChatStore>(() => createChatStore());
   const store = providedStore ?? ownedStore;
-  const [controller] = useState(() => new ChatController(store, threadId));
+  const loadedFromServer = threadKnown !== false;
+  const [controller] = useState(() => new ChatController(store, threadId, { threadKnown: loadedFromServer }));
 
-  useEffect(() => controller.setThreadId(threadId), [controller, threadId]);
+  useEffect(() => controller.setThreadId(threadId, { known: loadedFromServer }), [controller, threadId, loadedFromServer]);
   useEffect(() => controller.setAgent(agent), [controller, agent]);
   useEffect(() => controller.setExternalTools(externalTools), [controller, externalTools]);
   useEffect(() => controller.setCallbacks({ onError, getMetadata, beforeSendMessage }), [
@@ -89,6 +97,20 @@ export function useChat({
     if (agent) setAgent(agent);
   }, [agent, setAgent]);
 
+  // Durable runs: after a load (and whenever the agent, thread or tools
+  // change), find the thread's pending client-tool calls and answer the ones
+  // this chat has a tool for (claimed first, run once), then follow the
+  // parked run. The same effect as @distri/react's useChat. A server without
+  // durable runs, or a new thread not sent on yet, answers nothing.
+  // Keyed on tool names, not the array: callers often pass a fresh array per render.
+  const externalToolNames = (externalTools ?? []).map((t) => t.name).join(',');
+  useEffect(() => {
+    if (!agent) return;
+    controller.recoverPendingCalls().catch((err) => {
+      console.warn('[useChat] could not recover pending tool calls', err);
+    });
+  }, [controller, agent, threadId, externalToolNames, loadedFromServer]);
+
   useEffect(() => {
     if (!initialMessages?.length) return;
     const links = initialMessages
@@ -102,7 +124,7 @@ export function useChat({
   }, [initialMessages, store]);
 
   useEffect(() => () => {
-    controller.dispose();
+    controller.detach();
     setTimeout(() => {
       store.getState().setStreamingIndicator(undefined);
       setStreaming(false);

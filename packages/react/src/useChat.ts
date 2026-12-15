@@ -199,7 +199,7 @@ export function useChat({
     return () => {
       pendingDisposeRef.current = setTimeout(() => {
         pendingDisposeRef.current = undefined;
-        controller.dispose();
+        controller.detach();
         // Clear any lingering streaming states on unmount
         cleanupRef.current?.();
       }, 0);
