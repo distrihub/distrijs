@@ -157,6 +157,20 @@ describe('started by', () => {
     expect(screen.getByText('How did 1A do on comprehension this term?')).toBeTruthy()
   })
 
+  it('hides All activity when the host fixes query.startedOnly', async () => {
+    const { wrapper } = setup()
+    render(<TaskList initialShow="all" kinds={demoKinds} query={{ startedOnly: false }} />, { wrapper })
+    await screen.findByText('Counter-arguments · Sec 1 English')
+    expect(screen.queryByLabelText('All activity')).toBeNull()
+  })
+
+  it('the failed count keeps its colour with no host theme', async () => {
+    const { wrapper } = setup()
+    render(<TaskList initialShow="all" kinds={demoKinds} />, { wrapper })
+    const failed = await screen.findByText(/· 1 failed/)
+    expect(failed.className).toContain('hsl(var(--destructive,0_84%_60%))')
+  })
+
   it('labels the wider choice All mine (never Everyone), with a tooltip', async () => {
     const { wrapper } = setup()
     render(<TaskList initialShow="all" showStartedBy kinds={demoKinds} />, { wrapper })

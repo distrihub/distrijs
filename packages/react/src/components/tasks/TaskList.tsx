@@ -178,10 +178,13 @@ export function TaskList({
               <Chip>{t} ×</Chip>
             </button>
           ))}
-          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <input type="checkbox" checked={allActivity} onChange={(e) => setAllActivity(e.target.checked)} />
-            All activity
-          </label>
+          {/* A host that fixes query.startedOnly decides it; the toggle would do nothing. */}
+          {query?.startedOnly === undefined && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <input type="checkbox" checked={allActivity} onChange={(e) => setAllActivity(e.target.checked)} />
+              All activity
+            </label>
+          )}
           <span className="flex-1" />
           {onStart && (
             <button type="button" onClick={onStart} className={buttonClass.primary}>
@@ -198,7 +201,7 @@ export function TaskList({
               {counts.needsInput} {counts.needsInput === 1 ? 'needs' : 'need'} an answer
             </span>{' '}
             · {counts.done} done
-            {counts.failed > 0 && <span className="text-destructive"> · {counts.failed} failed</span>}
+            {counts.failed > 0 && <span className="text-[color:hsl(var(--destructive,0_84%_60%))]"> · {counts.failed} failed</span>}
           </span>
           <span className="flex-1" />
           <span title={live === 'live' ? 'Updates live' : live === 'polling' ? 'Live updates are down; checking every few seconds' : 'Connecting'}>
