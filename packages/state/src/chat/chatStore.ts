@@ -122,6 +122,9 @@ export interface ToolRenderContext {
 
 export type RenderToolFn = (ctx: ToolRenderContext) => unknown;
 
+/** Waits between the timed resends of a kept answer (about 8 minutes in all). */
+const RESEND_DELAYS_MS = [15_000, 30_000, 60_000, 60_000, 60_000, 120_000, 120_000];
+
 export interface ToolCallState {
   tool_call_id: string;
   /**
@@ -425,6 +428,18 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // Scoped to this store so two chats can't suppress each other's tool
   // completions.
   const completingToolCallIds = new Set<string>();
+  /**
+   * Durable runs: kept answers are also resent on a timer, so one is sent
+   * even when no stream reconnects (the follow gave up during a long API
+   * outage). Bounded: after the last wait the call shows an error, and the
+   * answer is still sent on the next reconnect or recover.
+   */
+  const resends = new Map<string, { round: number; timer?: ReturnType<typeof setTimeout> }>();
+  const stopResend = (id: string) => {
+    const r = resends.get(id);
+    if (r?.timer) clearTimeout(r.timer);
+    resends.delete(id);
+  };
 
   // Durable runs: tool calls this store has started (claimed and run). A
   // client tool runs at most once here, whichever path brought it — the live
@@ -1488,6 +1503,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // The send can take up to ~31 s: the chat may have been cleared or
         // switched agent meanwhile. Only a call still shown here, on the same
         // agent, updates the chat or follows its task.
+        stopResend(toolCall.tool_call_id);
         const stillHere = get().agent === agent && get().toolCalls.has(toolCall.tool_call_id);
         if (stillHere) {
           if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
@@ -1506,6 +1522,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
     } catch (error) {
       if (isClosedCallError(error)) {
+        stopResend(toolCall.tool_call_id);
         // 409: the call is closed. Expired → the agent got a timed-out
         // result and moved on; conflict → another answer won. Either way
         // this call is over; the run is not.
@@ -1527,15 +1544,34 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // recover. The call is not failed.
         console.warn(`Could not send the answer to ${toolCall.tool_name} yet; it is kept and sent again on reconnect:`, error);
         startedToolCallIds.delete(toolCall.tool_call_id);
-        if (get().toolCalls.has(toolCall.tool_call_id)) {
-          get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: true });
+        if (!get().toolCalls.has(toolCall.tool_call_id)) return;
+        const id = toolCall.tool_call_id;
+        const round = (resends.get(id)?.round ?? 0) + 1;
+        if (round > RESEND_DELAYS_MS.length) {
+          // Out of timed resends: say so on the call. The answer is kept and
+          // goes on the next reconnect or recover.
+          resends.delete(id);
+          get().updateToolCallStatus(id, {
+            undelivered: true,
+            status: 'error',
+            error: 'Not sent yet: the server could not be reached. It is sent again when the chat reconnects.',
+          });
+          return;
         }
+        get().updateToolCallStatus(id, { undelivered: true });
+        const timer = setTimeout(() => {
+          const kept = get().toolCalls.get(id);
+          if (!kept?.undelivered || !kept.result || completingToolCallIds.has(id)) return;
+          void get().completeTool({ tool_call_id: id, tool_name: kept.tool_name, input: kept.input ?? {} }, kept.result);
+        }, RESEND_DELAYS_MS[round - 1]);
+        resends.set(id, { round, timer });
         return;
       }
       if (get().isDurable()) {
         // Any other refusal (a 4xx such as no such pending call): show the
         // failure on this call only; the next sync may send the stored
         // result again.
+        stopResend(toolCall.tool_call_id);
         console.error(`❌ Error completing tool ${toolCall.tool_name}:`, error);
         startedToolCallIds.delete(toolCall.tool_call_id);
         get().updateToolCallStatus(toolCall.tool_call_id, {
@@ -1818,6 +1854,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
 
   clearAllStates: () => {
+    for (const id of [...resends.keys()]) stopResend(id);
     set({
       contextBudgets: new Map(),
       tasks: new Map(),

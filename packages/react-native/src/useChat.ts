@@ -124,7 +124,7 @@ export function useChat({
   }, [initialMessages, store]);
 
   useEffect(() => () => {
-    controller.dispose();
+    controller.detach();
     setTimeout(() => {
       store.getState().setStreamingIndicator(undefined);
       setStreaming(false);

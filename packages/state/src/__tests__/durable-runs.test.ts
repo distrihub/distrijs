@@ -821,8 +821,144 @@ describe('#112 review: regressions', () => {
       await vi.advanceTimersByTimeAsync(999);
       expect(agent.resubscribe).toHaveBeenCalledTimes(1); // waits ~1 s
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(agent.resubscribe).toHaveBeenCalledTimes(4);
+      // The first pass showed the log (progress); the next four show nothing new.
+      expect(agent.resubscribe).toHaveBeenCalledTimes(5);
       expect(terminal).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+
+describe('#112 second review: regressions', () => {
+  const started = { type: 'run_started', taskId: 'task-1', data: { taskId: 'task-1' } };
+  const closed = { type: 'stream_closed', taskId: 'task-1', data: { taskId: 'task-1', reason: 'idle' } };
+  const history = [
+    started,
+    { type: 'tool_calls', taskId: 'task-1', data: { tool_calls: [{ tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} }] } },
+    { type: 'run_parked', taskId: 'task-1', data: { taskId: 'task-1', pending: ['c1'] } },
+  ];
+  const answer = { tool_call_id: 'c1', tool_name: 'confirm_plan', parts: [{ part_type: 'data' as const, data: { approved: true } }] };
+  const call = { tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} };
+  const netError = () => Object.assign(new Error('Failed to complete tool'), { code: 'COMPLETE_TOOL_ERROR' });
+
+  it('(A) an answer that lands after the chat unmounted (detach) starts no follow', async () => {
+    const agent = fakeServer().agentFor({
+      invokeStream: vi.fn(async () => streamOf(history)),
+      resubscribe: vi.fn(() => streamOf(history)),
+      completeTool: vi.fn(async () => ({ status: 'completed' })),
+    });
+    const { store, controller } = setup(agent, []);
+    await controller.sendMessage('plan it');
+    const before = (agent.resubscribe as ReturnType<typeof vi.fn>).mock.calls.length;
+    controller.detach();
+    expect(store.getState().onToolDelivered).toBeUndefined();
+    await store.getState().completeTool(call, answer);
+    await new Promise((r) => setTimeout(r, 20));
+    expect((agent.resubscribe as ReturnType<typeof vi.fn>).mock.calls.length).toBe(before);
+    expect(store.getState().isStreaming).toBe(false);
+    // A remount (StrictMode) attaches it again.
+    controller.setThreadId('th-1');
+    expect(store.getState().onToolDelivered).toBeTypeOf('function');
+  });
+
+  it('(B) a kept answer is resent on a timer when no stream reconnects, then follows', async () => {
+    vi.useFakeTimers();
+    try {
+      let fail = true;
+      const agent = fakeServer().agentFor({
+        resubscribe: vi.fn(() => streamOf([])),
+        completeTool: vi.fn(async () => { if (fail) throw netError(); return { status: 'completed' }; }),
+      });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(2); // first timed resend, still failing
+      fail = false;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(3);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+      expect(agent.resubscribe).toHaveBeenCalledWith('task-1', expect.anything()); // follows the resumed run
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(3); // no more resends
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(B) after the last timed resend the call shows an error, and the answer is kept', async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = fakeServer().agentFor({ completeTool: vi.fn(async () => { throw netError(); }) });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(8); // the send, then 7 timed resends
+      const c = store.getState().toolCalls.get('c1');
+      expect(c?.status).toBe('error');
+      expect(c?.error).toMatch(/Not sent yet/);
+      expect(c?.undelivered).toBe(true);
+      expect(c?.result).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(B) clearing the chat stops the timed resends', async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = fakeServer().agentFor({ completeTool: vi.fn(async () => { throw netError(); }) });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      store.getState().clearAllStates();
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(C) an error before the request (not the network) is shown, not kept', async () => {
+    const agent = fakeServer().agentFor({ completeTool: vi.fn(async () => { throw new Error('token expired'); }) });
+    const { store } = setup(agent, []);
+    store.getState().setDurableRuns(true);
+    store.getState().processMessage(history[1] as DistriChatMessage, false);
+    await store.getState().completeTool(call, answer);
+    const c = store.getState().toolCalls.get('c1');
+    expect(c?.status).toBe('error');
+    expect(c?.undelivered).toBeUndefined();
+  });
+
+  it('(E) a follow whose quick closes each show something new keeps following', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = createChatStore();
+      let pass = 0;
+      const delta = (i: number) => ({ type: 'text_message_content', taskId: 'task-1', data: { message_id: 'm', step_id: 's', delta: String(i) } });
+      const start = { type: 'text_message_start', taskId: 'task-1', data: { message_id: 'm', step_id: 's', role: 'assistant' } };
+      const finished = { type: 'run_finished', taskId: 'task-1', data: { taskId: 'task-1' } };
+      const agent = {
+        resubscribe: vi.fn(() => {
+          pass += 1;
+          const log = [started, start, ...Array.from({ length: pass }, (_, i) => delta(i))];
+          return streamOf(pass <= 6 ? [...log, closed] : [...log, finished]);
+        }),
+      } as unknown as Agent;
+      const terminal: boolean[] = [];
+      new TaskStreamingController(store).start({ agent, taskId: 'task-1', onTerminalChange: (t) => terminal.push(t) });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(agent.resubscribe).toHaveBeenCalledTimes(7);
+      expect(terminal).toEqual([false, true]);
+      expect(store.getState().tasks.get('task-1')?.status).toBe('completed');
     } finally {
       vi.useRealTimers();
     }

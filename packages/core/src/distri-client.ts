@@ -1995,6 +1995,12 @@ export class DistriClient {
           body,
         }, { retryAttempts: 0 });
       } catch (error) {
+        // Only the request failing on the way (fetch's TypeError, or a
+        // timeout's abort) may work on a retry. An error before the request
+        // (an expired token with no refresh, an interceptor that throws) is
+        // the caller's to see: thrown as it is, never retried or kept.
+        const name = (error as { name?: string } | null)?.name;
+        if (!(error instanceof TypeError || name === 'AbortError' || name === 'TimeoutError')) throw error;
         lastError = new DistriError(
           `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
           'COMPLETE_TOOL_ERROR',

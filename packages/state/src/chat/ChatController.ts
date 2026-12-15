@@ -122,6 +122,8 @@ export class ChatController {
   private callbacks: ChatControllerCallbacks = {};
   private abortController: AbortController | null = null;
   private compacting = false;
+  /** Unmounted (`detach`): no follow starts until it is attached again. */
+  private detached = false;
   /** Sleep used between resubscribe attempts (tests shorten it). */
   resubscribeDelay: (attempt: number) => Promise<void> = (attempt) =>
     new Promise((r) => setTimeout(r, 500 * attempt));
@@ -137,7 +139,7 @@ export class ChatController {
   constructor(private readonly store: ChatStore, threadId: string, options: { threadKnown?: boolean } = {}) {
     this.threadId = threadId;
     this.threadKnown = options.threadKnown !== false;
-    store.getState().setOnToolDelivered(this.onToolDelivered);
+    this.attach();
   }
 
   /**
@@ -147,7 +149,7 @@ export class ChatController {
    */
   private readonly onToolDelivered = (taskId: string | undefined, toolCallId: string): void => {
     const { agent } = this;
-    if (!agent || agent !== this.store.getState().agent) return;
+    if (this.detached || !agent || agent !== this.store.getState().agent) return;
     if (this.abortController || this.store.getState().isStreaming) return;
     const id = taskId ?? this.store.getState().currentTaskId;
     if (!id) return;
@@ -157,8 +159,27 @@ export class ChatController {
 
   setAgent(agent: Agent | null): void {
     this.agent = agent;
-    // Again here: a StrictMode remount disposes the controller, then sets the agent.
+    // Again here: a StrictMode remount detaches the controller, then sets the agent.
+    this.attach();
+  }
+
+  /** The chat is mounted: a delivered answer may follow its task. */
+  private attach(): void {
+    this.detached = false;
     this.store.getState().setOnToolDelivered(this.onToolDelivered);
+  }
+
+  /**
+   * The chat unmounted: abort any stream, and let no later answer start a
+   * follow on this controller (nobody could stop it). `setThreadId` or
+   * `setAgent` attach it again (a StrictMode remount).
+   */
+  detach(): void {
+    this.detached = true;
+    if (this.store.getState().onToolDelivered === this.onToolDelivered) {
+      this.store.getState().setOnToolDelivered(undefined);
+    }
+    this.dispose();
   }
 
   setExternalTools(tools: DistriBaseTool[] | undefined): void {
@@ -171,7 +192,7 @@ export class ChatController {
    * current id only `known: true` applies: a sent-on thread stays known.
    */
   setThreadId(threadId: string, options: { known?: boolean } = {}): void {
-    this.store.getState().setOnToolDelivered(this.onToolDelivered);
+    this.attach();
     if (threadId !== this.threadId) {
       this.threadId = threadId;
       this.threadKnown = options.known !== false;

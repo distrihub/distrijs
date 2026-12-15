@@ -125,6 +125,18 @@ describe('completeTool', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it('an error before the request (an interceptor, an expired token) is thrown as is, not retried', async () => {
+    const boom = new Error('token expired')
+    const client = new DistriClient({
+      baseUrl: BASE_URL,
+      retryAttempts: 0,
+      completeToolRetry: { attempts: 4, baseDelayMs: 1, maxDelayMs: 2 },
+      interceptor: async () => { throw boom },
+    })
+    await expect(client.completeTool('agent', result)).rejects.toBe(boom)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('gives up after the configured attempts', async () => {
     fetchMock.mockResolvedValue(json({ error: 'unavailable' }, 503))
     await expect(makeClient().completeTool('agent', result)).rejects.toMatchObject({ statusCode: 503 })

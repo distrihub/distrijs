@@ -59,6 +59,9 @@ export class TaskStreamingController {
 
     const run = async () => {
       let attempt = 0;
+      // Each pass replays the whole log: a pass that saw more events than any
+      // before it made progress.
+      let mostSeen = 0;
       while (!this.cancelled && !ac.signal.aborted) {
         // Fresh (re)connect: resubscribe replays the full log from position 0,
         // so wipe the store first and rebuild — avoids doubled text deltas.
@@ -68,6 +71,7 @@ export class TaskStreamingController {
         let sawTransientError = false;
         let sawTerminal = false;
         let sawClosed = false;
+        let seen = 0;
         const passStartedAt = Date.now();
         try {
           const stream: AsyncGenerator<DistriChatMessage> = agent.resubscribe(taskId, { signal: ac.signal });
@@ -78,6 +82,7 @@ export class TaskStreamingController {
               sawClosed = true;
               continue;
             }
+            seen += 1;
             // A follow is observational: its tool calls are replays and never
             // run here (`isFromStream` false). A durable run's waits are
             // answered through the pending-calls list by the owning chat.
@@ -103,9 +108,12 @@ export class TaskStreamingController {
         if (this.cancelled || ac.signal.aborted) return;
         if (!sawTerminal && sawClosed) {
           // A clean close at the server's idle limit: follow again after a
-          // second. A close sooner than an idle limit could be (a proxy, a
-          // short setting) counts as a failed attempt, so it cannot loop.
-          if (Date.now() - passStartedAt < MIN_IDLE_CLOSE_MS) {
+          // second. A close that showed nothing new and came sooner than an
+          // idle limit could (a proxy, a short setting) counts as a failed
+          // attempt, so it cannot loop.
+          const progressed = seen > mostSeen;
+          mostSeen = Math.max(mostSeen, seen);
+          if (!progressed && Date.now() - passStartedAt < MIN_IDLE_CLOSE_MS) {
             attempt += 1;
             if (attempt > MAX_RECONNECTS) {
               onTerminalChange?.(true);
