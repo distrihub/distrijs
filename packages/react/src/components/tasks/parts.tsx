@@ -116,6 +116,19 @@ export function ErrorLine({ error, onRetry }: { error: Error | null; onRetry?: (
   );
 }
 
+/**
+ * A segmented control (Needs an answer · Open · All, Mine · All mine). The
+ * colours fall back to distri's light theme when the host sets no theme
+ * variables, so the selected segment still shows; a themed host is unchanged.
+ */
+export const segmentClass = {
+  group:
+    'inline-flex overflow-hidden rounded-md border border-border p-0.5 bg-[color:var(--distri-surface,hsl(var(--muted,210_40%_96%)))]',
+  item: 'px-2.5 py-1 text-xs',
+  on: 'font-medium text-foreground shadow-sm ring-1 ring-inset ring-[color:var(--distri-border,hsl(var(--border,215_16%_47%)))] bg-[color:var(--distri-bg,hsl(var(--background,0_0%_100%)))]',
+  off: 'text-muted-foreground hover:text-foreground',
+};
+
 export const buttonClass = {
   primary:
     'inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs sm:text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50',

@@ -4,6 +4,7 @@ import type {
   Question,
   QuestionAnswer,
   TaskCounts,
+  TaskCountsQuery,
   TaskDetail,
   TaskKind,
   TaskListQuery,
@@ -234,11 +235,13 @@ export interface UseTaskCountsResult extends Loadable {
 }
 
 /** The caller's tasks by state, live (`GET /v1/runs/counts`). */
-export function useTaskCounts(options: UseTasksOptions & { startedOnly?: boolean } = {}): UseTaskCountsResult {
-  const { enabled = true, startedOnly = false } = options;
+export function useTaskCounts(options: UseTasksOptions & TaskCountsQuery = {}): UseTaskCountsResult {
+  const { enabled = true, startedOnly = false, startedBy } = options;
   const { data, loading, error, refetch } = useLoad<TaskCounts>(
-    enabled ? (api) => api.getTaskCounts(startedOnly ? { startedOnly } : {}) : null,
-    `counts:${startedOnly}`,
+    enabled
+      ? (api) => api.getTaskCounts({ ...(startedOnly ? { startedOnly } : {}), ...(startedBy ? { startedBy } : {}) })
+      : null,
+    `counts:${startedOnly}:${startedBy ?? ''}`,
     ZERO_COUNTS,
   );
   const live = useTaskLive(() => void refetch(), { ...options, enabled });
