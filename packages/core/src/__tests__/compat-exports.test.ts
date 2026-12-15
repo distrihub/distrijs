@@ -9,3 +9,23 @@ describe('0.4.x export compatibility', () => {
     expect(core.uuidv4()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
+
+// 0.6.0's public task surface: the helpers it names, not the wire mappers,
+// which are the client's internals (the rc.2 release review, finding 2).
+describe('0.6.0 task exports', () => {
+  it('exports the named task helpers', () => {
+    for (const name of ['DURABLE_RUNS_EXTENSION_URI', 'ToolCallClosedError', 'cardHasDurableRuns', 'TASK_ROW_STATES', 'isTaskRowStateTerminal', 'safeLink']) {
+      expect(core, name).toHaveProperty(name);
+    }
+  });
+
+  it('does not export the wire mappers', () => {
+    for (const name of [
+      'taskRowFromWire', 'taskRowStateFromWire', 'taskRowStateToWire', 'questionFromWire', 'startedByFromWire',
+      'childTasksFromRun', 'taskKindFromWire', 'taskCountsFromWire', 'taskEventFromWire', 'newTaskToWire',
+      'questionAnswerToWire', 'wireTimeToIso', 'isQuestionCall', 'isToolWaitsOnPerson',
+    ]) {
+      expect(core, name).not.toHaveProperty(name);
+    }
+  });
+});

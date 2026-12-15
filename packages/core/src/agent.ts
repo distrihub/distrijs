@@ -9,7 +9,7 @@ import {
   DynamicMetadata,
   ExecutorContextMetadata,
   TraceContext,
-  isToolWaitsOnPerson,
+  ToolWaitsOnPerson,
 } from './types';
 import { Message, MessageSendParams } from '@a2a-js/sdk';
 import { A2AStreamDecoder } from './encoder';
@@ -131,6 +131,11 @@ function descriptorFromDefinition(def: AgentConfigWithTools): AgentDescriptor {
  * end-user token can read. The definition (instructions, tools, model) is a
  * developer API: {@link getDefinition}.
  */
+/** True for a value the server accepts as `waits_on_person` (anything else fails the request). */
+function isToolWaitsOnPerson(value: unknown): value is ToolWaitsOnPerson {
+  return value === 'approval' || value === 'question';
+}
+
 export class Agent {
   readonly client: DistriClient;
   /** The agent's id: its bare name (never `name@N`). */

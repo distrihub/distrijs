@@ -36,3 +36,16 @@ describe('task hooks in the built ESM bundle', () => {
     expect(wanted.filter((n) => !exported.has(n))).toEqual([]);
   });
 });
+
+describe('task parts in the built ESM bundle', () => {
+  it('exports the parts, not their internals (the rc.2 release review, finding 3)', () => {
+    expect(existsSync(bundle), `${bundle} is missing: run the package's build first`).toBe(true);
+    const exported = bundleExports(readFileSync(bundle, 'utf8'));
+    for (const name of ['TaskList', 'TaskPage', 'StartSeveral', 'AskCard', 'AgentList', 'QuestionList']) {
+      expect(exported.has(name), name).toBe(true);
+    }
+    for (const name of ['missingFields', 'TaskLine']) {
+      expect(exported.has(name), name).toBe(false);
+    }
+  });
+});
