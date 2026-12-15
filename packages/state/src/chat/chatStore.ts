@@ -1463,12 +1463,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     const resultIndicatesError = toolResultData?.success === false || Boolean(toolResultData?.error);
     const resultErrorMessage = toolResultData?.error ?? (toolResultData?.success === false ? 'Tool execution failed' : undefined);
 
-    get().updateToolCallStatus(toolCall.tool_call_id, {
-      status: resultIndicatesError ? 'error' : 'completed',
-      result,
-      error: resultIndicatesError ? resultErrorMessage : undefined,
-      endTime: Date.now(),
-    });
+    // A resend of a kept answer leaves the call as it shows (it may say
+    // "Not sent yet") until the send succeeds.
+    const resending = get().toolCalls.get(toolCall.tool_call_id)?.undelivered === true;
+    if (!resending) {
+      get().updateToolCallStatus(toolCall.tool_call_id, {
+        status: resultIndicatesError ? 'error' : 'completed',
+        result,
+        error: resultIndicatesError ? resultErrorMessage : undefined,
+        endTime: Date.now(),
+      });
+    }
 
     const state = get();
     const agent = state.agent;
@@ -1507,7 +1512,11 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         const stillHere = get().agent === agent && get().toolCalls.has(toolCall.tool_call_id);
         if (stillHere) {
           if (get().toolCalls.get(toolCall.tool_call_id)?.undelivered) {
-            get().updateToolCallStatus(toolCall.tool_call_id, { undelivered: undefined });
+            get().updateToolCallStatus(toolCall.tool_call_id, {
+              undelivered: undefined,
+              status: resultIndicatesError ? 'error' : 'completed',
+              error: resultIndicatesError ? resultErrorMessage : undefined,
+            });
           }
           // The run resumes on the server: follow it if no stream is open.
           get().onToolDelivered?.(ownerTaskId, toolCall.tool_call_id);
@@ -1546,11 +1555,16 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         startedToolCallIds.delete(toolCall.tool_call_id);
         if (!get().toolCalls.has(toolCall.tool_call_id)) return;
         const id = toolCall.tool_call_id;
-        const round = (resends.get(id)?.round ?? 0) + 1;
+        const prev = resends.get(id);
+        // One timer per call: a reconnect resend that failed replaces it.
+        if (prev?.timer) clearTimeout(prev.timer);
+        const round = (prev?.round ?? 0) + 1;
         if (round > RESEND_DELAYS_MS.length) {
           // Out of timed resends: say so on the call. The answer is kept and
-          // goes on the next reconnect or recover.
-          resends.delete(id);
+          // goes on the next reconnect or recover; a resend that fails again
+          // comes straight back here (the round stays past the last), so
+          // the error shows again and no new cycle starts.
+          resends.set(id, { round: RESEND_DELAYS_MS.length });
           get().updateToolCallStatus(id, {
             undelivered: true,
             status: 'error',

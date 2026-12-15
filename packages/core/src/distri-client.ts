@@ -282,6 +282,9 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   return out;
 }
 
+/** Errors thrown by `fetchImpl` itself: the request failed on the way (see completeTool). */
+const requestFailures = new WeakSet<object>();
+
 export class DistriClient {
   private config: ResolvedConfig;
   private accessToken?: string;
@@ -1995,12 +1998,11 @@ export class DistriClient {
           body,
         }, { retryAttempts: 0 });
       } catch (error) {
-        // Only the request failing on the way (fetch's TypeError, or a
-        // timeout's abort) may work on a retry. An error before the request
-        // (an expired token with no refresh, an interceptor that throws) is
-        // the caller's to see: thrown as it is, never retried or kept.
-        const name = (error as { name?: string } | null)?.name;
-        if (!(error instanceof TypeError || name === 'AbortError' || name === 'TimeoutError')) throw error;
+        // Only the request failing on the way (thrown by fetchImpl, whatever
+        // its class) may work on a retry. An error before the request (an
+        // expired token with no refresh, an interceptor that throws) is the
+        // caller's to see: thrown as it is, never retried or kept.
+        if (!(error !== null && typeof error === 'object' && requestFailures.has(error))) throw error;
         lastError = new DistriError(
           `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
           'COMPLETE_TOOL_ERROR',
@@ -2650,6 +2652,11 @@ export class DistriClient {
             signal: controller.signal,
             headers,
           });
+        } catch (fetchError) {
+          // The request itself failed (any fetch: the platform's TypeError,
+          // expo/fetch's FetchError, a timeout's abort): a retry may work.
+          if (fetchError !== null && typeof fetchError === 'object') requestFailures.add(fetchError);
+          throw fetchError;
         } finally {
           clearTimeout(timeoutId);
         }

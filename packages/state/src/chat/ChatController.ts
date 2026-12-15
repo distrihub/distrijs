@@ -426,7 +426,8 @@ export class ChatController {
 
     const running = this.store.getState().runPendingCalls(calls);
 
-    if (options.follow !== false && !this.abortController && !this.store.getState().isStreaming) {
+    // The chat may have unmounted while the server answered: start nothing then.
+    if (options.follow !== false && !this.detached && !this.abortController && !this.store.getState().isStreaming) {
       void this.followParked(agent, taskId, new Set(pending));
     }
     await running;

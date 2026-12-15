@@ -964,3 +964,95 @@ describe('#112 second review: regressions', () => {
     }
   });
 });
+
+
+describe('#112 delta review: regressions', () => {
+  const history = [
+    { type: 'run_started', taskId: 'task-1', data: { taskId: 'task-1' } },
+    { type: 'tool_calls', taskId: 'task-1', data: { tool_calls: [{ tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} }] } },
+    { type: 'run_parked', taskId: 'task-1', data: { taskId: 'task-1', pending: ['c1'] } },
+  ];
+  const answer = { tool_call_id: 'c1', tool_name: 'confirm_plan', parts: [{ part_type: 'data' as const, data: { approved: true } }] };
+  const call = { tool_call_id: 'c1', tool_name: 'confirm_plan', input: {} };
+  const netError = () => Object.assign(new Error('Failed to complete tool'), { code: 'COMPLETE_TOOL_ERROR' });
+
+  function keptChat() {
+    const completeTool = vi.fn(async () => { throw netError(); });
+    const agent = fakeServer().agentFor({ completeTool });
+    const { store } = setup(agent, []);
+    store.getState().setDurableRuns(true);
+    store.getState().processMessage(history[1] as DistriChatMessage, false);
+    return { store, completeTool };
+  }
+
+  it('unmounting while recover waits on the server starts no follow', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const server = fakeServer([pendingCall('c1', { tool_name: 'other_tool' })]);
+    const agent = server.agentFor({
+      listPendingCalls: vi.fn(async () => { await gate; return server.calls; }),
+      resubscribe: vi.fn(() => streamOf(history)),
+    });
+    const { controller } = setup(agent, []);
+    const recovering = controller.recoverPendingCalls();
+    controller.detach();
+    release();
+    await recovering;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(agent.resubscribe).not.toHaveBeenCalled();
+  });
+
+  it('a failed reconnect resend replaces the pending timer (no orphaned resends)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, completeTool } = keptChat();
+      await store.getState().completeTool(call, answer);
+      await store.getState().resendUndelivered(); // a reconnect resend, failing, while the 15 s timer waits
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      // The send, the reconnect resend, then the 6 timed rounds left: 8 in all.
+      expect(completeTool).toHaveBeenCalledTimes(8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('after "Not sent yet", a failing resend keeps the error and starts no new cycle', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, completeTool } = keptChat();
+      await store.getState().completeTool(call, answer);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(completeTool).toHaveBeenCalledTimes(8);
+      const resend = store.getState().resendUndelivered();
+      // While the resend is in flight the call still says "Not sent yet".
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not sent yet/);
+      await resend;
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'error', undelivered: true });
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not sent yet/);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(completeTool).toHaveBeenCalledTimes(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a kept answer that finally goes shows as answered again', async () => {
+    vi.useFakeTimers();
+    try {
+      let fail = true;
+      const completeTool = vi.fn(async () => { if (fail) throw netError(); return { status: 'completed' }; });
+      const agent = fakeServer().agentFor({ completeTool, resubscribe: vi.fn(() => streamOf([])) });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(store.getState().toolCalls.get('c1')?.status).toBe('error');
+      fail = false;
+      await store.getState().resendUndelivered();
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'completed', undelivered: undefined, error: undefined });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

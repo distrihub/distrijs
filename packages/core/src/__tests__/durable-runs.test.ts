@@ -125,6 +125,23 @@ describe('completeTool', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it('retries a network failure of any error class (expo/fetch throws FetchError, not TypeError)', async () => {
+    class FetchError extends Error {}
+    fetchMock
+      .mockRejectedValueOnce(new FetchError('Network request failed'))
+      .mockRejectedValueOnce(new FetchError('Network request failed'))
+      .mockResolvedValueOnce(json({ status: 'ok' }))
+    expect(await makeClient().completeTool('agent', result)).toEqual({ status: 'completed' })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('a network failure on every attempt ends as COMPLETE_TOOL_ERROR (the chat keeps the answer)', async () => {
+    class FetchError extends Error {}
+    fetchMock.mockRejectedValue(new FetchError('Network request failed'))
+    await expect(makeClient().completeTool('agent', result)).rejects.toMatchObject({ code: 'COMPLETE_TOOL_ERROR' })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
   it('an error before the request (an interceptor, an expired token) is thrown as is, not retried', async () => {
     const boom = new Error('token expired')
     const client = new DistriClient({
