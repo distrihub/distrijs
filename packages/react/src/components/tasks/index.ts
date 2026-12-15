@@ -2,9 +2,11 @@
 // over the task hooks. The new `AgentList` is the named export; the older
 // chat-agent list stays the default export of components/AgentList.
 export * from './AskCard';
-export * from './TaskList';
+export { TaskList } from './TaskList';
+export type { TaskListProps, TaskListShow } from './TaskList';
 export * from './TaskPage';
-export * from './StartSeveral';
+export { StartSeveral } from './StartSeveral';
+export type { StartSeveralProps, StartLine } from './StartSeveral';
 export * from './AgentList';
 export * from './QuestionList';
 export {

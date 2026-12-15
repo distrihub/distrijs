@@ -9,7 +9,7 @@ import {
   DynamicMetadata,
   ExecutorContextMetadata,
   TraceContext,
-  isToolWaitsOnPerson,
+  ToolWaitsOnPerson,
 } from './types';
 import { Message, MessageSendParams } from '@a2a-js/sdk';
 import { A2AStreamDecoder } from './encoder';
@@ -120,6 +120,11 @@ function descriptorFromDefinition(def: AgentConfigWithTools): AgentDescriptor {
     ...(typeof root?.runtime === 'string' ? { runtime: root.runtime } : {}),
     browser_streaming: Boolean(root?.browser_config?.enabled),
   };
+}
+
+/** True for a value the server accepts as `waits_on_person` (anything else fails the request). */
+function isToolWaitsOnPerson(value: unknown): value is ToolWaitsOnPerson {
+  return value === 'approval' || value === 'question';
 }
 
 /**

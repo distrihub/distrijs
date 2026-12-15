@@ -2,7 +2,45 @@
 export * from './types';
 export type { LLMResponse } from './types';
 export * from './events';
-export * from './durable-runs';
+// Durable runs and tasks. Named, not `export *`: the wire mappers
+// (taskRowFromWire, newTaskToWire, …) are the client's internals.
+export {
+  DURABLE_RUNS_EXTENSION_URI,
+  ToolCallClosedError,
+  cardHasDurableRuns,
+  TASK_ROW_STATES,
+  isTaskRowStateTerminal,
+  safeLink,
+} from './durable-runs';
+export type {
+  PendingCallKind,
+  PendingCallStatus,
+  PendingCall,
+  ClaimPendingCallResult,
+  CompleteToolOutcome,
+  CompleteToolRetryOptions,
+  RunParkedEvent,
+  StreamClosedEvent,
+  TaskRowState,
+  QuestionKind,
+  Question,
+  QuestionAnswer,
+  TaskFile,
+  TaskOutput,
+  TaskChildCounts,
+  TaskRow,
+  TaskStartedBy,
+  TaskDetail,
+  TaskKind,
+  TaskInputSchema,
+  TaskInputProperty,
+  NewTask,
+  TaskCounts,
+  TaskListQuery,
+  TaskCountsQuery,
+  TaskEventType,
+  TaskEvent,
+} from './durable-runs';
 export * from './a2a';
 export * from './distri-client';
 export * from './agent';

@@ -5,14 +5,15 @@
 Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.5.0 → 0.6.0). Angular, components and fs are unchanged and not published.
 
 ### @distri/core
-- Tasks, questions and live updates (#107): `DistriClient.listTaskRows`, `getTaskDetail`, `createTask` / `createTasks`, `cancelTaskById`, `listTaskKinds`, `getTaskCounts`, `listQuestions`, `answerQuestion` and `subscribeEvents` (one live stream, resumed with `Last-Event-ID`). Types `TaskRow`, `TaskDetail`, `Question`, `TaskFile`, `TaskKind`, `TaskCounts`, `TaskEvent`; states queued, working, needs_input, done, failed, canceled. The mappers also read today's `/v1/tasks` rows.
+- Tasks, questions and live updates (#107): `DistriClient.listTaskRows`, `getTaskDetail`, `createTask` / `createTasks`, `cancelTaskById`, `listTaskKinds`, `getTaskCounts`, `listQuestions`, `answerQuestion` and `subscribeEvents` (one live stream: after the server closes it, it resumes from `Last-Event-ID`; after an error it reopens without the cursor, and the hooks refetch to catch up). Types `TaskRow`, `TaskDetail`, `Question`, `TaskFile`, `TaskKind`, `TaskCounts`, `TaskEvent`; states queued, working, needs_input, done, failed, canceled. The client also reads today's `/v1/tasks` rows; its wire mappers are internal and not exported.
 - Starting, cancelling and answering are sent once, never retried; file and output links are kept only when http(s) or a same-site path (`safeLink`) (#107).
-- `TaskListQuery` filters by `startedBy` ('me' or an id) and `startedOnly`; also exported: `NewTask`, `QuestionAnswer`, `TaskListQuery`, `TaskOutput`.
+- `TaskListQuery` filters by `startedBy` ('me' or an id) and `startedOnly`; also exported: `NewTask`, `QuestionAnswer`, `TaskOutput`.
 - `getTaskCounts` takes `TaskCountsQuery` (`startedOnly`, `startedBy`), sent as `started_only` / `started_by` to `/v1/runs/counts` (#113).
 - A client tool can declare `waits_on_person: 'approval' | 'question'` (e.g. `confirm_plan`); it is sent in `metadata.external_tools[]`, and any other value is dropped so it cannot fail the request (#111). `wrapTools` keeps it.
 - `PendingCallKind` gains `'question'`: an exhaustive `switch` on it needs the new case.
 - Fix: `completeTool` retries network errors and 5xx for about 31 s (7 attempts, waits of 1, 2, 4, 8, 8 and 8 s), up from about 4.5 s, so an API restart no longer drops an answer. This applies to every server, durable or not: an answer that keeps failing now errors after about 31 s instead of 4.5 s, and the retries are not cut short when the chat unmounts. An error before the request is sent (an expired token with no refresh, an `interceptor` that throws) is thrown as it is and not retried. `completeToolRetry` in the client config sets other values (#112).
 - `stream_closed`: a stream the server ended at its idle limit decodes to a `StreamClosedEvent` (in `DistriEvent`), not a terminal event, also when the run is parked (#112).
+- Also exported for tasks: the types `TaskRowState`, `QuestionKind`, `TaskChildCounts`, `TaskStartedBy`, `TaskInputSchema`, `TaskInputProperty`, `TaskEventType` and `ToolWaitsOnPerson`, and `TASK_ROW_STATES` and `isTaskRowStateTerminal`.
 
 ### @distri/state
 - New entry `@distri/state/react` (#108): the task hooks `useTasks`, `useTask`, `useCreateTasks`, `useTaskCounts`, `useTaskKinds`, `useQuestions`, with `TaskApiProvider`, `TaskEventHub`, `useTaskLive` and the mock task server `createMockTaskApi`, with no browser code. A `react/` folder serves resolvers that ignore package exports (Metro before 0.82).
@@ -30,10 +31,11 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - `TaskList` shows started tasks by default, with an 'All activity' toggle (hidden when the host sets `query.startedOnly`). With `showStartedBy` it adds a Mine · All mine segment (Mine: the tasks the caller started; All mine: all of the caller's tasks, including those its end users started) and says who each task is for. Its counts line follows those filters and shows failed tasks. With no host theme, the segments fall back to distri's light colours, and the selected one has a ring (#113). `TaskPage` shows the task's files (signed links, refreshed before they lapse), Cancel and Try again (`useTask(id).cancel()`).
 - `DistriProvider` feeds the task hooks; no `TaskApiProvider` is needed. Also exported: `TaskStateMark`, `TASK_STATE_WORDS`, `taskStateWord`, `taskNumber`, `startedByLabel`.
 - New theme variables a host can set: `--distri-wait` and `--distri-run`.
-- Re-exports the task hooks of `@distri/state/react` by name (#108).
+- Re-exports the task hooks of `@distri/state/react` by name (#108), with their types: `TaskApi`, `MockTaskApi`, `MockTaskApiOptions`, `TaskLiveMode`, `TaskLiveOptions`, `UseTasksOptions`, `UseTasksResult`, `UseTaskResult`, `UseCreateTasksResult`, `UseTaskCountsResult`, `UseTaskKindsResult`, `UseQuestionsResult`. The parts' types are exported too: each part's `…Props`, `TaskListShow` and `StartLine`.
+- Behaviour change: `wrapTools` / `wrapFnToolAsUiTool` now keep a function tool's `is_final` (0.5.0 and 0.5.1 dropped it). A wrapped tool marked `is_final: true` now ends the run after it runs.
 
 ### @distri/react-native
-- The task hooks, re-exported from `@distri/state/react`; `useDistriNative().client` feeds them with no setup. With `expo/fetch` the live stream works; with React Native's plain fetch the hooks poll every 10 s (#108).
+- The task hooks and their types, re-exported from `@distri/state/react`; `useDistriNative().client` feeds them with no setup. With `expo/fetch` the live stream works; with React Native's plain fetch the hooks poll every 10 s (#108).
 - Fix: `useChat` recovers the thread's pending tool calls on load, as `@distri/react`'s does, and takes `threadKnown` (#112).
 
 ## 0.5.0

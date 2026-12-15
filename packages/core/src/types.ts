@@ -52,11 +52,6 @@ export interface ExternalToolDefinition {
  */
 export type ToolWaitsOnPerson = 'approval' | 'question';
 
-/** True for a value the server accepts as `waits_on_person`. */
-export function isToolWaitsOnPerson(value: unknown): value is ToolWaitsOnPerson {
-  return value === 'approval' || value === 'question';
-}
-
 /**
  * Dynamic prompt section injected into the template per-call.
  * Matches Rust's `PromptSection` in distri-types.
