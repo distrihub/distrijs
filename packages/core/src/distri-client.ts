@@ -2411,8 +2411,8 @@ export class DistriClient {
    * text, a choice or an approval. The server checks the caller may read the
    * task and wakes the run. A 409 means it was already answered or closed.
    */
-  async answerQuestion(callId: string, answer: QuestionAnswer): Promise<void> {
-    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer));
+  async answerQuestion(callId: string, answer: QuestionAnswer, options?: { headers?: Record<string, string> }): Promise<void> {
+    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer), options?.headers);
     if (response.status === 409) {
       throw new ToolCallClosedError(callId, 'conflict', await this.readJson(response));
     }
@@ -2429,11 +2429,18 @@ export class DistriClient {
    */
   async subscribeEvents(
     onEvent: (event: TaskEvent) => void,
-    options?: { signal?: AbortSignal; lastEventId?: string; onOpen?: () => void },
+    options?: {
+      signal?: AbortSignal;
+      lastEventId?: string;
+      onOpen?: () => void;
+      /** Sent as they are (e.g. the exact `Authorization` a caller checked). */
+      headers?: Record<string, string>;
+    },
   ): Promise<void> {
     const response = await this.fetch('/events', {
       method: 'GET',
       headers: {
+        ...options?.headers,
         Accept: 'text/event-stream',
         ...(options?.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),
       },
@@ -2507,10 +2514,10 @@ export class DistriClient {
    * start a task twice when the first try reached the server and only the reply was lost, and turn an
    * answer that went through into a 409.
    */
-  private postOnce(path: string, body: unknown): Promise<Response> {
+  private postOnce(path: string, body: unknown, headers?: Record<string, string>): Promise<Response> {
     return this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     }, { retryAttempts: 0 });
   }

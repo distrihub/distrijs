@@ -402,7 +402,7 @@ export class Agent {
         parameters: tool.parameters,
         is_final: tool.is_final,
         // Only the two values the server accepts; anything else would fail the request.
-        ...(isToolWaitsOnPerson(tool.waits_on_person) ? { waits_on_person: tool.waits_on_person } : {}),
+        ...(isToolWaitsOnPerson(tool.waits_on_person ?? tool.waitsOnPerson) ? { waits_on_person: tool.waits_on_person ?? tool.waitsOnPerson } : {}),
       })),
     };
 

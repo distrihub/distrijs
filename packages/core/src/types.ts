@@ -633,6 +633,15 @@ export interface DistriBaseTool extends ToolDefinition {
   is_final?: boolean;
   /** Sent as `waits_on_person` on the tool's definition (see {@link ToolWaitsOnPerson}). */
   waits_on_person?: ToolWaitsOnPerson;
+  /** The camelCase spelling of {@link waits_on_person}; either is read (`waits_on_person` wins). */
+  waitsOnPerson?: ToolWaitsOnPerson;
+  /**
+   * Background tasks may use this tool: a tab with `DistriProvider tools={…}` open
+   * serves the tool's calls from runs it did not start (a workflow step, a webhook's
+   * task). A look-up runs by itself in one tab; a tool that waits on a person shows a
+   * card instead. Without it, the tool serves only its own chat, as before.
+   */
+  background?: boolean;
   autoExecute?: boolean;
   isExternal?: boolean; // True if frontend handles execution, false if backend handles it
   /**

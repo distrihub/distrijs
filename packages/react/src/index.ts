@@ -154,3 +154,6 @@ export { DeveloperModeComponent } from './components/developer/DeveloperModeComp
 
 // Assistant: the opinionated, themed, developer-chrome-free chat for host apps.
 export * from './assistant/index'
+
+// Background client tools: `<DistriProvider tools={…}>`, `useBackgroundCalls`, `BackgroundCallCard`
+export * from './background/index'
