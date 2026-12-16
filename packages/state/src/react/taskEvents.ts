@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { backgroundCredentialKey, compareCredentialKeys, type TaskEvent } from '@distri/core';
+import { backgroundCredentialKey, compareCredentialKeys, type DistriClient, type TaskEvent } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
 
 /** How the lists stay current: the live stream, or polling while it is down. */
@@ -109,42 +109,46 @@ export class TaskEventHub {
     this.clearTimers();
     const abort = new AbortController();
     this.abort = abort;
-    // Whom it signs in as is known once it opens (the client first waits for a refresh).
+    // Whom it signs in as is recorded when the request goes, with exactly that token.
     this.openKey = undefined;
     let key: string | undefined;
     let openedAt = 0;
     if (!this.pollTimer) this.setMode('connecting');
-    this.api
-      .subscribeEvents(
-        (ev) => {
-          if (abort.signal.aborted) return;
-          // A token cleared by a refresh is not known yet: the stream's own person stands.
-          if (key === undefined || compareCredentialKeys(key, this.currentKey()) === 'different') {
-            // Signed in as someone else since it opened: drop the event, reopen as the new person.
-            this.reopen();
-            return;
-          }
-          // A stream that carries events is healthy: the next close reopens fast.
-          this.reopenMs = 1000;
-          if (ev.id) this.lastEventId = ev.id;
-          this.emit(ev);
-        },
-        {
-          signal: abort.signal,
-          lastEventId: this.lastEventId,
-          onOpen: () => {
+    this.signIn()
+      .then((signIn) => {
+        if (abort.signal.aborted) return;
+        key = signIn.key;
+        this.openKey = key;
+        return this.api.subscribeEvents(
+          (ev) => {
             if (abort.signal.aborted) return;
-            key = this.currentKey();
-            this.openKey = key;
-            openedAt = Date.now();
-            const wasPolling = !!this.pollTimer;
-            this.stopPolling();
-            this.setMode('live');
-            // Catch up on what changed while the stream was down.
-            if (wasPolling) this.emit(null);
+            // A token cleared by a refresh is not known yet: the stream's own person stands.
+            if (key === undefined || compareCredentialKeys(key, this.currentKey()) === 'different') {
+              // Signed in as someone else since it opened: drop the event, reopen as the new person.
+              this.reopen();
+              return;
+            }
+            // A stream that carries events is healthy: the next close reopens fast.
+            this.reopenMs = 1000;
+            if (ev.id) this.lastEventId = ev.id;
+            this.emit(ev);
           },
-        },
-      )
+          {
+            signal: abort.signal,
+            lastEventId: this.lastEventId,
+            headers: signIn.headers,
+            onOpen: () => {
+              if (abort.signal.aborted) return;
+              openedAt = Date.now();
+              const wasPolling = !!this.pollTimer;
+              this.stopPolling();
+              this.setMode('live');
+              // Catch up on what changed while the stream was down.
+              if (wasPolling) this.emit(null);
+            },
+          },
+        );
+      })
       .then(
         () => {
           if (abort.signal.aborted || this.listeners.size === 0) return;
@@ -166,6 +170,34 @@ export class TaskEventHub {
           this.retryTimer = setTimeout(() => this.open(), this.options.retryMs);
         },
       );
+  }
+
+  /**
+   * Waits for the API's token (a refresh in progress), then names whom the stream
+   * signs in as and the exact headers it goes with. An API with no managed token
+   * (a fixed header, the mock) sends none of its own.
+   */
+  private async signIn(): Promise<{ key: string; headers: Record<string, string> }> {
+    const api = this.api as Partial<Pick<DistriClient, 'ensureAccessToken' | 'getTokens' | 'workspaceId'>>;
+    try {
+      await api.ensureAccessToken?.();
+    } catch {
+      // The stream's own request reports it (and the hub polls).
+    }
+    let token: string | undefined;
+    try {
+      token = api.getTokens?.().accessToken || undefined;
+    } catch {
+      token = undefined;
+    }
+    const workspaceId = api.workspaceId;
+    return {
+      key: backgroundCredentialKey(api, token ?? ''),
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
+      },
+    };
   }
 
   private startPolling() {

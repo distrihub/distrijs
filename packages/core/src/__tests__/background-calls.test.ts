@@ -1113,30 +1113,47 @@ describe('BackgroundCallRunner', () => {
       await r.stop()
     })
 
-    it('hands each request the exact token it checked, as an explicit Authorization header', async () => {
+    it('hands each request (and a card answer) the exact token and workspace it checked, as explicit headers', async () => {
       const token = jwt('person-1')
       const real = new DistriClient({ baseUrl: BASE, accessToken: token, workspaceId: 'ws-1', retryAttempts: 0 })
-      const given: { path: string; auth?: string }[] = []
+      const given: { path: string; auth?: string; ws?: string }[] = []
+      const answered: { headers?: Record<string, string> }[] = []
       const stub = {
         getTokens: () => real.getTokens(),
         ensureAccessToken: () => real.ensureAccessToken(),
         get workspaceId() {
           return real.workspaceId
         },
-        answerQuestion: real.answerQuestion.bind(real),
+        answerQuestion: (id: string, a: never, o?: { headers?: Record<string, string> }) => {
+          answered.push({ headers: o?.headers })
+          return real.answerQuestion(id, a, o)
+        },
         subscribeEvents: real.subscribeEvents.bind(real),
         fetch: (path: RequestInfo | URL, init?: RequestInit) => {
-          given.push({ path: String(path), auth: (init?.headers as Record<string, string> | undefined)?.Authorization })
+          const h = init?.headers as Record<string, string> | undefined
+          given.push({ path: String(path), auth: h?.Authorization, ws: h?.['X-Workspace-Id'] })
           return real.fetch(path, init)
         },
       }
       server.add({ call_id: 'c1', tool: 'lookup' })
-      const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], { client: stub as never, instanceId: 'tab-1' })
+      server.add({ call_id: 'q1', tool: 'ask', waits_on_person: 'question' })
+      const { runner: r } = runner(
+        [
+          { name: 'lookup', background: true, handler: () => 'x' },
+          { name: 'ask', background: true, waitsOnPerson: 'question' },
+        ],
+        { client: stub as never, instanceId: 'tab-1' },
+      )
       r.start()
       await settle()
       expect(server.calls.get('c1')!.status).toBe('completed')
       expect(given.map((g) => g.path.split('?')[0])).toEqual(['/pending-calls', '/pending-calls/c1/claim', '/pending-calls/c1/complete'])
-      expect(given.every((g) => g.auth === `Bearer ${token}`)).toBe(true)
+      expect(given.every((g) => g.auth === `Bearer ${token}` && g.ws === 'ws-1')).toBe(true)
+      // A card's answer (/answer) goes once, with the same checked headers.
+      await r.answer('q1', { text: 'yes' } as never)
+      expect(answered).toEqual([{ headers: { Authorization: `Bearer ${token}`, 'X-Workspace-Id': 'ws-1' } }])
+      expect(server.calls.get('q1')!.status).toBe('completed')
+      expect(server.of('/pending-calls/q1/answer')).toHaveLength(1)
       await r.stop()
     })
 

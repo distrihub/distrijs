@@ -808,7 +808,11 @@ export class BackgroundCallRunner {
       if (mayThrow) throw new Error('No token yet: the client is refreshing it');
       return null;
     }
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    const workspaceId = this.client.workspaceId;
+    return {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
+    };
   }
 
   /**
@@ -1269,9 +1273,10 @@ export class BackgroundCallRunner {
     const card = this.card(callId);
     return this.settleCard(card, async () => {
       try {
-        // Checked just before; answerQuestion sends once with the client's token.
-        if (!(await this.authorize())) throw new ApiError('Signed out: this answer was not sent', 401);
-        await this.client.answerQuestion(callId, answer);
+        // Sent once, with exactly the token and workspace checked.
+        const auth = await this.authorize();
+        if (!auth) throw new ApiError('Signed out: this answer was not sent', 401);
+        await this.client.answerQuestion(callId, answer, { headers: auth });
         return 'completed';
       } catch (e) {
         if (e instanceof ToolCallClosedError) return 'closed';
@@ -1319,16 +1324,20 @@ export class BackgroundCallRunner {
       const next = opened ? 1000 : Math.min(backoffMs * 2, 30_000);
       this.ownStream!.retry = setTimeout(() => this.openOwnStream(next), opened ? 1000 : backoffMs);
     };
-    this.client
-      .subscribeEvents((ev) => this.onEvent(ev), {
-        signal: abort.signal,
-        onOpen: () => {
-          // Opened: the client waited for its token first, so this is whom it signed in as.
-          own.key = backgroundCredentialKey(this.client);
-          // Catch up on what changed while it was closed.
-          if (opened) return;
-          opened = true;
-        },
+    // Signed in with exactly the token checked, and keyed on it when the request goes.
+    this.authorize()
+      .then((auth) => {
+        if (!auth || abort.signal.aborted) throw new Error('not sent');
+        own.key = this.credentialKey;
+        return this.client.subscribeEvents((ev) => this.onEvent(ev), {
+          signal: abort.signal,
+          headers: auth,
+          onOpen: () => {
+            // Catch up on what changed while it was closed.
+            if (opened) return;
+            opened = true;
+          },
+        });
       })
       .then(
         () => {

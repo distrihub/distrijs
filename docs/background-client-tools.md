@@ -71,8 +71,10 @@ const tools = [
   try, release and card answer, the runner first waits for the client's token (`ensureAccessToken`: a
   refresh in progress clears it, and that means not known yet, never another person). Then it compares
   that token's identity and the workspace (`backgroundCredentialKey`) with the ones it started with, and
-  sends the request with exactly that token as its `Authorization` header. The client never replaces a
-  header that is already set, also on its 401 retry. If they differ, it sends nothing, not even a
+  sends the request with exactly that token as its `Authorization` header, and the checked workspace as
+  `X-Workspace-Id`. This covers a card's `/answer` too. The client never replaces a header that is
+  already set, also on its 401 retry. The shared live stream is signed in the same way, and it records
+  whom it signed in as when the request goes, not when the response comes. If they differ, it sends nothing, not even a
   release (the leases run out instead), and forgets what it held. The `keepalive` sends as the page goes
   use the token the client holds at that moment, checked the same way. During a refresh they send
   nothing. A host with a fixed `Authorization` header and no managed token sends with that header.
