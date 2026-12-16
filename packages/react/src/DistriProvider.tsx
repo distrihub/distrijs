@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, ReactNode, useMemo, use
 import { DistriClient, DistriClientConfig } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
 import { DefaultTaskApiProvider } from '@distri/state/react';
+import { BackgroundToolsProvider, type BackgroundClientTool } from './background/BackgroundToolsProvider';
 
 interface DistriContextValue {
   client: DistriClient | null;
@@ -49,6 +50,16 @@ interface DistriProviderProps {
    */
   config: DistriProviderConfig;
   children: ReactNode;
+  /**
+   * The app's client tools. Those with `background: true` serve background tasks
+   * (a workflow's `client_tool` step, a webhook's task) while the app is open: a
+   * look-up runs here by itself, in one tab only; a tool with `waitsOnPerson`
+   * shows a card (`useBackgroundCalls`, `BackgroundCallCard`). Tools without
+   * `background: true` are untouched.
+   */
+  tools?: BackgroundClientTool[];
+  /** Serve background calls (default true): a per-person switch turns it off. */
+  serveBackgroundCalls?: boolean;
   /** @deprecated Theme is no longer managed by DistriProvider. Use ThemeProvider at app level instead. */
   defaultTheme?: 'dark' | 'light' | 'system';
 }
@@ -56,7 +67,7 @@ interface DistriProviderProps {
 /**
  * Inner component to synchronize client with auth state
  */
-function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'authReady'>) {
+function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: Omit<DistriProviderProps, 'authReady'>) {
   const authReady = config.authReady ?? true;
   const { token, status, error: authError, requestAuth } = useDistriAuth();
   const [client, setClient] = useState<DistriClient | null>(null);
@@ -120,7 +131,11 @@ function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'au
 
   return (
     <DistriContext.Provider value={contextValue}>
-      <DefaultTaskApiProvider api={contextValue.client}>{children}</DefaultTaskApiProvider>
+      <DefaultTaskApiProvider api={contextValue.client}>
+        <BackgroundToolsProvider client={isLoading ? null : client} tools={tools} enabled={serveBackgroundCalls ?? true}>
+          {children}
+        </BackgroundToolsProvider>
+      </DefaultTaskApiProvider>
     </DistriContext.Provider>
   );
 }

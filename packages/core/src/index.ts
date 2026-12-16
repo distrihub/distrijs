@@ -91,3 +91,35 @@ export { executeHttpRequest as executeHttpRequestWithSecrets } from './http-requ
 
 // HTTP request types and auto-detect handler
 export * from './http-request';
+
+// Background client tools: serve the client tool calls of runs this tab did not start (T6084 N5)
+export {
+  BackgroundCallRunner,
+  listBackgroundCalls,
+  claimBackgroundCall,
+  renewBackgroundCall,
+  releaseBackgroundCall,
+  backgroundCallFromWire,
+  completeBackgroundCall,
+  BACKGROUND_CLAIM_LEASE_SECS,
+  BACKGROUND_RENEW_EVERY_MS,
+  BACKGROUND_TOOL_FAILED,
+  CLIENT_TOOL_WAITING,
+  CLIENT_TOOL_CLAIMED,
+  CLIENT_TOOL_CLOSED,
+} from './background-calls';
+export type {
+  BackgroundCall,
+  BackgroundCard,
+  BackgroundRun,
+  BackgroundCallsState,
+  BackgroundToolSpec,
+  BackgroundRunContext,
+  BackgroundEventSource,
+  BackgroundCallRunnerOptions,
+  BackgroundCallsClient,
+  BackgroundCompleteOutcome,
+  BackgroundCompleteRetry,
+  LeaseOutcome,
+  UnloadTarget,
+} from './background-calls';

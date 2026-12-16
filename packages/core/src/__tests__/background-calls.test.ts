@@ -1,0 +1,669 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { DistriClient } from '../distri-client'
+import {
+  BackgroundCallRunner,
+  BACKGROUND_TOOL_FAILED,
+  backgroundCallFromWire,
+  listBackgroundCalls,
+  type BackgroundCallsState,
+  type BackgroundEventSource,
+  type BackgroundToolSpec,
+} from '../background-calls'
+import type { TaskEvent } from '../durable-runs'
+
+/**
+ * Background client tools (T6084 N5) against a fake of the server's shapes
+ * (distri-cloud #397): GET /v1/pending-calls?kind=client_tool&tools=…, claim /
+ * renew / release / complete (8dc7ffe1), /answer and the client_tool.* feed events.
+ */
+
+const BASE = 'http://localhost:9999/v1'
+
+interface FakeCall {
+  call_id: string
+  task_id: string
+  tool: string
+  input: unknown
+  waits_on_person?: string
+  status: 'pending' | 'completed' | 'expired'
+  claimed_by?: string
+  claimed_until?: number
+  result?: string
+}
+
+interface Req {
+  method: string
+  path: string
+  body?: any
+  keepalive?: boolean
+}
+
+/** The server's pending calls and what it was asked. */
+class FakeServer {
+  calls = new Map<string, FakeCall>()
+  requests: Req[] = []
+  /** Throw a network error after completing the next call (the reply is lost on the way). */
+  dropNextCompleteReply = false
+
+  add(c: Partial<FakeCall> & { call_id: string; tool: string }): FakeCall {
+    const call: FakeCall = { task_id: 'task-1', input: {}, status: 'pending', ...c }
+    this.calls.set(call.call_id, call)
+    return call
+  }
+
+  of(path: string, method = 'POST'): Req[] {
+    return this.requests.filter((r) => r.method === method && r.path.startsWith(path))
+  }
+
+  private json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+  }
+
+  handle = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input))
+    const path = url.pathname.replace(/^\/v1/, '')
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    this.requests.push({ method, path: path + url.search, body, keepalive: init?.keepalive })
+    const now = Date.now()
+
+    if (method === 'GET' && path === '/pending-calls') {
+      const tools = (url.searchParams.get('tools') ?? '').split(',')
+      const rows = [...this.calls.values()]
+        .filter((c) => c.status === 'pending' && tools.includes(c.tool))
+        .map((c) => ({
+          call_id: c.call_id,
+          task_id: c.task_id,
+          kind: 'client_tool',
+          tool: c.tool,
+          input: c.input,
+          asked_at: '2026-12-16T10:00:00Z',
+          ...(c.waits_on_person ? { waits_on_person: c.waits_on_person } : {}),
+          ...(c.claimed_by && c.claimed_until! > now
+            ? { claimed_by: c.claimed_by, claimed_until: new Date(c.claimed_until!).toISOString() }
+            : {}),
+        }))
+      return this.json(200, rows)
+    }
+    let m = /^\/tasks\/([^/]+)$/.exec(path)
+    if (method === 'GET' && m) return this.json(200, { id: m[1], agent_id: 'support_triage' })
+
+    m = /^\/pending-calls\/([^/]+)\/(claim|renew|release|answer)$/.exec(path)
+    if (method === 'POST' && m) {
+      const call = this.calls.get(decodeURIComponent(m[1]))
+      if (!call) return this.json(404, { error: 'not found' })
+      const op = m[2]
+      const instance = body?.instance_id
+      const heldByOther = call.claimed_by && call.claimed_by !== instance && call.claimed_until! > now
+      if (op === 'answer') {
+        if (call.status !== 'pending') return this.json(409, { status: 'conflict' })
+        call.status = 'completed'
+        call.result = JSON.stringify(body)
+        return this.json(200, { id: call.call_id, status: 'completed' })
+      }
+      if (op === 'release') {
+        if (call.claimed_by === instance) {
+          call.claimed_by = undefined
+          call.claimed_until = undefined
+          return this.json(200, { released: true })
+        }
+        return this.json(200, { released: false })
+      }
+      if (call.status !== 'pending') return this.json(409, { claimed: false, status: call.status })
+      if (op === 'claim') {
+        if (heldByOther) {
+          return this.json(409, { claimed: false, claimed_by: call.claimed_by, until: new Date(call.claimed_until!).toISOString() })
+        }
+      } else if (call.claimed_by !== instance || call.claimed_until! <= now) {
+        // renew: the holder only, and only while its lease runs
+        return this.json(409, { claimed: false, ...(call.claimed_by ? { claimed_by: call.claimed_by } : {}) })
+      }
+      call.claimed_by = instance
+      call.claimed_until = now + (body?.lease_secs ?? 60) * 1000
+      return this.json(200, { claimed: true, until: new Date(call.claimed_until).toISOString() })
+    }
+
+    m = /^\/pending-calls\/([^/]+)\/complete$/.exec(path)
+    if (method === 'POST' && m) {
+      // distri-cloud #397 8dc7ffe1: 404 unknown or not the caller's; 409 closed; 409 claimed by another.
+      const call = this.calls.get(decodeURIComponent(m[1]))
+      if (!call) return this.json(404, { error: 'not found' })
+      if (call.status !== 'pending') return this.json(409, { id: call.call_id, status: call.status })
+      if (call.claimed_by && call.claimed_until! > now && body?.instance_id !== call.claimed_by) {
+        return this.json(409, { id: call.call_id, status: 'claimed', claimed_by: call.claimed_by })
+      }
+      call.status = 'completed'
+      call.result = JSON.stringify(body.result)
+      if (this.dropNextCompleteReply) {
+        this.dropNextCompleteReply = false
+        throw new TypeError('network error')
+      }
+      return this.json(200, { id: call.call_id, status: 'completed' })
+    }
+    return this.json(500, { error: `unhandled ${method} ${path}` })
+  }
+}
+
+/** A feed the test drives by hand. */
+function manualFeed() {
+  const listeners = new Set<(ev: TaskEvent | null) => void>()
+  const source: BackgroundEventSource = {
+    subscribe(l) {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+  }
+  return {
+    source,
+    emit(ev: TaskEvent | null) {
+      listeners.forEach((l) => l(ev))
+    },
+    get size() {
+      return listeners.size
+    },
+  }
+}
+
+function waiting(call: FakeCall): TaskEvent {
+  return {
+    type: 'client_tool.waiting',
+    callId: call.call_id,
+    taskId: call.task_id,
+    data: {
+      type: 'client_tool.waiting',
+      task_id: call.task_id,
+      call_id: call.call_id,
+      tool: call.tool,
+      input: call.input,
+      ...(call.waits_on_person ? { waits_on_person: call.waits_on_person } : {}),
+      at: 1,
+    },
+  }
+}
+
+let server: FakeServer
+const completes = () => server.requests.filter((q) => q.method === 'POST' && q.path.endsWith('/complete'))
+const originalFetch = globalThis.fetch
+
+function client(): DistriClient {
+  return new DistriClient({
+    baseUrl: BASE,
+    headers: { Authorization: 'Bearer test-token' },
+    retryAttempts: 0,
+  })
+}
+
+function runner(
+  tools: BackgroundToolSpec[],
+  extra: Partial<ConstructorParameters<typeof BackgroundCallRunner>[0]> = {},
+): { runner: BackgroundCallRunner; states: BackgroundCallsState[]; errors: unknown[] } {
+  const states: BackgroundCallsState[] = []
+  const errors: unknown[] = []
+  const r = new BackgroundCallRunner({
+    client: client(),
+    tools,
+    events: manualFeed().source,
+    pollMs: 0,
+    unloadTarget: null,
+    onChange: (s) => states.push(s),
+    onError: (e) => errors.push(e),
+    completeRetry: { baseDelayMs: 1 },
+    ...extra,
+  })
+  return { runner: r, states, errors }
+}
+
+/** Lets the runner's promises settle. */
+async function settle(times = 10) {
+  for (let i = 0; i < times; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+function deferred<T = unknown>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+beforeEach(() => {
+  server = new FakeServer()
+  globalThis.fetch = vi.fn(server.handle) as unknown as typeof fetch
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  globalThis.fetch = originalFetch
+})
+
+describe('backgroundCallFromWire', () => {
+  it('reads a list row and a feed event', () => {
+    expect(
+      backgroundCallFromWire({
+        call_id: 'c1',
+        task_id: 't1',
+        thread_id: 'th',
+        kind: 'client_tool',
+        tool: 'lookup_customer',
+        input: { email: 'a@example.com' },
+        waits_on_person: 'approval',
+        deadline_at: '2026-12-19T10:00:00Z',
+        claimed_by: 'tab-2',
+        claimed_until: '2026-12-16T10:02:00Z',
+        asked_at: '2026-12-16T10:00:00Z',
+      }),
+    ).toEqual({
+      callId: 'c1',
+      taskId: 't1',
+      threadId: 'th',
+      tool: 'lookup_customer',
+      input: { email: 'a@example.com' },
+      waitsOnPerson: 'approval',
+      deadlineAt: '2026-12-19T10:00:00Z',
+      claimedBy: 'tab-2',
+      claimedUntil: '2026-12-16T10:02:00Z',
+      askedAt: '2026-12-16T10:00:00Z',
+    })
+    expect(backgroundCallFromWire({ call_id: 'c1', task_id: 't1' })).toBeNull()
+    expect(backgroundCallFromWire({ call_id: 'c1', tool: 'x', task_id: 't', waits_on_person: 'never' })?.waitsOnPerson).toBeUndefined()
+  })
+})
+
+describe('listBackgroundCalls', () => {
+  it('asks for the registered tools only and follows X-Next-Before', async () => {
+    let page = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      page++
+      const rows = page === 1
+        ? [{ call_id: 'a', task_id: 't', tool: 'lookup' }, { call_id: 'b', task_id: 't', tool: 'lookup' }]
+        : [{ call_id: 'c', task_id: 't', tool: 'lookup' }]
+      expect(url.searchParams.get('kind')).toBe('client_tool')
+      expect(url.searchParams.get('tools')).toBe('lookup,refund')
+      if (page === 2) expect(url.searchParams.get('before')).toBe('b')
+      return new Response(JSON.stringify(rows), { status: 200, headers: page === 1 ? { 'X-Next-Before': 'b' } : {} })
+    }) as unknown as typeof fetch
+    const { calls, complete } = await listBackgroundCalls(client(), ['lookup', 'refund'], { limit: 2 })
+    expect(calls.map((c) => c.callId)).toEqual(['a', 'b', 'c'])
+    expect(complete).toBe(true)
+  })
+})
+
+describe('BackgroundCallRunner', () => {
+  it('serves only tools with background: true; others are untouched', async () => {
+    server.add({ call_id: 'c-chat', tool: 'chat_only' })
+    const chatOnly = vi.fn()
+    const { runner: r } = runner([{ name: 'chat_only', handler: chatOnly }])
+    r.start()
+    await settle()
+    expect(r.toolNames).toEqual([])
+    expect(server.requests).toEqual([])
+    expect(chatOnly).not.toHaveBeenCalled()
+    await r.stop()
+  })
+
+  it('claims a waiting look-up for 120 s, runs it once and completes it', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup_customer', input: { email: 'a@example.com' } })
+    const handler = vi.fn(async ({ email }: { email: string }) => ({ name: 'Priya', email }))
+    const { runner: r, states } = runner([{ name: 'lookup_customer', background: true, handler }], { instanceId: 'tab-1' })
+    r.start()
+    await settle()
+
+    expect(server.of('/pending-calls?', 'GET')[0].path).toContain('tools=lookup_customer')
+    expect(server.of('/pending-calls/c1/claim')[0].body).toEqual({ instance_id: 'tab-1', lease_secs: 120 })
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(handler.mock.calls[0][0]).toEqual({ email: 'a@example.com' })
+    const complete = server.of('/pending-calls/c1/complete')
+    expect(complete).toHaveLength(1)
+    expect(complete[0].body).toEqual({ result: { name: 'Priya', email: 'a@example.com' }, instance_id: 'tab-1' })
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    expect(states.at(-1)!.recent[0]).toMatchObject({ outcome: 'completed', call: { callId: 'c1' } })
+    expect(states.at(-1)!.running).toEqual([])
+
+    // The same call listed again never runs twice.
+    await r.refresh()
+    expect(handler).toHaveBeenCalledTimes(1)
+    await r.stop()
+  })
+
+  it('renews the claim while the tool runs, then stops renewing', async () => {
+    vi.useFakeTimers()
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const gate = deferred()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], { instanceId: 'tab-1' })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+    expect(r.state.running.map((c) => c.callId)).toEqual(['c1'])
+
+    await vi.advanceTimersByTimeAsync(40_000)
+    await vi.advanceTimersByTimeAsync(40_000)
+    const renews = server.of('/pending-calls/c1/renew')
+    expect(renews).toHaveLength(2)
+    expect(renews[0].body).toEqual({ instance_id: 'tab-1', lease_secs: 120 })
+
+    gate.resolve('ok')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(server.of('/pending-calls/c1/renew')).toHaveLength(2)
+    await r.stop()
+  })
+
+  it('a lost claim (409 on renew) stops quietly and sends nothing', async () => {
+    vi.useFakeTimers()
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    const gate = deferred()
+    let signal: AbortSignal | undefined
+    const { runner: r, errors } = runner(
+      [{ name: 'lookup', background: true, handler: (_i, ctx) => ((signal = ctx!.signal), gate.promise) }],
+      { instanceId: 'tab-1' },
+    )
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    // The lease ran out and another tab took it over.
+    call.claimed_by = 'tab-2'
+    call.claimed_until = Date.now() + 120_000
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(signal!.aborted).toBe(true)
+    expect(r.state.running).toEqual([])
+    expect(r.state.recent[0].outcome).toBe('claim_lost')
+
+    gate.resolve('late result')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(completes()).toHaveLength(0)
+    expect(errors).toEqual([])
+    // No more renewals after the loss.
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(server.of('/pending-calls/c1/renew')).toHaveLength(1)
+    await r.stop()
+  })
+
+  it('a lost claim (404 on renew) stops quietly too', async () => {
+    vi.useFakeTimers()
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const gate = deferred()
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }])
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    server.calls.delete('c1')
+    await vi.advanceTimersByTimeAsync(40_000)
+    gate.resolve('x')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(completes()).toHaveLength(0)
+    expect(r.state.recent[0].outcome).toBe('claim_lost')
+    expect(errors).toEqual([])
+    await r.stop()
+  })
+
+  it('another tab claiming it (client_tool.claimed) stops this one', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const feed = manualFeed()
+    const gate = deferred()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], {
+      instanceId: 'tab-1',
+      events: feed.source,
+    })
+    r.start()
+    await settle()
+    feed.emit({ type: 'client_tool.claimed', callId: 'c1', taskId: 'task-1', data: { type: 'client_tool.claimed', call_id: 'c1', by: 'tab-1' } })
+    expect(r.state.running).toHaveLength(1)
+    feed.emit({ type: 'client_tool.claimed', callId: 'c1', taskId: 'task-1', data: { type: 'client_tool.claimed', call_id: 'c1', by: 'tab-2' } })
+    expect(r.state.running).toEqual([])
+    gate.resolve('x')
+    await settle()
+    expect(completes()).toHaveLength(0)
+    await r.stop()
+  })
+
+  it('releases what it holds when the tab closes (pagehide, keepalive) and on stop', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.add({ call_id: 'c2', tool: 'lookup' })
+    const unload = new EventTarget()
+    const gate = deferred()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], {
+      instanceId: 'tab-1',
+      unloadTarget: unload as unknown as Window,
+    })
+    r.start()
+    await settle()
+    expect(r.state.running.map((c) => c.callId).sort()).toEqual(['c1', 'c2'])
+
+    unload.dispatchEvent(new Event('pagehide'))
+    await settle()
+    const released = server.of('/pending-calls/').filter((q) => q.path.endsWith('/release'))
+    expect(released.map((q) => q.path).sort()).toEqual(['/pending-calls/c1/release', '/pending-calls/c2/release'])
+    expect(released.every((q) => q.keepalive === true && q.body.instance_id === 'tab-1')).toBe(true)
+    expect(server.calls.get('c1')!.claimed_by).toBeUndefined()
+
+    // The handlers' results come too late: nothing is sent.
+    gate.resolve('x')
+    await settle()
+    expect(completes()).toHaveLength(0)
+    await r.stop()
+  })
+
+  it('stop (unmount) gives back a held call and stops listening', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const feed = manualFeed()
+    const unload = new EventTarget()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => new Promise(() => {}) }], {
+      instanceId: 'tab-1',
+      events: feed.source,
+      unloadTarget: unload as unknown as Window,
+    })
+    r.start()
+    await settle()
+    expect(feed.size).toBe(1)
+    await r.stop()
+    expect(server.of('/pending-calls/c1/release')).toHaveLength(1)
+    expect(server.calls.get('c1')!.claimed_by).toBeUndefined()
+    expect(feed.size).toBe(0)
+    unload.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(server.of('/pending-calls/c1/release')).toHaveLength(1)
+  })
+
+  it('two tabs racing for one call: one runs it, the other stays out', async () => {
+    const call = server.add({ call_id: 'c1', tool: 'lookup', input: { q: 1 } })
+    const feedA = manualFeed()
+    const feedB = manualFeed()
+    const ran: string[] = []
+    const tool = (tab: string): BackgroundToolSpec => ({
+      name: 'lookup',
+      background: true,
+      handler: async () => {
+        ran.push(tab)
+        return tab
+      },
+    })
+    // Neither lists it first (the call is parked after both opened).
+    server.calls.delete('c1')
+    const a = runner([tool('A')], { instanceId: 'tab-A', events: feedA.source }).runner
+    const b = runner([tool('B')], { instanceId: 'tab-B', events: feedB.source }).runner
+    a.start()
+    b.start()
+    await settle()
+    server.calls.set('c1', call)
+    feedA.emit(waiting(call))
+    feedB.emit(waiting(call))
+    await settle()
+
+    expect(ran).toHaveLength(1)
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(2)
+    expect(completes()).toHaveLength(1)
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    // The loser never ran it, and a later list does not offer it again.
+    await a.refresh()
+    await b.refresh()
+    expect(ran).toHaveLength(1)
+    await a.stop()
+    await b.stop()
+  })
+
+  it('skips a call another tab holds while its lease runs', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup', claimed_by: 'tab-2', claimed_until: Date.now() + 60_000 })
+    const handler = vi.fn()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { instanceId: 'tab-1' })
+    r.start()
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(0)
+    expect(handler).not.toHaveBeenCalled()
+    await r.stop()
+  })
+
+  it('a 404 on completion (unknown, or not ours) ends quietly, with no other route tried', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const { runner: r, errors } = runner([
+      {
+        name: 'lookup',
+        background: true,
+        handler: () => {
+          server.calls.delete('c1') // the call went away while it ran
+          return 'x'
+        },
+      },
+    ])
+    r.start()
+    await settle()
+    expect(completes()).toHaveLength(1)
+    expect(server.requests.filter((q) => q.path.includes('complete-tool'))).toEqual([])
+    expect(r.state.recent[0].outcome).toBe('lost')
+    expect(errors).toEqual([])
+    await r.stop()
+  })
+
+  it('a 409 claimed by another tab on completion ends quietly', async () => {
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    const { runner: r, errors } = runner(
+      [
+        {
+          name: 'lookup',
+          background: true,
+          handler: () => {
+            call.claimed_by = 'tab-2' // our lease ran out and another tab took it
+            call.claimed_until = Date.now() + 60_000
+            return 'x'
+          },
+        },
+      ],
+      { instanceId: 'tab-1' },
+    )
+    r.start()
+    await settle()
+    expect(r.state.recent[0].outcome).toBe('lost')
+    expect(server.calls.get('c1')!.status).toBe('pending')
+    expect(errors).toEqual([])
+    await r.stop()
+  })
+
+  it('a completion whose reply was lost is retried, and its own 409 completed is a duplicate', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.dropNextCompleteReply = true
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], { instanceId: 'tab-1' })
+    r.start()
+    await settle(30)
+    expect(completes()).toHaveLength(2)
+    expect(r.state.recent[0].outcome).toBe('duplicate')
+    expect(errors).toEqual([])
+    await r.stop()
+  })
+
+  it('a failing handler sends a generic failed result, never the raw error text', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const { runner: r, errors } = runner([
+      { name: 'lookup', background: true, handler: () => { throw new Error('shop admin is down') } },
+    ])
+    r.start()
+    await settle()
+    expect(completes()[0].body.result).toEqual({ success: false, error: BACKGROUND_TOOL_FAILED })
+    expect(JSON.stringify(completes()[0].body)).not.toContain('shop admin is down')
+    expect((errors[0] as Error).message).toBe('shop admin is down')
+    await r.stop()
+  })
+
+  describe('waitsOnPerson', () => {
+    it('shows a card, never runs or claims it unattended, and completes on respond', async () => {
+      server.add({ call_id: 'c1', tool: 'confirm_refund', input: { summary: 'Refund €42?' } })
+      const handler = vi.fn()
+      const { runner: r } = runner([{ name: 'confirm_refund', background: true, waitsOnPerson: 'approval', handler }])
+      r.start()
+      await settle()
+      expect(handler).not.toHaveBeenCalled()
+      expect(server.of('/pending-calls/c1/claim')).toHaveLength(0)
+      expect(r.state.cards).toHaveLength(1)
+      expect(r.state.cards[0]).toMatchObject({ status: 'waiting', call: { callId: 'c1', waitsOnPerson: 'approval' } })
+
+      await r.respond('c1', { approved: true })
+      // A card holds no claim: no instance_id.
+      expect(server.of('/pending-calls/c1/complete')[0].body).toEqual({ result: { approved: true } })
+      expect(r.state.cards[0].status).toBe('answered')
+      expect(handler).not.toHaveBeenCalled()
+      await r.stop()
+    })
+
+    it('the call saying it waits on a person is enough for a card', async () => {
+      server.add({ call_id: 'c1', tool: 'refund', waits_on_person: 'approval' })
+      const handler = vi.fn()
+      const { runner: r } = runner([{ name: 'refund', background: true, handler }])
+      r.start()
+      await settle()
+      expect(handler).not.toHaveBeenCalled()
+      expect(r.state.cards.map((c) => c.call.callId)).toEqual(['c1'])
+      await r.stop()
+    })
+
+    it('answers through /answer, and a second answer closes the card', async () => {
+      server.add({ call_id: 'c1', tool: 'ask', waits_on_person: 'question' })
+      const a = runner([{ name: 'ask', background: true }]).runner
+      const b = runner([{ name: 'ask', background: true }]).runner
+      a.start()
+      b.start()
+      await settle()
+      await a.answer('c1', { text: 'yes' })
+      expect(server.of('/pending-calls/c1/answer')[0].body).toEqual({ text: 'yes' })
+      await b.respond('c1', { text: 'no' })
+      expect(a.state.cards[0].status).toBe('answered')
+      expect(b.state.cards[0].status).toBe('closed')
+      await a.stop()
+      await b.stop()
+    })
+
+    it('client_tool.closed closes the card and says who answered', async () => {
+      const call = server.add({ call_id: 'c1', tool: 'confirm_refund', waits_on_person: 'approval' })
+      const feed = manualFeed()
+      const { runner: r } = runner([{ name: 'confirm_refund', background: true }], { events: feed.source })
+      r.start()
+      await settle()
+      call.status = 'completed'
+      feed.emit({ type: 'client_tool.closed', callId: 'c1', taskId: 'task-1', data: { type: 'client_tool.closed', call_id: 'c1', answered_by: 'Ravi' } })
+      expect(r.state.cards[0]).toMatchObject({ status: 'closed', answeredBy: 'Ravi' })
+      r.dismiss('c1')
+      expect(r.state.cards).toEqual([])
+      await r.stop()
+    })
+
+    it('a card whose call left the list closes on the next list', async () => {
+      server.add({ call_id: 'c1', tool: 'confirm_refund', waits_on_person: 'approval' })
+      const feed = manualFeed()
+      const { runner: r } = runner([{ name: 'confirm_refund', background: true }], { events: feed.source })
+      r.start()
+      await settle()
+      server.calls.get('c1')!.status = 'expired'
+      feed.emit(null)
+      await settle()
+      expect(r.state.cards[0].status).toBe('closed')
+      await r.stop()
+    })
+  })
+
+  it('a waiting event for a tool this tab does not serve is ignored', async () => {
+    const feed = manualFeed()
+    const handler = vi.fn()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { events: feed.source })
+    r.start()
+    await settle()
+    feed.emit(waiting({ call_id: 'x', task_id: 't', tool: 'other', input: {}, status: 'pending' }))
+    await settle()
+    expect(server.of('/pending-calls/x/claim')).toHaveLength(0)
+    await r.stop()
+  })
+})

@@ -1,0 +1,102 @@
+# Background client tools
+
+A client tool normally serves only the chat that called it. With `background: true`, it also serves
+**background tasks**: a workflow's `client_tool` step, or a task a webhook started. These are runs that
+no open chat started. The server parks such a call as a pending call, with a list of who may answer it.
+Every open browser of someone on that list that registered the tool sees the call.
+
+```tsx
+import { DistriProvider, BackgroundCalls } from '@distri/react';
+
+const tools = [
+  {
+    name: 'lookup_customer',
+    description: 'Customer and orders from the shop admin',
+    parameters: { type: 'object', properties: { email: { type: 'string' } } },
+    background: true,                       // background tasks may use it
+    handler: ({ email }) => shopAdmin.customers.find(email),
+  },
+  {
+    name: 'confirm_refund',
+    description: 'Ask a support agent to approve a refund',
+    waitsOnPerson: 'approval',              // never runs unattended
+    background: true,
+    render: ({ input, respond }) => (
+      <RefundCard refund={input}
+        onApprove={() => respond({ approved: true })}
+        onDecline={() => respond({ approved: false })} />
+    ),
+  },
+];
+
+<DistriProvider config={{ baseUrl, accessToken, workspaceId }} tools={tools}>
+  <Desk />
+  <BackgroundCalls />   {/* the cards waiting on this person */}
+</DistriProvider>
+```
+
+## What the provider does
+
+- **Lists** `GET /v1/pending-calls?kind=client_tool&tools=<the background tools>` on start, on each
+  reconnect of the live stream, and every 60 s as a safety net. It **follows** the `client_tool.waiting`,
+  `client_tool.claimed` and `client_tool.closed` events on `GET /v1/events`, on the same stream the task
+  hooks use.
+- **A look-up** (a tool with no `waitsOnPerson`) is claimed
+  (`POST /v1/pending-calls/{id}/claim {instance_id, lease_secs: 120}`) and runs in exactly one tab, the
+  first to claim it. While it runs, the claim is renewed every 40 s (`/renew`). The handler's return
+  value goes to `POST /v1/pending-calls/{id}/complete {result, instance_id}`; only the claim's holder may
+  complete a claimed call. A network error or a 5xx is retried, and a 409 `completed` on the retry is the
+  tab's own first try. A handler that throws sends `{success: false, error: BACKGROUND_TOOL_FAILED}`, a
+  generic message, never the raw error text (it may name the app's internals). The error itself goes to
+  `onError` in this tab.
+- **A lost claim** (409 or 404 on a renewal, or another tab's `client_tool.claimed`) stops quietly: the
+  handler's `signal` aborts, and its result is never sent. Nothing runs twice.
+- **The tab closing** (`pagehide` / `beforeunload`) gives back every call it holds
+  (`POST /v1/pending-calls/{id}/release`, with `keepalive`, best effort). Unmounting the provider does
+  the same. Another tab can then claim the call at once, without waiting out the 2 minutes.
+- **A tool that waits on a person** (`waitsOnPerson: 'approval' | 'question'`, or a call the server marks
+  `waits_on_person`) is never claimed or run unattended. It becomes a card on every screen that may
+  answer it. The first answer wins. The other cards close and say who answered (`answered_by`).
+- **A 404** (an unknown call, or one the caller may not take) or **a 409 `claimed`** (another tab holds it)
+  on completion ends the call quietly, like a lost claim. No other route is tried after a refusal.
+
+Tools without `background: true` are untouched. They serve their own chat, as before.
+
+## Input may come from outside
+
+A background call's `input` is whatever the workflow put there, and a workflow started by a webhook
+fills it from the sender's payload. Treat it as untrusted:
+
+- **Validate it in the handler** (types, lengths, formats) before using it, and refuse anything else.
+- **Keep look-ups narrow.** A background tool runs with the signed-in person's own access and no click.
+  Make it read one specific thing (one customer by email). Never take a URL, a query or a path to fetch
+  from the input.
+- **Anything that changes something** (a refund, a message sent) should be `waitsOnPerson: 'approval'`,
+  so a person sees the input on a card and presses before it happens.
+
+## Cards
+
+```tsx
+const { cards, running, recent, respond, answer, dismiss } = useBackgroundCalls({ taskId });
+```
+
+- `cards`: the calls waiting on this person. Each has a `status`: `waiting`, `sending`, `answered`
+  (here) or `closed` (elsewhere, expired or canceled, with `answeredBy`).
+- `respond(callId, value)` sends `value` as the tool's result, through `POST /v1/pending-calls/{id}/complete`.
+  `answer(callId, {text} | {choice} | {approved})` goes through `POST /v1/pending-calls/{id}/answer`.
+- `running` lists the look-ups running in this tab now. `recent` lists the last 20 it ran, for a line
+  such as "lookup_customer ran here 10:02".
+
+`BackgroundCallCard` is the ready-made card. It draws the tool's own `render` when it has one.
+Otherwise it shows Approve / Decline for an approval, or the input's `choices` and a written answer for
+a question. `BackgroundCalls` lists every card.
+
+## Turning it off
+
+`<DistriProvider serveBackgroundCalls={false}>` turns serving off for this person, for a "distri
+connected" switch. A workspace owner turns a tool off for everyone by not marking it `background: true`.
+
+## Without React
+
+`BackgroundCallRunner` in `@distri/core` does the same: `new BackgroundCallRunner({client, tools,
+onChange}).start()`, and `stop()` when done.

@@ -150,6 +150,15 @@ export class TaskEventHub {
 
 const hubs = new WeakMap<object, TaskEventHub>();
 
+/**
+ * The one live stream of a task API, shared with the task hooks (made on first
+ * use). `DistriProvider`'s background client tools follow it too, so a page
+ * opens one `/v1/events` stream however many hooks listen.
+ */
+export function taskEventHubFor(api: TaskApi, options: TaskLiveOptions = {}): TaskEventHub {
+  return hubFor(api, options);
+}
+
 function hubFor(api: TaskApi, options: TaskLiveOptions): TaskEventHub {
   let hub = hubs.get(api);
   if (!hub) {

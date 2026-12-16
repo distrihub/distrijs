@@ -1,0 +1,838 @@
+/**
+ * Background client tools: a browser serves the client tool calls of runs it
+ * did not start (a workflow's `client_tool` step, a webhook's task).
+ *
+ * The server parks such a call as a pending call with a list of who may take
+ * it. Every open browser of someone on that list that registered the tool with
+ * `background: true` sees it, on `GET /v1/pending-calls?kind=client_tool&tools=…`
+ * and on the live feed (`client_tool.waiting|claimed|closed`). Then:
+ *
+ * - a look-up (a tool that waits on no person) runs in exactly one of them:
+ *   the first to claim it (`POST /v1/pending-calls/{id}/claim`). The claim
+ *   lasts 120 s and is renewed while the tool runs (`/renew`); a tab that
+ *   closes or unmounts gives it back (`/release`). A claim that is lost (409
+ *   or 404) stops quietly: the result is thrown away, never sent;
+ * - a tool that waits on a person (`waitsOnPerson`) never runs unattended: it
+ *   becomes a card on every screen, and the first answer wins.
+ *
+ * The result goes to `POST /v1/pending-calls/{id}/complete {result, instance_id?}`
+ * (only the holder of a live claim may complete a claimed call), or to
+ * `POST /v1/pending-calls/{id}/answer` for a question or an approval. A 404
+ * (unknown, or not the caller's to take) ends the call quietly, like a lost
+ * claim; no other route is tried after a refusal.
+ *
+ * Contract: distri-cloud wiki `distri-cloud/design/b-lane-plan-and-api-contract-t6084`
+ * (N5), the server in distri-cloud #397, the design in distri-cloud #384.
+ */
+import type { DistriClient } from './distri-client';
+import { ToolCallClosedError, type QuestionAnswer, type TaskEvent } from './durable-runs';
+import { ApiError, type ToolWaitsOnPerson } from './types';
+import { uuid } from './uuid';
+
+/** A claim's lease: 2 minutes (design #384, A4). */
+export const BACKGROUND_CLAIM_LEASE_SECS = 120;
+/** How often a held claim is renewed while its tool runs (a third of the lease). */
+export const BACKGROUND_RENEW_EVERY_MS = 40_000;
+
+/** The result a background look-up sends when its handler throws: generic, never the raw error. */
+export const BACKGROUND_TOOL_FAILED = 'The tool failed in the browser that ran it';
+
+/** The feed's events about a background client tool call. */
+export const CLIENT_TOOL_WAITING = 'client_tool.waiting';
+export const CLIENT_TOOL_CLAIMED = 'client_tool.claimed';
+export const CLIENT_TOOL_CLOSED = 'client_tool.closed';
+
+/** One open client tool call a background tool may serve. */
+export interface BackgroundCall {
+  /** The pending call's id (`/pending-calls/{id}/…`). */
+  callId: string;
+  /** The run's task. */
+  taskId: string;
+  threadId?: string;
+  /** The tool's name. */
+  tool: string;
+  input: unknown;
+  /** The call waits on a person: a card, never run unattended. */
+  waitsOnPerson?: ToolWaitsOnPerson;
+  /** RFC 3339: when the call expires. */
+  deadlineAt?: string;
+  /** The client instance (a tab) that holds its claim; members only. */
+  claimedBy?: string;
+  /** RFC 3339 end of that claim. */
+  claimedUntil?: string;
+  /** RFC 3339. */
+  askedAt: string;
+}
+
+type Wire = Record<string, unknown>;
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined;
+}
+
+function waitsOnPersonOf(v: unknown): ToolWaitsOnPerson | undefined {
+  return v === 'approval' || v === 'question' ? v : undefined;
+}
+
+/**
+ * A row of `GET /v1/pending-calls?kind=client_tool`, or a `client_tool.waiting`
+ * feed event, → {@link BackgroundCall}. Null when it names no call or no tool.
+ */
+export function backgroundCallFromWire(raw: unknown): BackgroundCall | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Wire;
+  const request = o.request && typeof o.request === 'object' ? (o.request as Wire) : undefined;
+  const callId = str(o.call_id) ?? str(o.callId) ?? str(o.id);
+  const tool = str(o.tool) ?? str(o.tool_name) ?? str(request?.tool_name);
+  const taskId = str(o.task_id) ?? str(o.taskId);
+  if (!callId || !tool || !taskId) return null;
+  const call: BackgroundCall = {
+    callId,
+    taskId,
+    tool,
+    input: o.input !== undefined ? o.input : request?.input ?? null,
+    askedAt: str(o.asked_at) ?? (typeof o.at === 'number' ? new Date(o.at).toISOString() : new Date().toISOString()),
+  };
+  const threadId = str(o.thread_id) ?? str(o.threadId);
+  if (threadId) call.threadId = threadId;
+  const w = waitsOnPersonOf(o.waits_on_person ?? o.waitsOnPerson);
+  if (w) call.waitsOnPerson = w;
+  const deadline = str(o.deadline_at) ?? str(o.deadline);
+  if (deadline) call.deadlineAt = deadline;
+  const by = str(o.claimed_by);
+  if (by) call.claimedBy = by;
+  const until = str(o.claimed_until) ?? str(o.claim_until);
+  if (until) call.claimedUntil = until;
+  return call;
+}
+
+/** The fields of a `client_tool.*` feed event (the server's flat payload). */
+function eventFields(ev: TaskEvent): Wire {
+  const data = ev.data && typeof ev.data === 'object' ? (ev.data as Wire) : {};
+  return { ...data, ...(ev.callId ? { call_id: ev.callId } : {}), ...(ev.taskId ? { task_id: ev.taskId } : {}) };
+}
+
+/** What the client calls; a `DistriClient` is one (tests pass a stub). */
+export type BackgroundCallsClient = Pick<DistriClient, 'fetch' | 'answerQuestion' | 'subscribeEvents'>;
+
+/** The outcome of a claim or a renewal. */
+export type LeaseOutcome =
+  | { held: true; until?: string }
+  /** Another instance holds it (409 with `claimed_by`). */
+  | { held: false; reason: 'held_elsewhere'; claimedBy?: string; until?: string }
+  /** It closed (409 with `status`), or its lease ran out before a renewal. */
+  | { held: false; reason: 'closed'; status?: string }
+  /** Unknown, or not the caller's to take (404). */
+  | { held: false; reason: 'not_found' };
+
+async function readJson(response: Response): Promise<Wire | undefined> {
+  try {
+    const text = await response.text();
+    const v = text ? JSON.parse(text) : undefined;
+    return v && typeof v === 'object' ? (v as Wire) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function leaseOutcome(status: number, payload: Wire | undefined, what: string, id: string): LeaseOutcome {
+  if (status === 404) return { held: false, reason: 'not_found' };
+  if (status === 409) {
+    const by = str(payload?.claimed_by);
+    if (by) return { held: false, reason: 'held_elsewhere', claimedBy: by, ...(str(payload?.until) ? { until: str(payload?.until) } : {}) };
+    return { held: false, reason: 'closed', ...(str(payload?.status) ? { status: str(payload?.status) } : {}) };
+  }
+  if (status >= 200 && status < 300) return { held: true, ...(str(payload?.until) ? { until: str(payload?.until) } : {}) };
+  throw new ApiError(`Failed to ${what} pending call ${id}: ${status}`, status, payload);
+}
+
+/**
+ * `GET /v1/pending-calls?kind=client_tool&tools=a,b`: the open background client
+ * tool calls the caller may take, for these tools only, newest first. Follows
+ * `X-Next-Before` for up to `maxPages` pages. `complete` is false when pages
+ * were left unread.
+ */
+export async function listBackgroundCalls(
+  client: Pick<DistriClient, 'fetch'>,
+  tools: string[],
+  options: { limit?: number; maxPages?: number } = {},
+): Promise<{ calls: BackgroundCall[]; complete: boolean }> {
+  if (tools.length === 0) return { calls: [], complete: true };
+  const limit = options.limit ?? 50;
+  const maxPages = options.maxPages ?? 4;
+  const calls: BackgroundCall[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const sp = new URLSearchParams({ kind: 'client_tool', tools: tools.join(','), limit: String(limit) });
+    if (before) sp.set('before', before);
+    const response = await client.fetch(`/pending-calls?${sp.toString()}`);
+    if (!response.ok) {
+      throw new ApiError(`Failed to list background calls: ${response.status}`, response.status, await readJson(response));
+    }
+    const text = await response.text();
+    let payload: unknown;
+    try {
+      payload = text ? JSON.parse(text) : [];
+    } catch {
+      payload = [];
+    }
+    const rows = Array.isArray(payload) ? payload : [];
+    for (const row of rows) {
+      const call = backgroundCallFromWire(row);
+      // The server filters by tool too; a call for a tool not asked for is never served.
+      if (call && tools.includes(call.tool)) calls.push(call);
+    }
+    before = response.headers.get('X-Next-Before') ?? undefined;
+    if (!before || rows.length < limit) return { calls, complete: true };
+  }
+  return { calls, complete: false };
+}
+
+function lease(
+  client: Pick<DistriClient, 'fetch'>,
+  op: 'claim' | 'renew' | 'release',
+  id: string,
+  body: Wire,
+  init: RequestInit = {},
+): Promise<Response> {
+  return client.fetch(`/pending-calls/${encodeURIComponent(id)}/${op}`, {
+    ...init,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** `POST /v1/pending-calls/{id}/claim {instance_id, lease_secs}`. */
+export async function claimBackgroundCall(
+  client: Pick<DistriClient, 'fetch'>,
+  id: string,
+  instanceId: string,
+  leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
+): Promise<LeaseOutcome> {
+  const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs });
+  return leaseOutcome(response.status, await readJson(response), 'claim', id);
+}
+
+/** `POST /v1/pending-calls/{id}/renew {instance_id, lease_secs}`: the holder only. */
+export async function renewBackgroundCall(
+  client: Pick<DistriClient, 'fetch'>,
+  id: string,
+  instanceId: string,
+  leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
+): Promise<LeaseOutcome> {
+  const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs });
+  return leaseOutcome(response.status, await readJson(response), 'renew', id);
+}
+
+/**
+ * `POST /v1/pending-calls/{id}/release {instance_id}`: give a held call back.
+ * True when this instance held it. `keepalive` lets it finish as the page
+ * unloads (best effort). Never throws.
+ */
+export async function releaseBackgroundCall(
+  client: Pick<DistriClient, 'fetch'>,
+  id: string,
+  instanceId: string,
+  options: { keepalive?: boolean } = {},
+): Promise<boolean> {
+  try {
+    const response = await lease(client, 'release', id, { instance_id: instanceId }, options.keepalive ? { keepalive: true } : {});
+    if (!response.ok) return false;
+    return (await readJson(response))?.released === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How a completion ended. `closed`: answered first by someone else, expired or
+ * canceled (409); `lost`: unknown, or not the caller's to take (404), or claimed
+ * by another instance (409 `claimed`).
+ */
+export type BackgroundCompleteOutcome = 'completed' | 'duplicate' | 'closed' | 'lost';
+
+/** Retries of `complete` after a network error or a 5xx (the result is the one write a client must not lose). */
+export interface BackgroundCompleteRetry {
+  /** Attempts in total (default 4: waits of 1, 2 and 4 s). */
+  attempts?: number;
+  baseDelayMs?: number;
+}
+
+/**
+ * `POST /v1/pending-calls/{id}/complete {result, instance_id?}`. `instanceId`
+ * is the claim's holder (a look-up); a card's answer sends none. A 409
+ * `{status: "completed"}` after a retry of a call this instance holds is its
+ * own first try (only the holder may complete it): `duplicate`.
+ */
+export async function completeBackgroundCall(
+  client: Pick<DistriClient, 'fetch'>,
+  id: string,
+  result: unknown,
+  options: { instanceId?: string; retry?: BackgroundCompleteRetry } = {},
+): Promise<BackgroundCompleteOutcome> {
+  const attempts = Math.max(1, options.retry?.attempts ?? 4);
+  const baseDelayMs = options.retry?.baseDelayMs ?? 1000;
+  const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let response: Response;
+    try {
+      response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+    } catch (e) {
+      lastError = e;
+      if (attempt < attempts) {
+        await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** (attempt - 1)));
+        continue;
+      }
+      throw e;
+    }
+    if (response.ok) return 'completed';
+    const payload = await readJson(response);
+    if (response.status === 404) return 'lost';
+    if (response.status === 409) {
+      if (payload?.status === 'claimed') return 'lost';
+      if (payload?.status === 'completed' && options.instanceId && attempt > 1) return 'duplicate';
+      return 'closed';
+    }
+    lastError = new ApiError(`Failed to complete pending call ${id}: ${response.status}`, response.status, payload);
+    if (response.status >= 500 && attempt < attempts) {
+      await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** (attempt - 1)));
+      continue;
+    }
+    throw lastError;
+  }
+  throw lastError;
+}
+
+// ============================================================
+// The runner
+// ============================================================
+
+/** What a background tool needs: a name, the opt-in, and a handler or a card. */
+export interface BackgroundToolSpec {
+  name: string;
+  /** Opts the tool in: background tasks may use it. Tools without it are never served here. */
+  background?: boolean;
+  /** The tool waits on a person: a card, never run unattended. */
+  waitsOnPerson?: ToolWaitsOnPerson;
+  /** The wire spelling of {@link waitsOnPerson}; either is read. */
+  waits_on_person?: ToolWaitsOnPerson;
+  /**
+   * Runs a look-up. The second argument's `signal` aborts when the claim is
+   * lost or the runner stops; the result is then thrown away.
+   */
+  handler?: (input: any, context?: BackgroundRunContext) => unknown;
+}
+
+export interface BackgroundRunContext {
+  call: BackgroundCall;
+  signal: AbortSignal;
+}
+
+/** A call that waits on a person, as a card shows it. */
+export interface BackgroundCard {
+  call: BackgroundCall;
+  /**
+   * `waiting` for an answer; `sending` one; `answered` here; `closed`: answered
+   * elsewhere (`answeredBy`), expired or canceled.
+   */
+  status: 'waiting' | 'sending' | 'answered' | 'closed';
+  answeredBy?: string;
+  error?: Error;
+}
+
+/** A look-up this tab ran, for a line such as "lookup_customer ran here 10:02". */
+export interface BackgroundRun {
+  call: BackgroundCall;
+  /** RFC 3339. */
+  at: string;
+  outcome: BackgroundCompleteOutcome | 'failed' | 'claim_lost';
+}
+
+export interface BackgroundCallsState {
+  /** Look-ups this tab holds and is running now. */
+  running: BackgroundCall[];
+  /** Calls waiting on this person, as cards (the newest first). */
+  cards: BackgroundCard[];
+  /** The last look-ups this tab ran (the newest first, at most 20). */
+  recent: BackgroundRun[];
+}
+
+/** A feed of events; `null` is a tick to re-read everything (a reconnect, a poll). */
+export interface BackgroundEventSource {
+  subscribe(listener: (event: TaskEvent | null) => void): () => void;
+}
+
+/** Where `pagehide` and `beforeunload` are heard; `window` in a browser. */
+export type UnloadTarget = Pick<Window, 'addEventListener' | 'removeEventListener'>;
+
+export interface BackgroundCallRunnerOptions {
+  client: BackgroundCallsClient;
+  /** The app's tools; only those with `background: true` are served. */
+  tools: BackgroundToolSpec[];
+  /** This tab's id on claims (default: a new uuid). */
+  instanceId?: string;
+  /** Claim lease in seconds (default 120). */
+  leaseSecs?: number;
+  /** Renew a held claim this often (ms, default 40 000). */
+  renewEveryMs?: number;
+  /**
+   * The live feed. Default: the runner's own `client.subscribeEvents`, reopened
+   * with backoff. `DistriProvider` passes the task hooks' shared stream.
+   */
+  events?: BackgroundEventSource;
+  /** Re-read the list this often as a safety net (ms, default 60 000; 0 = never). */
+  pollMs?: number;
+  /** Default `window` when there is one; `null` listens to nothing. */
+  unloadTarget?: UnloadTarget | null;
+  onChange?: (state: BackgroundCallsState) => void;
+  /** Retries of a completion after a network error or a 5xx. */
+  completeRetry?: BackgroundCompleteRetry;
+  /** A list, claim or completion failed (never a lost claim, which is quiet). */
+  onError?: (error: unknown, call?: BackgroundCall) => void;
+}
+
+interface Held {
+  call: BackgroundCall;
+  abort: AbortController;
+  renewTimer?: ReturnType<typeof setInterval>;
+  lost: boolean;
+}
+
+function isBackground(tool: BackgroundToolSpec): boolean {
+  return tool.background === true;
+}
+
+function toolWaitsOnPerson(tool: BackgroundToolSpec): ToolWaitsOnPerson | undefined {
+  return waitsOnPersonOf(tool.waitsOnPerson ?? tool.waits_on_person);
+}
+
+const RECENT_MAX = 20;
+
+/**
+ * Serves the background client tool calls a tab may take: lists them, follows
+ * the feed, claims and runs look-ups, keeps cards for those that wait on a
+ * person, and completes them. One per tab; `DistriProvider` makes it.
+ */
+export class BackgroundCallRunner {
+  readonly instanceId: string;
+  private client: BackgroundCallsClient;
+  private tools = new Map<string, BackgroundToolSpec>();
+  private leaseSecs: number;
+  private renewEveryMs: number;
+  private pollMs: number;
+  private events?: BackgroundEventSource;
+  private unloadTarget: UnloadTarget | null;
+  private onChange?: (state: BackgroundCallsState) => void;
+  private onError?: (error: unknown, call?: BackgroundCall) => void;
+  private completeRetry?: BackgroundCompleteRetry;
+
+  private held = new Map<string, Held>();
+  /** Claims being asked for now, so an event and a list never claim twice. */
+  private claiming = new Set<string>();
+  private cardsById = new Map<string, BackgroundCard>();
+  /** Calls this tab finished or saw close: never taken again. */
+  private done = new Set<string>();
+  private recentRuns: BackgroundRun[] = [];
+  private started = false;
+  private unsubscribe?: () => void;
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private ownStream?: { abort: AbortController; retry?: ReturnType<typeof setTimeout> };
+  private listing?: Promise<void>;
+  private listAgain = false;
+  private snapshot: BackgroundCallsState = { running: [], cards: [], recent: [] };
+
+  constructor(options: BackgroundCallRunnerOptions) {
+    this.client = options.client;
+    this.instanceId = options.instanceId ?? `tab-${uuid()}`;
+    this.leaseSecs = options.leaseSecs ?? BACKGROUND_CLAIM_LEASE_SECS;
+    this.renewEveryMs = options.renewEveryMs ?? BACKGROUND_RENEW_EVERY_MS;
+    this.pollMs = options.pollMs ?? 60_000;
+    this.events = options.events;
+    this.unloadTarget =
+      options.unloadTarget !== undefined
+        ? options.unloadTarget
+        : typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+          ? window
+          : null;
+    this.onChange = options.onChange;
+    this.onError = options.onError;
+    this.completeRetry = options.completeRetry;
+    this.setTools(options.tools);
+  }
+
+  /** The tools served: only those with `background: true`. */
+  setTools(tools: BackgroundToolSpec[]): void {
+    const before = [...this.tools.keys()].sort().join(',');
+    this.tools = new Map(tools.filter(isBackground).map((t) => [t.name, t]));
+    const after = [...this.tools.keys()].sort().join(',');
+    if (this.started && before !== after) void this.refresh();
+  }
+
+  /** The tool names this tab serves. */
+  get toolNames(): string[] {
+    return [...this.tools.keys()];
+  }
+
+  get state(): BackgroundCallsState {
+    return this.snapshot;
+  }
+
+  /** Lists what waits, follows the feed and listens for the tab closing. */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    if (this.events) {
+      this.unsubscribe = this.events.subscribe((ev) => this.onEvent(ev));
+    } else {
+      this.openOwnStream(1000);
+    }
+    if (this.pollMs > 0) this.pollTimer = setInterval(() => void this.refresh(), this.pollMs);
+    this.unloadTarget?.addEventListener('pagehide', this.onUnload);
+    this.unloadTarget?.addEventListener('beforeunload', this.onUnload);
+    void this.refresh();
+  }
+
+  /**
+   * Stops following and gives back every call this tab holds (the result of a
+   * tool still running is thrown away). Called on unmount.
+   */
+  async stop(): Promise<void> {
+    if (!this.started) return;
+    this.started = false;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+    if (this.ownStream) {
+      this.ownStream.abort.abort();
+      if (this.ownStream.retry) clearTimeout(this.ownStream.retry);
+      this.ownStream = undefined;
+    }
+    this.unloadTarget?.removeEventListener('pagehide', this.onUnload);
+    this.unloadTarget?.removeEventListener('beforeunload', this.onUnload);
+    const held = [...this.held.values()];
+    for (const h of held) this.drop(h);
+    this.emit();
+    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId)));
+  }
+
+  /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
+  private onUnload = (): void => {
+    for (const h of [...this.held.values()]) {
+      this.drop(h);
+      void releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
+    }
+  };
+
+  /** Re-reads the open calls; at most one list runs at a time. */
+  refresh(): Promise<void> {
+    if (!this.started) return Promise.resolve();
+    if (this.listing) {
+      this.listAgain = true;
+      return this.listing;
+    }
+    this.listing = (async () => {
+      do {
+        this.listAgain = false;
+        await this.listOnce();
+      } while (this.listAgain && this.started);
+    })().finally(() => {
+      this.listing = undefined;
+    });
+    return this.listing;
+  }
+
+  private async listOnce(): Promise<void> {
+    const names = this.toolNames;
+    if (names.length === 0) {
+      this.reconcileCards(new Set(), true);
+      return;
+    }
+    let result: { calls: BackgroundCall[]; complete: boolean };
+    try {
+      result = await listBackgroundCalls(this.client, names);
+    } catch (e) {
+      this.onError?.(e);
+      return;
+    }
+    if (!this.started) return;
+    for (const call of result.calls) this.take(call);
+    this.reconcileCards(new Set(result.calls.map((c) => c.callId)), result.complete);
+  }
+
+  /** A card whose call is no longer open closed elsewhere (answered, expired, canceled). */
+  private reconcileCards(open: Set<string>, complete: boolean): void {
+    if (!complete) return;
+    let changed = false;
+    for (const card of this.cardsById.values()) {
+      if (card.status === 'waiting' && !open.has(card.call.callId)) {
+        card.status = 'closed';
+        this.done.add(card.call.callId);
+        changed = true;
+      }
+    }
+    if (changed) this.emit();
+  }
+
+  private onEvent(ev: TaskEvent | null): void {
+    if (!this.started) return;
+    if (ev === null) {
+      void this.refresh();
+      return;
+    }
+    if (!ev.type.startsWith('client_tool.')) return;
+    const fields = eventFields(ev);
+    const callId = str(fields.call_id);
+    if (!callId) return;
+    if (ev.type === CLIENT_TOOL_WAITING) {
+      const call = backgroundCallFromWire(fields);
+      if (call) this.take(call);
+    } else if (ev.type === CLIENT_TOOL_CLAIMED) {
+      const by = str(fields.by);
+      const h = this.held.get(callId);
+      // Another tab took it over (our lease ran out): stop, send nothing.
+      if (h && by && by !== this.instanceId) this.lose(h);
+    } else if (ev.type === CLIENT_TOOL_CLOSED) {
+      this.closed(callId, str(fields.answered_by));
+    }
+  }
+
+  /** A waiting call: a card when it waits on a person, else claim and run it. */
+  private take(call: BackgroundCall): void {
+    const tool = this.tools.get(call.tool);
+    if (!tool || this.done.has(call.callId)) return;
+    const waitsOnPerson = toolWaitsOnPerson(tool) ?? call.waitsOnPerson;
+    if (waitsOnPerson) {
+      const existing = this.cardsById.get(call.callId);
+      if (existing) {
+        existing.call = { ...existing.call, ...call, waitsOnPerson };
+      } else {
+        this.cardsById.set(call.callId, { call: { ...call, waitsOnPerson }, status: 'waiting' });
+      }
+      this.emit();
+      return;
+    }
+    if (this.held.has(call.callId) || this.claiming.has(call.callId)) return;
+    // Held by another tab whose lease still runs: its claim would only answer 409.
+    if (call.claimedBy && call.claimedBy !== this.instanceId && call.claimedUntil && Date.parse(call.claimedUntil) > Date.now()) {
+      return;
+    }
+    if (!tool.handler) return;
+    void this.claimAndRun(call, tool);
+  }
+
+  private async claimAndRun(call: BackgroundCall, tool: BackgroundToolSpec): Promise<void> {
+    this.claiming.add(call.callId);
+    let outcome: LeaseOutcome;
+    try {
+      outcome = await claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs);
+    } catch (e) {
+      this.onError?.(e, call);
+      return;
+    } finally {
+      this.claiming.delete(call.callId);
+    }
+    if (!outcome.held) {
+      // Another tab won, or the call closed: nothing to do here.
+      if (outcome.reason !== 'held_elsewhere') this.done.add(call.callId);
+      return;
+    }
+    if (!this.started) {
+      // Stopped while the claim was on its way: give it back at once.
+      void releaseBackgroundCall(this.client, call.callId, this.instanceId);
+      return;
+    }
+    const h: Held = { call, abort: new AbortController(), lost: false };
+    this.held.set(call.callId, h);
+    h.renewTimer = setInterval(() => void this.renew(h), this.renewEveryMs);
+    this.emit();
+
+    let result: unknown;
+    try {
+      result = await tool.handler!(call.input, { call, signal: h.abort.signal });
+    } catch (e) {
+      // The run sees that the tool failed, never the raw error (it may name the app's
+      // internals); the error itself stays in this tab (onError).
+      result = { success: false, error: BACKGROUND_TOOL_FAILED };
+      this.onError?.(e, call);
+    }
+    if (h.lost || this.held.get(call.callId) !== h) {
+      // The claim was lost or given back while it ran: the result is never sent.
+      return;
+    }
+    // Stop renewing before the send: a completed call cannot be renewed.
+    if (h.renewTimer) clearInterval(h.renewTimer);
+    h.renewTimer = undefined;
+    let done: BackgroundCompleteOutcome;
+    try {
+      done = await completeBackgroundCall(this.client, call.callId, result, { instanceId: this.instanceId, retry: this.completeRetry });
+    } catch (e) {
+      // It could not be sent after the client's retries: give the call back so
+      // another tab (or this one, on the next list) can serve it.
+      this.drop(h);
+      this.record(call, 'failed');
+      this.emit();
+      this.onError?.(e, call);
+      void releaseBackgroundCall(this.client, call.callId, this.instanceId);
+      return;
+    }
+    this.drop(h);
+    this.done.add(call.callId);
+    this.record(call, done);
+    this.emit();
+  }
+
+  private async renew(h: Held): Promise<void> {
+    if (h.lost || this.held.get(h.call.callId) !== h) return;
+    let outcome: LeaseOutcome;
+    try {
+      outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
+    } catch (e) {
+      // A network error: the lease may still run; the next renewal tries again.
+      this.onError?.(e, h.call);
+      return;
+    }
+    if (!outcome.held) this.lose(h);
+  }
+
+  /** The claim is gone (409 or 404): stop quietly, send nothing. */
+  private lose(h: Held): void {
+    if (h.lost) return;
+    h.lost = true;
+    this.drop(h);
+    this.record(h.call, 'claim_lost');
+    this.emit();
+  }
+
+  /** Forget a held call: no more renewals, abort its handler. */
+  private drop(h: Held): void {
+    if (h.renewTimer) clearInterval(h.renewTimer);
+    h.renewTimer = undefined;
+    if (!h.abort.signal.aborted) h.abort.abort();
+    if (this.held.get(h.call.callId) === h) this.held.delete(h.call.callId);
+  }
+
+  private closed(callId: string, answeredBy?: string): void {
+    this.done.add(callId);
+    const h = this.held.get(callId);
+    if (h) this.lose(h);
+    const card = this.cardsById.get(callId);
+    if (card && card.status !== 'answered') {
+      card.status = 'closed';
+      if (answeredBy) card.answeredBy = answeredBy;
+      this.emit();
+    }
+  }
+
+  private record(call: BackgroundCall, outcome: BackgroundRun['outcome']): void {
+    this.recentRuns = [{ call, at: new Date().toISOString(), outcome }, ...this.recentRuns].slice(0, RECENT_MAX);
+  }
+
+  private card(callId: string): BackgroundCard {
+    const card = this.cardsById.get(callId);
+    if (!card) throw new ApiError(`No background call ${callId} waits here`, 404);
+    return card;
+  }
+
+  private async settleCard(card: BackgroundCard, send: () => Promise<BackgroundCompleteOutcome>): Promise<void> {
+    if (card.status !== 'waiting') return;
+    card.status = 'sending';
+    card.error = undefined;
+    this.emit();
+    try {
+      const outcome = await send();
+      this.done.add(card.call.callId);
+      card.status = outcome === 'completed' || outcome === 'duplicate' ? 'answered' : 'closed';
+    } catch (e) {
+      card.status = 'waiting';
+      card.error = e instanceof Error ? e : new Error(String(e));
+      this.emit();
+      throw card.error;
+    }
+    this.emit();
+  }
+
+  /**
+   * A person answered a card with the tool's result (`respond({approved: true})`):
+   * sent to `POST /v1/pending-calls/{id}/complete`. The first answer wins: one that came second
+   * closes the card.
+   */
+  respond(callId: string, value: unknown): Promise<void> {
+    const card = this.card(callId);
+    return this.settleCard(card, () => completeBackgroundCall(this.client, callId, value, { retry: this.completeRetry }));
+  }
+
+  /** A person answered a card through `POST /v1/pending-calls/{id}/answer`. */
+  answer(callId: string, answer: QuestionAnswer): Promise<void> {
+    const card = this.card(callId);
+    return this.settleCard(card, async () => {
+      try {
+        await this.client.answerQuestion(callId, answer);
+        return 'completed';
+      } catch (e) {
+        if (e instanceof ToolCallClosedError) return 'closed';
+        if (e instanceof ApiError && e.statusCode === 404) return 'lost';
+        throw e;
+      }
+    });
+  }
+
+  /** Hide a closed or answered card. */
+  dismiss(callId: string): void {
+    const card = this.cardsById.get(callId);
+    if (card && card.status !== 'waiting' && card.status !== 'sending') {
+      this.cardsById.delete(callId);
+      this.emit();
+    }
+  }
+
+  private emit(): void {
+    this.snapshot = {
+      running: [...this.held.values()].map((h) => h.call),
+      cards: [...this.cardsById.values()]
+        .map((c) => ({ ...c }))
+        .sort((a, b) => b.call.askedAt.localeCompare(a.call.askedAt)),
+      recent: this.recentRuns,
+    };
+    try {
+      this.onChange?.(this.snapshot);
+    } catch {
+      // a listener's failure never stops the runner
+    }
+  }
+
+  /** The runner's own feed when none is given: reopened with backoff, re-listing each time. */
+  private openOwnStream(backoffMs: number): void {
+    if (!this.started) return;
+    const abort = new AbortController();
+    this.ownStream = { abort };
+    let opened = false;
+    const again = () => {
+      if (!this.started || abort.signal.aborted) return;
+      const next = opened ? 1000 : Math.min(backoffMs * 2, 30_000);
+      this.ownStream!.retry = setTimeout(() => this.openOwnStream(next), opened ? 1000 : backoffMs);
+    };
+    this.client
+      .subscribeEvents((ev) => this.onEvent(ev), {
+        signal: abort.signal,
+        onOpen: () => {
+          // Catch up on what changed while it was closed.
+          if (opened) return;
+          opened = true;
+        },
+      })
+      .then(
+        () => {
+          this.onEvent(null);
+          again();
+        },
+        () => again(),
+      );
+  }
+}

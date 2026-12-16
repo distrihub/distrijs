@@ -1,0 +1,210 @@
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import React from 'react'
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
+import type { BackgroundEventSource, DistriClient, TaskEvent } from '@distri/core'
+import { DistriProvider } from '../DistriProvider'
+import { BackgroundToolsProvider, useBackgroundCalls, type BackgroundClientTool } from '../background/BackgroundToolsProvider'
+import { BackgroundCallCard, BackgroundCalls } from '../background/BackgroundCallCard'
+
+/**
+ * `<DistriProvider tools={…}>` serves background client tool calls (T6084 N5):
+ * a look-up runs by itself, a tool that waits on a person is a card, and what
+ * the tab holds is given back on unmount.
+ */
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+interface Row {
+  call_id: string
+  task_id: string
+  tool: string
+  input: unknown
+  waits_on_person?: string
+}
+
+/** A stub of the client calls the runner makes. */
+function stubClient(rows: Row[]) {
+  const posts: { path: string; body: any; keepalive?: boolean }[] = []
+  const client = {
+    fetch: vi.fn(async (path: string, init?: RequestInit) => {
+      if (!init?.method || init.method === 'GET') {
+        if (path.startsWith('/pending-calls')) return new Response(JSON.stringify(rows), { status: 200 })
+        return new Response('{}', { status: 404 })
+      }
+      const body = JSON.parse(String(init.body))
+      posts.push({ path, body, keepalive: init.keepalive })
+      if (path.endsWith('/claim')) return new Response(JSON.stringify({ claimed: true, until: 'x' }), { status: 200 })
+      if (path.endsWith('/release')) return new Response(JSON.stringify({ released: true }), { status: 200 })
+      if (path.endsWith('/complete')) return new Response(JSON.stringify({ status: 'completed' }), { status: 200 })
+      return new Response(JSON.stringify({ claimed: true }), { status: 200 })
+    }),
+    answerQuestion: vi.fn(async () => {}),
+    subscribeEvents: vi.fn(() => new Promise<void>(() => {})),
+  }
+  const completes = () => posts.filter((p) => p.path.endsWith('/complete'))
+  return { client: client as unknown as DistriClient & typeof client, posts, completes }
+}
+
+function manualFeed() {
+  const listeners = new Set<(ev: TaskEvent | null) => void>()
+  const source: BackgroundEventSource = {
+    subscribe(l) {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+  }
+  return { source, emit: (ev: TaskEvent | null) => listeners.forEach((l) => l(ev)) }
+}
+
+describe('BackgroundToolsProvider', () => {
+  it('runs a look-up by itself and shows what ran', async () => {
+    const { client, posts, completes } = stubClient([{ call_id: 'c1', task_id: 't1', tool: 'lookup_customer', input: { email: 'a@x' } }])
+    const handler = vi.fn(async () => ({ name: 'Priya' }))
+    function Lines() {
+      const { recent } = useBackgroundCalls()
+      return <ul>{recent.map((r) => <li key={r.call.callId}>{`${r.call.tool} ran here: ${r.outcome}`}</li>)}</ul>
+    }
+    render(
+      <BackgroundToolsProvider
+        client={client}
+        tools={[{ name: 'lookup_customer', background: true, handler }]}
+        runnerOptions={{ events: manualFeed().source, pollMs: 0 }}
+      >
+        <Lines />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('lookup_customer ran here: completed')
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(posts[0]).toMatchObject({ path: '/pending-calls/c1/claim', body: { lease_secs: 120 } })
+    expect(completes()).toEqual([expect.objectContaining({ path: '/pending-calls/c1/complete', body: expect.objectContaining({ result: { name: 'Priya' } }) })])
+  })
+
+  it('a tool that waits on a person is a card; Approve sends the result', async () => {
+    const { client, posts, completes } = stubClient([
+      { call_id: 'c2', task_id: 't1', tool: 'confirm_refund', input: { summary: 'Refund €42.00 to Priya?' } },
+    ])
+    const handler = vi.fn()
+    render(
+      <BackgroundToolsProvider
+        client={client}
+        tools={[{ name: 'confirm_refund', background: true, waitsOnPerson: 'approval', handler }]}
+        runnerOptions={{ events: manualFeed().source, pollMs: 0 }}
+      >
+        <BackgroundCalls />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('Refund €42.00 to Priya?')
+    expect(handler).not.toHaveBeenCalled()
+    expect(posts.filter((p) => p.path.endsWith('/claim'))).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await screen.findByText('Answered here.')
+    expect(completes()).toEqual([expect.objectContaining({ path: '/pending-calls/c2/complete', body: { result: { approved: true } } })])
+  })
+
+  it("draws the tool's own card with render, and closes it when someone else answers", async () => {
+    const { client, completes } = stubClient([{ call_id: 'c3', task_id: 't1', tool: 'confirm_refund', input: { amount: 42 } }])
+    const feed = manualFeed()
+    const tool: BackgroundClientTool = {
+      name: 'confirm_refund',
+      background: true,
+      waitsOnPerson: 'approval',
+      render: ({ input, respond, status }) => (
+        <div>
+          <span>{`Refund ${input.amount}? (${status})`}</span>
+          <button onClick={() => void respond({ approved: false })}>Do not refund</button>
+        </div>
+      ),
+    }
+    function Cards() {
+      const { cards } = useBackgroundCalls({ taskId: 't1' })
+      return <>{cards.map((c) => <BackgroundCallCard key={c.call.callId} card={c} />)}</>
+    }
+    render(
+      <BackgroundToolsProvider client={client} tools={[tool]} runnerOptions={{ events: feed.source, pollMs: 0 }}>
+        <Cards />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('Refund 42? (waiting)')
+    act(() =>
+      feed.emit({ type: 'client_tool.closed', callId: 'c3', taskId: 't1', data: { type: 'client_tool.closed', call_id: 'c3', answered_by: 'Ravi' } }),
+    )
+    await screen.findByText('Ravi answered.')
+    expect(completes()).toEqual([])
+  })
+
+  it('gives back a held call on unmount', async () => {
+    const { client, posts } = stubClient([{ call_id: 'c4', task_id: 't1', tool: 'lookup', input: {} }])
+    const view = render(
+      <BackgroundToolsProvider
+        client={client}
+        tools={[{ name: 'lookup', background: true, handler: () => new Promise(() => {}) }]}
+        runnerOptions={{ events: manualFeed().source, pollMs: 0, instanceId: 'tab-1' }}
+      />,
+    )
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c4/claim')).toBe(true))
+    view.unmount()
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c4/release')).toBe(true))
+    expect(posts.find((p) => p.path === '/pending-calls/c4/release')!.body).toEqual({ instance_id: 'tab-1' })
+  })
+
+  it('gives back a held call when the tab closes (pagehide)', async () => {
+    const { client, posts } = stubClient([{ call_id: 'c5', task_id: 't1', tool: 'lookup', input: {} }])
+    render(
+      <BackgroundToolsProvider
+        client={client}
+        tools={[{ name: 'lookup', background: true, handler: () => new Promise(() => {}) }]}
+        runnerOptions={{ events: manualFeed().source, pollMs: 0 }}
+      />,
+    )
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c5/claim')).toBe(true))
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c5/release' && p.keepalive)).toBe(true))
+  })
+
+  it('tools without background: true are untouched (no list, no claim)', async () => {
+    const { client } = stubClient([{ call_id: 'c6', task_id: 't1', tool: 'lookup', input: {} }])
+    const handler = vi.fn()
+    render(
+      <BackgroundToolsProvider client={client} tools={[{ name: 'lookup', handler }]} runnerOptions={{ events: manualFeed().source }}>
+        <BackgroundCalls empty={<span>nothing waits</span>} />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('nothing waits')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(client.fetch).not.toHaveBeenCalled()
+    expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('DistriProvider tools', () => {
+  it('serves the background tools it is given', async () => {
+    const seen: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const method = init?.method ?? 'GET'
+      seen.push(`${method} ${url.pathname}${url.search}`)
+      if (url.pathname === '/v1/pending-calls') {
+        return new Response(JSON.stringify([{ call_id: 'c7', task_id: 't7', tool: 'lookup', input: { q: 'x' } }]), { status: 200 })
+      }
+      if (url.pathname.endsWith('/claim')) return new Response(JSON.stringify({ claimed: true }), { status: 200 })
+      if (url.pathname === '/v1/pending-calls/c7/complete') return new Response(JSON.stringify({ status: 'completed' }), { status: 200 })
+      // The live stream is not up: the hooks poll.
+      return new Response('{}', { status: 404 })
+    })
+    const handler = vi.fn(async () => 'found')
+    render(
+      <DistriProvider
+        config={{ baseUrl: 'http://api.test/v1', headers: { Authorization: 'Bearer t' }, retryAttempts: 0 }}
+        tools={[{ name: 'lookup', background: true, handler }, { name: 'chat_tool', handler: vi.fn() }]}
+      >
+        <span>app</span>
+      </DistriProvider>,
+    )
+    await waitFor(() => expect(seen).toContain('POST /v1/pending-calls/c7/complete'))
+    expect(handler).toHaveBeenCalledWith({ q: 'x' }, expect.anything())
+    expect(seen.find((s) => s.startsWith('GET /v1/pending-calls'))).toContain('tools=lookup&')
+  })
+})
