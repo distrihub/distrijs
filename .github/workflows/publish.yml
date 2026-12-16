@@ -39,6 +39,9 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-22.04
+    # The repository's `npm` environment gates every publish (its reviewers
+    # and secrets are set in the repository's settings, not here).
+    environment: npm
     steps:
       - uses: actions/checkout@v4
 
