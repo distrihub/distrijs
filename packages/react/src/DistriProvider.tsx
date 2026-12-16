@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, ReactNode, useMemo, useCallback } from 'react';
-import { DistriClient, DistriClientConfig } from '@distri/core';
+import { DistriClient, DistriClientConfig, tokenIdentity } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
 import { DefaultTaskApiProvider } from '@distri/state/react';
 import { BackgroundToolsProvider, type BackgroundClientTool } from './background/BackgroundToolsProvider';
@@ -28,41 +28,6 @@ export type DistriProviderConfig = DistriClientConfig & {
    */
   embedUrl?: string;
 };
-
-/** The person a JWT names (`sub`), for telling a refresh from a switch; null for any other token. */
-function tokenSubject(token: string | null | undefined): string | null {
-  if (!token) return null;
-  try {
-    const part = token.split('.')[1];
-    if (!part) return null;
-    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
-    const sub = payload?.sub ?? payload?.user_id ?? payload?.uid;
-    return typeof sub === 'string' || typeof sub === 'number' ? String(sub) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A short fingerprint of a token (FNV-1a), so a token with no readable subject still names one person. */
-function tokenFingerprint(token: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < token.length; i++) {
-    h ^= token.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16);
-}
-
-/**
- * Who a token signs in, for background serving: its `sub`, else (no readable
- * subject) the token itself, so every change of such a token counts as a new
- * person (a refresh restarts serving: the safe side). Empty with no token.
- */
-function tokenIdentity(token: string | null): string {
-  if (!token) return '';
-  const sub = tokenSubject(token);
-  return sub !== null ? `sub:${sub}` : `token:${tokenFingerprint(token)}`;
-}
 
 /** Runs before any passive effect (background serving starts in one); a plain effect on the server. */
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;

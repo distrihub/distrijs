@@ -61,16 +61,28 @@ const tools = [
 - **Signing out or switching person stops it.** On the host's `authReady: false`, a lost token, or a
   different person or workspace (the token's `sub`; a token with no readable subject counts as a new
   person on every change, so its refresh restarts serving), the provider stops serving the previous person:
-  running handlers abort and their results are never sent, held calls are given back, and the cards
-  clear. A new person starts afresh, and `DistriProvider` hands the client the new token first, so
+  running handlers abort and their results are never sent, held calls are given back on sign-out (after
+  a switch the client already sends as the next person, so nothing is given back and the leases run out),
+  and the cards clear. A new person starts afresh, and `DistriProvider` hands the client the new token first, so
   nothing goes out under the previous person's. With `BackgroundToolsProvider`, pass `ready`, `refreshing` and
   `identity` for the same.
+- **Nothing goes out under the next person's credentials.** The host can change the shared client's
+  token or workspace before React stops the runner. So before every claim, renewal, completion try,
+  release and card answer (and the `keepalive` sends as the page goes), the runner compares the client's
+  workspace and the token's subject (`backgroundCredentialKey`) with those it started with. If they
+  differ, it sends nothing, not even a release (the leases run out instead), and forgets what it held.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s
   apart (`resendRounds`, `resendEveryMs`). The handler never runs twice in a tab. If the claim's lease
-  runs out meanwhile, the tab claims it again as its own and goes on with the same result. A tab
-  closing during the wait sends the result once more (`keepalive`) before it releases the claim. When
+  runs out meanwhile, the tab claims it again as its own and goes on with the same result. If that
+  claim fails on the network or a 5xx, the tab keeps the call and its result and claims again on the next
+  renewal tick (at most `resendRounds` tries in a row; then the call is given up here, never rerun). Only
+  another holder, a close or a 404 lets it go. A tab closing with a result it has (waiting for a resend
+  or a re-claim, or on its way now) sends it once more (`keepalive`) before it releases the claim. That
+  send is best effort: no token refresh happens as the page goes, and a `keepalive` body is at most
+  64 KB. A result that does not go is lost there, and the release that follows lets another tab serve
+  the call (which may run the tool again). When
   every round fails, the tab gives the call back, and **another tab may then run it** before its
   deadline.
 - **Worst case per call**, when the server keeps failing: 5 rounds × 4 tries = 20 `complete` requests,

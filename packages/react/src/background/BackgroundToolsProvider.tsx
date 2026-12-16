@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BackgroundCallRunner,
   type BackgroundCall,
@@ -12,6 +12,9 @@ import {
   type ToolWaitsOnPerson,
 } from '@distri/core';
 import { taskEventHubFor } from '@distri/state/react';
+
+/** A layout effect in a browser; a plain effect on the server. */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** What a background tool's own card gets (`render`). */
 export interface BackgroundCallRenderProps {
@@ -133,20 +136,27 @@ export function BackgroundToolsProvider({
   const [state, setState] = useState<BackgroundCallsState>(EMPTY);
   const [runner, setRunner] = useState<BackgroundCallRunner | null>(null);
   const toolsRef = useRef(tools ?? []);
-  toolsRef.current = tools ?? [];
   const optionsRef = useRef(runnerOptions);
-  optionsRef.current = runnerOptions;
+  // Refs follow the props after each commit (never written during render); a layout
+  // effect runs before the runner's effect below, so a new runner sees the latest.
+  useIsomorphicLayoutEffect(() => {
+    toolsRef.current = tools ?? [];
+    optionsRef.current = runnerOptions;
+  });
   const names = backgroundNames(tools);
-  // Whom serving runs for. It starts when ready, and goes on through a token refresh
-  // only for the same client and person; sign-out, another person or another client stop it.
-  const servingRef = useRef<{ client: DistriClient; identity: string | null } | null>(null);
-  const was = servingRef.current;
+  // Whom serving runs for (the last commit's). It starts when ready, and goes on through
+  // a token refresh only for the same client and person; sign-out, another person or
+  // another client stop it.
+  const [serving, setServing] = useState<{ client: DistriClient; identity: string | null } | null>(null);
   const serve =
     !!client &&
     enabled &&
     names.length > 0 &&
-    (ready || (refreshing && !!was && was.client === client && was.identity === identity));
-  servingRef.current = serve && client ? { client, identity } : null;
+    (ready || (refreshing && !!serving && serving.client === client && serving.identity === identity));
+  useEffect(() => {
+    const next = serve && client ? { client, identity } : null;
+    setServing((was) => (was?.client === next?.client && was?.identity === next?.identity ? was : next));
+  }, [serve, client, identity]);
   const activeClient = serve ? client : null;
 
   useEffect(() => {

@@ -349,7 +349,10 @@ describe('DistriProvider tools', () => {
     const claims = seen.filter((x) => x.req === 'POST /v1/pending-calls/c30/claim')
     expect(claims.map((c) => c.auth)).toEqual(['Bearer opaque-one', 'Bearer opaque-two'])
     expect(claims[0].body.instance_id).not.toBe(claims[1].body.instance_id)
-    expect(seen.slice(before).some((x) => x.req === 'POST /v1/pending-calls/c30/release')).toBe(true)
+    // The client already sends as the new token: the old instance's claim is not given back
+    // under it (the coordinator's S1); its lease runs out instead.
+    const oldInstance = claims[0].body.instance_id
+    expect(seen.slice(before).filter((x) => x.req.endsWith('/release') && x.body?.instance_id === oldInstance)).toEqual([])
   })
 
   it('stops when the host sets authReady false while a handler runs', async () => {

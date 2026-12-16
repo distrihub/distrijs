@@ -113,7 +113,58 @@ function eventFields(ev: TaskEvent): Wire {
 }
 
 /** What the client calls; a `DistriClient` is one (tests pass a stub). */
-export type BackgroundCallsClient = Pick<DistriClient, 'fetch' | 'answerQuestion' | 'subscribeEvents'>;
+export type BackgroundCallsClient = Pick<DistriClient, 'fetch' | 'answerQuestion' | 'subscribeEvents'> &
+  Partial<Pick<DistriClient, 'getTokens' | 'workspaceId'>>;
+
+/** A token's subject (`sub`, `user_id` or `uid` of a JWT), or null when it has none readable. */
+export function tokenSubject(token: string | null | undefined): string | null {
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    const sub = payload?.sub ?? payload?.user_id ?? payload?.uid;
+    return typeof sub === 'string' || typeof sub === 'number' ? String(sub) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A short fingerprint of a token (FNV-1a), so a token with no readable subject still names one person. */
+function tokenFingerprint(token: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/**
+ * Who a token signs in, for background serving: its `sub`, else (no readable
+ * subject) the token itself, so every change of such a token counts as a new
+ * person (the safe side). Empty with no token.
+ */
+export function tokenIdentity(token: string | null | undefined): string {
+  if (!token) return '';
+  const sub = tokenSubject(token);
+  return sub !== null ? `sub:${sub}` : `token:${tokenFingerprint(token)}`;
+}
+
+/**
+ * The person and workspace a client sends as now: its workspace and its
+ * token's identity. The runner sends nothing once this differs from the key it
+ * started with.
+ */
+export function backgroundCredentialKey(client: Partial<Pick<DistriClient, 'getTokens' | 'workspaceId'>>): string {
+  let token: string | undefined;
+  try {
+    token = client.getTokens?.().accessToken;
+  } catch {
+    token = undefined;
+  }
+  return `${client.workspaceId ?? ''}|${tokenIdentity(token)}`;
+}
 
 /** The outcome of a claim or a renewal. */
 export type LeaseOutcome =
@@ -323,6 +374,8 @@ export async function completeBackgroundCall(
     resend?: boolean;
     /** Send as the page unloads (one try). */
     keepalive?: boolean;
+    /** Asked before each try; false sends nothing more (`lost`): the person or workspace changed. */
+    canSend?: () => boolean;
   } = {},
 ): Promise<BackgroundCompleteOutcome> {
   const signal = options.signal;
@@ -331,7 +384,7 @@ export async function completeBackgroundCall(
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    if (signal?.aborted) return 'lost';
+    if (signal?.aborted || (options.canSend && !options.canSend())) return 'lost';
     let response: Response;
     try {
       response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
@@ -473,6 +526,12 @@ interface Held {
   result?: { value: unknown };
   /** A completion is on its way: a renewal now would race it. */
   sending?: boolean;
+  /** Our lapsed lease could not be claimed again (the network, a 5xx): try on the next renewal tick. */
+  needsReclaim?: boolean;
+  /** Re-claims since the lease was last confirmed; bounded (resendRounds). */
+  reclaimTries: number;
+  /** The result to send once the call is claimed again, and its round. */
+  pendingResend?: { result: unknown; round: number };
   lost: boolean;
 }
 
@@ -517,6 +576,10 @@ export class BackgroundCallRunner {
   private resendEveryMs: number;
   /** The page is going away (pagehide): take nothing new until it shows again. */
   private unloading = false;
+  /** The client's workspace and person when serving started (see {@link backgroundCredentialKey}). */
+  private credentialKey?: string;
+  /** They changed in place: nothing more is sent until the runner starts again. */
+  private halted = false;
 
   private held = new Map<string, Held>();
   /** Claims being asked for now, so an event and a list never claim twice. */
@@ -575,6 +638,8 @@ export class BackgroundCallRunner {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.halted = false;
+    this.credentialKey = backgroundCredentialKey(this.client);
     if (this.events) {
       this.unsubscribe = this.events.subscribe((ev) => this.onEvent(ev));
     } else {
@@ -606,20 +671,57 @@ export class BackgroundCallRunner {
     this.unloadTarget?.removeEventListener('pagehide', this.onUnload);
     this.unloadTarget?.removeEventListener('pageshow', this.onShow);
     const held = [...this.held.values()];
+    // The client may already send as the next person or workspace: then give nothing back
+    // under their credentials (the leases run out instead).
+    const mayRelease = this.credentialsHold();
     for (const h of held) this.drop(h);
     // A stopped runner shows nothing: its cards were for the person it served.
     this.cardsById.clear();
     this.emit();
+    if (!mayRelease) return;
     await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId)));
+  }
+
+  /** The client still sends as the person and workspace serving started with. */
+  private credentialsHold(): boolean {
+    return !this.halted && (this.credentialKey === undefined || backgroundCredentialKey(this.client) === this.credentialKey);
+  }
+
+  /**
+   * Asked before every request: false (and the runner halts) once the shared
+   * client sends as someone else, before React stops the runner.
+   */
+  private guard(): boolean {
+    if (this.credentialsHold()) return true;
+    if (!this.halted) this.halt();
+    return false;
+  }
+
+  /** The person or workspace changed in place: forget everything, send nothing (no release either). */
+  private halt(): void {
+    this.halted = true;
+    for (const h of [...this.held.values()]) this.drop(h);
+    this.cardsById.clear();
+    this.emit();
+  }
+
+  /** Gives a held call back, unless the client now sends as someone else. */
+  private release(callId: string, keepalive = false): void {
+    if (!this.guard()) return;
+    void releaseBackgroundCall(this.client, callId, this.instanceId, keepalive ? { keepalive: true } : {});
   }
 
   /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
   private onUnload = (): void => {
     this.unloading = true;
+    const send = this.guard();
     for (const h of [...this.held.values()]) {
-      // A result waiting for a resend goes once more, with keepalive, before the release.
-      const waiting = h.resendTimer && h.result ? h.result : undefined;
+      // A result this tab has (waiting for a resend or a re-claim, or on its way now)
+      // goes once more, with keepalive, before the release. Best effort: no token
+      // refresh as the page goes, and a keepalive body is at most 64 KB.
+      const waiting = h.result;
       this.drop(h);
+      if (!send) continue;
       const release = () => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
       if (waiting) {
         void completeBackgroundCall(this.client, h.call.callId, waiting.value, { instanceId: this.instanceId, keepalive: true, resend: true })
@@ -662,6 +764,7 @@ export class BackgroundCallRunner {
       this.reconcileCards(new Set(), true);
       return;
     }
+    if (!this.guard()) return;
     let result: { calls: BackgroundCall[]; complete: boolean };
     try {
       result = await listBackgroundCalls(this.client, names);
@@ -669,7 +772,7 @@ export class BackgroundCallRunner {
       this.onError?.(e);
       return;
     }
-    if (!this.started) return;
+    if (!this.started || !this.guard()) return;
     for (const call of result.calls) this.take(call);
     this.reconcileCards(new Set(result.calls.map((c) => c.callId)), result.complete);
   }
@@ -714,7 +817,7 @@ export class BackgroundCallRunner {
   /** A waiting call: a card when it waits on a person, else claim and run it. */
   private take(call: BackgroundCall): void {
     const tool = this.tools.get(call.tool);
-    if (!tool || this.done.has(call.callId) || this.unloading) return;
+    if (!tool || this.done.has(call.callId) || this.unloading || this.halted) return;
     const waitsOnPerson = toolWaitsOnPerson(tool) ?? call.waitsOnPerson;
     if (waitsOnPerson) {
       const existing = this.cardsById.get(call.callId);
@@ -737,6 +840,7 @@ export class BackgroundCallRunner {
   }
 
   private async claimAndRun(call: BackgroundCall, tool: BackgroundToolSpec): Promise<void> {
+    if (!this.guard()) return;
     this.claiming.add(call.callId);
     let outcome: LeaseOutcome;
     try {
@@ -752,12 +856,13 @@ export class BackgroundCallRunner {
       if (outcome.reason !== 'held_elsewhere') this.markDone(call.callId);
       return;
     }
-    if (!this.started || this.unloading) {
+    if (!this.started || this.unloading || this.halted) {
       // Stopped, or the page went away, while the claim was on its way: give it back, run nothing.
-      void releaseBackgroundCall(this.client, call.callId, this.instanceId, { keepalive: this.unloading });
+      if (!this.started && !this.credentialsHold()) return;
+      this.release(call.callId, this.unloading);
       return;
     }
-    const h: Held = { call, abort: new AbortController(), lost: false };
+    const h: Held = { call, abort: new AbortController(), lost: false, reclaimTries: 0 };
     this.held.set(call.callId, h);
     h.renewTimer = setInterval(() => void this.renew(h), this.renewEveryMs);
     this.emit();
@@ -789,6 +894,11 @@ export class BackgroundCallRunner {
     if (h.lost || this.held.get(call.callId) !== h || !this.started) return;
     h.result = { value: result };
     h.resendTimer = undefined;
+    if (h.needsReclaim) {
+      // Our lease lapsed and is not claimed again yet: the renewal tick sends it once it is.
+      h.pendingResend = { result, round };
+      return;
+    }
     let done: BackgroundCompleteOutcome;
     h.sending = true;
     try {
@@ -797,6 +907,7 @@ export class BackgroundCallRunner {
         retry: this.completeRetry,
         signal: h.abort.signal,
         resend: round > 1,
+        canSend: () => this.guard(),
       });
     } catch (e) {
       h.sending = false;
@@ -809,11 +920,7 @@ export class BackgroundCallRunner {
       // Never run again in this tab: the server refused the result, or it could not
       // be sent. The claim goes back; another tab may still serve the call before its
       // deadline.
-      this.drop(h);
-      this.markDone(call.callId);
-      this.record(call, 'failed');
-      this.emit();
-      void releaseBackgroundCall(this.client, call.callId, this.instanceId);
+      this.giveUp(h);
       return;
     }
     h.sending = false;
@@ -823,6 +930,8 @@ export class BackgroundCallRunner {
       // Our own lease ran out while the result waited: claim it again and send the same result.
       if (round >= this.resendRounds + 1) return this.giveUp(h);
       if (await this.reclaim(h)) return this.sendResult(h, result, round + 1);
+      // Not claimed again yet (the network): kept, with its result, for the next renewal tick.
+      if (h.needsReclaim && !h.lost && this.held.get(call.callId) === h) h.pendingResend = { result, round: round + 1 };
       return;
     }
     if (done === 'held_elsewhere') {
@@ -845,26 +954,42 @@ export class BackgroundCallRunner {
     this.markDone(h.call.callId);
     this.record(h.call, 'failed');
     this.emit();
-    void releaseBackgroundCall(this.client, h.call.callId, this.instanceId);
+    this.release(h.call.callId);
   }
 
   /**
    * Claims a call this instance held again, after its lease ran out. True when
-   * it holds it again; otherwise the call is let go (and done unless another
-   * tab holds it).
+   * it holds it again. A network error or a 5xx keeps the call and its result
+   * (`needsReclaim`: the next renewal tick tries again); only another holder, a
+   * close or a 404 lets it go. At most `resendRounds` tries in a row, then the
+   * call is given up here (never run again).
    */
   private async reclaim(h: Held): Promise<boolean> {
+    if (h.reclaimTries >= this.resendRounds) {
+      this.giveUp(h);
+      return false;
+    }
+    h.reclaimTries += 1;
+    if (!this.guard()) return false;
     let outcome: LeaseOutcome;
     try {
       outcome = await claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
     } catch (e) {
+      if (h.lost || this.held.get(h.call.callId) !== h) return false;
       this.onError?.(e, h.call);
-      // The network: the lease is gone, so let it go; a later list may take it again.
-      this.lose(h);
+      if (isTransient(e)) {
+        h.needsReclaim = true;
+        return false;
+      }
+      // Refused (a 4xx other than 404/409): not ours to finish.
+      this.giveUp(h);
       return false;
     }
     if (h.lost || this.held.get(h.call.callId) !== h) return false;
-    if (outcome.held || outcome.reason === 'mine') return true;
+    if (outcome.held || outcome.reason === 'mine') {
+      h.needsReclaim = false;
+      return true;
+    }
     if (outcome.reason !== 'held_elsewhere') this.markDone(h.call.callId);
     this.lose(h);
     return false;
@@ -872,6 +997,14 @@ export class BackgroundCallRunner {
 
   private async renew(h: Held): Promise<void> {
     if (h.lost || this.held.get(h.call.callId) !== h || h.sending) return;
+    if (h.needsReclaim) {
+      if (!(await this.reclaim(h))) return;
+      const pending = h.pendingResend;
+      h.pendingResend = undefined;
+      if (pending) await this.sendResult(h, pending.result, pending.round);
+      return;
+    }
+    if (!this.guard()) return;
     let outcome: LeaseOutcome;
     try {
       outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
@@ -881,7 +1014,10 @@ export class BackgroundCallRunner {
       return;
     }
     if (h.lost || this.held.get(h.call.callId) !== h) return;
-    if (outcome.held) return;
+    if (outcome.held) {
+      h.reclaimTries = 0;
+      return;
+    }
     if (outcome.reason === 'mine') {
       // Our own lease ran out (a long resend, a sleeping laptop): claim it again.
       await this.reclaim(h);
@@ -941,6 +1077,7 @@ export class BackgroundCallRunner {
 
   private async settleCard(card: BackgroundCard, send: () => Promise<BackgroundCompleteOutcome>): Promise<void> {
     if (card.status !== 'waiting') return;
+    if (!this.guard()) throw new ApiError('Signed out: this answer was not sent', 401);
     card.status = 'sending';
     card.error = undefined;
     this.emit();
@@ -967,7 +1104,9 @@ export class BackgroundCallRunner {
    */
   respond(callId: string, value: unknown): Promise<void> {
     const card = this.card(callId);
-    return this.settleCard(card, () => completeBackgroundCall(this.client, callId, value, { retry: this.completeRetry }));
+    return this.settleCard(card, () =>
+      completeBackgroundCall(this.client, callId, value, { retry: this.completeRetry, canSend: () => this.guard() }),
+    );
   }
 
   /** A person answered a card through `POST /v1/pending-calls/{id}/answer`. */

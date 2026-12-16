@@ -49,6 +49,10 @@ class FakeServer {
   completeFailures: number[] = []
   /** Called when a claim arrives, before it is answered. */
   onClaim?: () => void
+  /** How the next claims fail, in turn: 'network' throws, a number answers that status; undefined answers as usual. */
+  claimFailures: Array<'network' | number | undefined> = []
+  /** Completions wait for this before they are answered (a send in flight). */
+  completeGate?: Promise<unknown>
   /** 409 bodies as #397 sends them to an end user: no claimed_by (with `sendMine`, #397 1c6e4b27: status and mine; without, the older `{claimed: false, until}`). */
   endUserBodies = false
   /** Send `status: "claimed"` and `mine` on held 409s (the contract, once #397 ships it). */
@@ -108,7 +112,12 @@ class FakeServer {
       const call = this.calls.get(decodeURIComponent(m[1]))
       if (!call) return this.json(404, { error: 'not found' })
       const op = m[2]
-      if (op === 'claim') this.onClaim?.()
+      if (op === 'claim') {
+        this.onClaim?.()
+        const failure = this.claimFailures.shift()
+        if (failure === 'network') throw new TypeError('network error')
+        if (failure) return this.json(failure, { error: 'unavailable' })
+      }
       const instance = body?.instance_id
       const heldByOther = call.claimed_by && call.claimed_by !== instance && call.claimed_until! > now
       const held409 = (mine: boolean) =>
@@ -161,6 +170,7 @@ class FakeServer {
       // distri-cloud #397 8dc7ffe1: 404 unknown or not the caller's; 409 closed; 409 claimed by another.
       const call = this.calls.get(decodeURIComponent(m[1]))
       if (!call) return this.json(404, { error: 'not found' })
+      if (this.completeGate) await this.completeGate
       const failure = this.completeFailures.shift()
       if (failure) return this.json(failure, { id: call.call_id, status: 'invalid', error: 'the result does not fit' })
       if (call.status !== 'pending') return this.json(409, { id: call.call_id, status: call.status })
@@ -859,6 +869,150 @@ describe('BackgroundCallRunner', () => {
     await r.stop()
   })
 
+  it('a re-claim of our lapsed lease that fails on the network keeps the call and its result: one run', async () => {
+    vi.useFakeTimers()
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500]
+    // The first claim goes through; the re-claims at 2 s and 4 s hit the network (and a 503).
+    server.claimFailures = [undefined, 'network', 503]
+    const handler = vi.fn(() => 'found')
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      leaseSecs: 1,
+      renewEveryMs: 2_000,
+      resendEveryMs: 5_000,
+      completeRetry: { attempts: 1 },
+    })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(completes()).toHaveLength(1) // the 500
+    await vi.advanceTimersByTimeAsync(5_000) // 2 s: renew says mine, re-claim fails; 4 s: a 503; 5 s: the resend waits
+    expect(r.state.running.map((c) => c.callId)).toEqual(['c1'])
+    expect(completes()).toHaveLength(1)
+    expect(r.state.recent).toEqual([])
+    await vi.advanceTimersByTimeAsync(1_000) // 6 s: claimed again, the stored result goes
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(4)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(completes()).toHaveLength(2)
+    expect(call.status).toBe('completed')
+    expect(call.result).toBe(JSON.stringify('found'))
+    expect(r.state.recent[0].outcome).toBe('completed')
+    expect(errors).toHaveLength(3) // the 500, the network error, the 503
+    await r.stop()
+  })
+
+  it('re-claims are bounded: one that never gets through gives the call up here, never reruns it', async () => {
+    vi.useFakeTimers()
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    server.claimFailures = [undefined, ...Array(20).fill('network')]
+    const gate = deferred()
+    const handler = vi.fn(() => gate.promise)
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      leaseSecs: 1,
+      renewEveryMs: 2_000,
+      resendRounds: 3,
+    })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(4) // the claim and 3 re-claims
+    expect(r.state.running).toEqual([])
+    expect(r.state.recent[0].outcome).toBe('failed')
+    gate.resolve('late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(completes()).toHaveLength(0)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(call.status).toBe('pending')
+    await r.stop()
+  })
+
+  it('on pagehide with a send in flight, the result goes again with keepalive before the release', async () => {
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    const hold = deferred()
+    server.completeGate = hold.promise
+    const unload = new EventTarget()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'found' }], {
+      instanceId: 'tab-1',
+      unloadTarget: unload as unknown as Window,
+    })
+    r.start()
+    await settle()
+    expect(completes()).toHaveLength(1) // on its way, unanswered
+    unload.dispatchEvent(new Event('pagehide'))
+    server.completeGate = undefined
+    await settle()
+    const sent = server.requests.filter((q) => q.keepalive === true)
+    expect(sent.map((q) => q.path)).toEqual(['/pending-calls/c1/complete', '/pending-calls/c1/release'])
+    expect(sent[0].body).toEqual({ result: 'found', instance_id: 'tab-1' })
+    expect(call.status).toBe('completed')
+    hold.resolve(undefined)
+    await settle()
+    await r.stop()
+  })
+
+  describe('the shared client changes person or workspace before the runner stops', () => {
+    const jwt = (sub: string) => `h.${btoa(JSON.stringify({ sub })).replace(/=+$/, '')}.s`
+
+    for (const change of ['person', 'workspace'] as const) {
+      it(`a new ${change}: no complete, renew or release goes out under it`, async () => {
+        vi.useFakeTimers()
+        const real = new DistriClient({ baseUrl: BASE, accessToken: jwt('person-1'), workspaceId: 'ws-1', retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const unload = new EventTarget()
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], {
+          client: real,
+          instanceId: 'tab-1',
+          renewEveryMs: 1_000,
+          unloadTarget: unload as unknown as Window,
+        })
+        r.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+        const before = server.requests.length
+        if (change === 'person') real.setTokens({ accessToken: jwt('person-2') })
+        else real.workspaceId = 'ws-2'
+        gate.resolve('person-1 data')
+        await vi.advanceTimersByTimeAsync(5_000)
+        unload.dispatchEvent(new Event('pagehide'))
+        await r.stop()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(server.requests.slice(before)).toEqual([])
+        expect(call.status).toBe('pending')
+        expect(r.state.running).toEqual([])
+      })
+    }
+
+    it('a refresh of the same person goes on serving', async () => {
+      const real = new DistriClient({ baseUrl: BASE, accessToken: `${jwt('person-1')}a`, workspaceId: 'ws-1', retryAttempts: 0 })
+      const call = server.add({ call_id: 'c1', tool: 'lookup' })
+      const gate = deferred()
+      const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], { client: real, instanceId: 'tab-1' })
+      r.start()
+      await settle()
+      real.setTokens({ accessToken: `${jwt('person-1')}b` })
+      gate.resolve('found')
+      await settle()
+      expect(call.status).toBe('completed')
+      await r.stop()
+    })
+
+    it('a card is not answered under the next person', async () => {
+      const real = new DistriClient({ baseUrl: BASE, accessToken: jwt('person-1'), retryAttempts: 0 })
+      const call = server.add({ call_id: 'c1', tool: 'approve', waits_on_person: 'approval' })
+      const { runner: r } = runner([{ name: 'approve', background: true, waitsOnPerson: 'approval' }], { client: real })
+      r.start()
+      await settle()
+      expect(r.state.cards).toHaveLength(1)
+      real.setTokens({ accessToken: jwt('person-2') })
+      await expect(r.respond('c1', { approved: true })).rejects.toThrow()
+      expect(completes()).toHaveLength(0)
+      expect(call.status).toBe('pending')
+      await r.stop()
+    })
+  })
+
   it("another tab's claim answered to an end user with mine: false is held elsewhere, not done", async () => {
     server.endUserBodies = true
     server.add({ call_id: 'c1', tool: 'lookup', claimed_by: 'tab-2', claimed_until: Date.now() + 60_000 })
@@ -906,8 +1060,10 @@ describe('BackgroundCallRunner', () => {
     vi.useFakeTimers()
     const jwt = (sub: string, exp: number) =>
       `h.${btoa(JSON.stringify({ sub, exp: Math.floor(exp / 1000) })).replace(/=+$/, '')}.s`
-    const first = jwt('first', Date.now() + 100_000)
-    const second = jwt('second', Date.now() + 3_600_000)
+    // A refresh: the same person (sub), a new token.
+    const first = jwt('person-1', Date.now() + 100_000)
+    const second = jwt('person-1', Date.now() + 3_600_000)
+    expect(second).not.toBe(first)
     const refresh = vi.fn(async () => second)
     const real = new DistriClient({ baseUrl: BASE, accessToken: first, tokenRefreshSkewMs: 0, onTokenRefresh: refresh, retryAttempts: 0 })
     server.add({ call_id: 'c1', tool: 'lookup' })
