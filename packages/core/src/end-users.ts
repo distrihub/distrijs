@@ -36,7 +36,8 @@ export interface EndUser {
 export interface EndUserCounts {
   tasks: number;
   threads: number;
-  files: number;
+  /** `null` in the list (files have no index); one record's page counts them over its latest 200 tasks. */
+  files: number | null;
   memory: number;
   spend_30d_usd: number;
 }
@@ -67,6 +68,12 @@ export interface EndUserDetail extends EndUserWithCounts {
 export interface EndUserPage {
   items: EndUserWithCounts[];
   next_cursor: string | null;
+}
+
+/** `GET /v1/end-users/facets`: distinct accounts and groups of live records (at most 200 each). */
+export interface EndUserFacets {
+  accounts: string[];
+  groups: string[];
 }
 
 export interface EndUserListQuery {
