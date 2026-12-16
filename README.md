@@ -12,11 +12,13 @@ The agent server, the CLI and the [samples gallery](https://distri.dev/samples/)
 |---|---|
 | [`@distri/core`](packages/core) | A2A client for Distri agents: streaming, tasks, client-side tools, durable runs |
 | [`@distri/state`](packages/state) | Framework-agnostic state for chat, tasks and workflows, used by the React, React Native and Angular packages |
-| [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat` and the tool hooks for React |
+| [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat`, the tool hooks, and the task parts and hooks for React |
 | [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo |
 | [`@distri/angular`](packages/angular) | Signal-based services and chat components for Angular |
 | [`@distri/components`](packages/components) | Tailwind and shadcn primitives the chat UIs are built from |
 | [`@distri/fs`](packages/fs) | IndexedDB filesystem tools and workspace components |
+
+Versions: `@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` are 0.6.0 and released together; `@distri/angular` (0.4.7), `@distri/components` (0.4.5) and `@distri/fs` (0.4.5) are unchanged and not part of the release.
 
 ## Use it in React
 
@@ -70,11 +72,54 @@ const addToCart: DistriFnTool = {
 <Chat agentId="shop_agent" threadId={threadId} externalTools={[addToCart]} />
 ```
 
-The agent lists `add_to_cart` under `[tools] external` in its markdown file. When it calls the tool, the handler runs in the page and the cart changes the way it does for a click. With `autoExecute: true` the tool runs without asking; leave it off for tools that change data, and the user confirms each call. `baseUrl` can be a self-hosted `distri-server` (`http://127.0.0.1:8081/v1`) instead of Distri Cloud.
+The agent lists `add_to_cart` under `[tools] external` in its markdown file. When it calls the tool, the handler runs in the page and the cart changes the way it does for a click. With `autoExecute: true` the tool runs without asking; leave it off for tools that change data, and the user confirms each call. `baseUrl` can be a self-hosted `distri-server` (`http://127.0.0.1:8081/v1`) instead of Distri Cloud. The snippets in this README typecheck against 0.6.0 (`tsc --strict`).
 
 A complete app with all three pieces, tested end to end in Chromium: [distri `samples/docs-agent`](https://github.com/distrihub/distri/tree/main/samples/docs-agent) (a React docs portal whose agent searches and opens its pages).
 
 Without a bundler, one script tag loads the hosted embed: `<script src="https://embed.distri.dev/v1/embed.js"></script>`; Distri Cloud's Integrate page prints the full snippet for an agent.
+
+## Tasks and questions
+
+Since 0.6, `@distri/react` also shows an agent's longer work: tasks that run without the chat open, the questions they stop to ask the person, and live counts. Inside `DistriProvider` the hooks need no other setup; the server is Distri Cloud (`/v1/runs`, `/v1/questions`, `/v1/events`).
+
+The ready-made parts, styled from distri's theme tokens:
+
+```tsx
+import { QuestionList, TaskList, TaskPage } from '@distri/react';
+
+// The open questions across the person's tasks, answered in place, over their tasks.
+export const TasksHome = () => (
+  <>
+    <QuestionList onOpenTask={(taskId) => navigate(`/tasks/${taskId}`)} />
+    <TaskList showStartedBy onOpenTask={(task) => navigate(`/tasks/${task.id}`)} />
+  </>
+);
+
+// One task: its question, files and smaller tasks, Cancel and Try again.
+export const TaskScreen = ({ taskId }: { taskId: string }) => (
+  <TaskPage taskId={taskId} onBack={() => navigate('/tasks')} />
+);
+```
+
+Or your own UI on the hooks, which stay live (a stream, or polling when it cannot open):
+
+```tsx
+import { AskCard, useTask, useTaskCounts } from '@distri/react';
+
+function WaitingBadge() {
+  const { counts, open } = useTaskCounts({ startedBy: 'me' });
+  return <span>{counts.needsInput} waiting on you · {open} open</span>;
+}
+
+function TaskQuestion({ taskId }: { taskId: string }) {
+  const { task, answer } = useTask(taskId);
+  if (!task?.question) return null;
+  return <AskCard question={task.question} onAnswer={answer} />;
+  // or answer it yourself: answer(task.question.callId, { choice: 'Yes' })
+}
+```
+
+`answer(callId, …)` takes `{ text }`, `{ choice }` or `{ approved, text? }`; the task carries on on the server whether the page stays open or not. Also: `useTasks(query)`, `useQuestions()`, `useCreateTasks()`, `useTaskKinds()`, the `StartSeveral` sheet, and `createMockTaskApi` to build these screens with no server. The same hooks come from `@distri/react-native` and, with no UI, from `@distri/state/react`.
 
 ## Use it in React Native
 
@@ -83,6 +128,7 @@ npm i @distri/react-native @distri/core
 ```
 
 ```tsx
+import { Text } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { Chat, DistriNativeProvider, useAgent } from '@distri/react-native';
 
@@ -102,13 +148,29 @@ export function App() {
 }
 ```
 
-Chat streams, so the fetch must return a readable body: Expo apps pass `expo/fetch`. Tools, theming, images and threads: [`packages/react-native`](packages/react-native).
+Chat streams, so the fetch must return a readable body: Expo apps pass `expo/fetch`. The task hooks (`useTask`, `useQuestions`, `useTaskCounts`…) work here too, fed by the provider; with React Native's plain fetch they poll every 10 s instead of streaming. Tools, theming, images and threads: [`packages/react-native`](packages/react-native).
 
-## Upgrading from 0.4
+## Upgrading
 
-- 0.5 speaks A2A 1.0: it reads the agent card from `/.well-known/agent-card.json`, so it needs a server that serves it (Distri Cloud, or a `distri-server` built from distri `main` since distri#187, 2026-11-21).
-- 0.4.x clients keep working against those servers: the server still serves the older card on `/.well-known/agent.json` with the fields 0.4.x reads (distri#190, distri-cloud#284).
-- `uuidv4` is deprecated: use `uuid` (same function). It is removed in 0.6.
+`@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` move together and pin each other exactly: upgrade them in one step (`npm i @distri/react@0.6.0 @distri/core@0.6.0`). The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+### From 0.5 to 0.6
+
+Nothing is renamed or removed; the task API above is new. Check these:
+
+- `PendingCallKind` gains `'question'`, and `DistriEvent` gains `StreamClosedEvent` (`stream_closed`, a stream the server ended at its idle limit; the chat resubscribes by itself). An exhaustive `switch` on either needs the new case.
+- `wrapTools` / `wrapFnToolAsUiTool` now keep a function tool's `is_final`, which 0.5 dropped: a wrapped tool marked `is_final: true` now ends the run after it runs.
+- `completeTool` retries network errors and 5xx for about 31 s instead of about 4.5 s, so an answer that keeps failing errors later. `completeToolRetry` in the client config sets other values.
+- On a durable server, an answer that could not be sent is kept and sent again (`undelivered` on the tool call) instead of failing, and while a run waits on the person `isStreaming` stays true, so `Chat` queues new messages until the call is answered or the person presses Stop.
+- `@distri/react-native`: `useChat` recovers the thread's pending tool calls on load, as `@distri/react`'s does.
+
+### From 0.4
+
+Everything in "From 0.5 to 0.6", and:
+
+- 0.5 speaks A2A 1.0: it reads the agent card from `/.well-known/agent-card.json`, so it needs a server that serves it (Distri Cloud, or a `distri-server` built from distri `main` since distri#187, 2026-11-21). 0.4.x clients keep working against those servers: the server still serves the older card on `/.well-known/agent.json` with the fields 0.4.x reads (distri#190, distri-cloud#284).
+- `uuidv4` is deprecated: use `uuid` (the same function, which also works on plain-http origins). 0.6 still exports `uuidv4`; it goes in a later release.
+- `@distri/react-native` was 0.1.0 on npm; 0.5 is its chat SDK, on the same version as the other packages.
 
 ## Samples
 
@@ -136,4 +198,4 @@ Cached:    0 cached, 7 total
   Time:    17.549s
 ```
 
-Guides: [task streaming](docs/task-streaming.md) (`useTaskStreaming`, `<TaskView>`), [A2A client migration](docs/a2a-client-migration.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Guides: [task streaming](docs/task-streaming.md) (`useTaskStreaming`, `<TaskView>`), [A2A client migration](docs/a2a-client-migration.md). Changes: [CHANGELOG.md](CHANGELOG.md); upgrading: [above](#upgrading).
