@@ -11,19 +11,26 @@ const flush = async () => {
 const downApi = () =>
   ({ subscribeEvents: () => Promise.reject(new Error('stream down')) }) as unknown as TaskApi
 
-/** A page whose visibility the test sets (the state package runs under node). */
+/** A page whose visibility the test sets (the state package runs under node); it counts its listeners. */
 function fakeDocument() {
   const target = new EventTarget()
+  const listeners = new Set<EventListenerOrEventListenerObject>()
   const doc = {
     visibilityState: 'visible' as 'visible' | 'hidden',
-    addEventListener: target.addEventListener.bind(target),
-    removeEventListener: target.removeEventListener.bind(target),
+    addEventListener: (type: string, l: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') listeners.add(l)
+      target.addEventListener(type, l)
+    },
+    removeEventListener: (type: string, l: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') listeners.delete(l)
+      target.removeEventListener(type, l)
+    },
   }
   const set = (state: 'visible' | 'hidden') => {
     doc.visibilityState = state
     target.dispatchEvent(new Event('visibilitychange'))
   }
-  return { doc, set }
+  return { doc, set, listening: () => listeners.size }
 }
 
 describe('TaskEventHub: polling while the stream is down follows the page visibility', () => {
@@ -95,10 +102,43 @@ describe('TaskEventHub: polling while the stream is down follows the page visibi
 
   it('stops listening to the page once nothing polls', async () => {
     const { ticks, off } = await polling()
+    expect(page.listening()).toBe(1)
     off()
+    expect(page.listening()).toBe(0)
     page.set('hidden')
     page.set('visible')
     vi.advanceTimersByTime(60_000)
     expect(ticks).toHaveLength(0)
+  })
+
+  it('pause() (sign-out) stops polling and listening; a visibility change after it starts nothing; reopen() polls again', async () => {
+    const api = { subscribeEvents: vi.fn(() => Promise.reject(new Error('stream down'))) } as unknown as TaskApi
+    const hub = new TaskEventHub(api, { pollMs: 10_000, retryMs: 25_000 })
+    const ticks: (TaskEvent | null)[] = []
+    const off = hub.subscribe((ev) => ticks.push(ev))
+    await flush()
+    expect(hub.mode).toBe('polling')
+    expect(page.listening()).toBe(1)
+    hub.pause()
+    expect(page.listening()).toBe(0)
+    const opens = (api.subscribeEvents as ReturnType<typeof vi.fn>).mock.calls.length
+    page.set('hidden')
+    page.set('visible')
+    vi.advanceTimersByTime(600_000)
+    await flush()
+    expect(ticks).toHaveLength(0)
+    expect((api.subscribeEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(opens)
+    expect(vi.getTimerCount()).toBe(0)
+    // signed in again: the stream fails, polling and listening come back, once
+    hub.reopen()
+    await flush()
+    expect(hub.mode).toBe('polling')
+    expect(page.listening()).toBe(1)
+    page.set('hidden')
+    vi.advanceTimersByTime(60_000)
+    expect(ticks.filter((t) => t === null).length).toBeGreaterThanOrEqual(2) // reopen's refetch, then the hidden tick
+    off()
+    expect(page.listening()).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
