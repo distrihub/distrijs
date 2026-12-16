@@ -1206,6 +1206,40 @@ describe('BackgroundCallRunner', () => {
         await r.stop()
       })
 
+      it("the refresh hands back the same token (an embed's cached one): no resend of it, the call is given up", async () => {
+        const a = tok('person-1', 'a')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => a, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], { client: real, instanceId: 'tab-1' })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a)
+        gate.resolve('found')
+        await settle(20)
+        // One send by the runner; the client's own 401 retry resends its header once: 2 requests, not 4.
+        expect(server.of('/pending-calls/c1/complete')).toHaveLength(2)
+        expect(call.status).toBe('pending')
+        expect(r.state.recent[0].outcome).toBe('failed')
+        await r.stop()
+      })
+
+      it('a claim refused with a 401, and the same token back, is not asked again with it', async () => {
+        const a = tok('person-1', 'a')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => a, retryAttempts: 0 })
+        const feed = manualFeed()
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], { client: real, instanceId: 'tab-1', events: feed.source })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a) // refused from now on (the list went through)
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        feed.emit(waiting(call))
+        await settle(20)
+        expect(server.of('/pending-calls/c1/claim')).toHaveLength(2) // the runner's one, and the client's own retry
+        expect(call.status).toBe('pending')
+        await r.stop()
+      })
+
       it('a claim refused with a 401 is asked once more with the refreshed token', async () => {
         const a = tok('person-1', 'a')
         const b = tok('person-1', 'b')
