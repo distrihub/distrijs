@@ -84,10 +84,12 @@ describe('end-user calls', () => {
   })
 
   it('gets one record, with provider for embed users', async () => {
-    fetchMock.mockResolvedValueOnce(json({ ...RECORD, counts: COUNTS, cap: null }))
+    const signIn = { connection_id: 'c1', connection_name: 'Google Drive', kind: 'oauth', expires_at: null }
+    fetchMock.mockResolvedValueOnce(json({ ...RECORD, counts: COUNTS, cap: null, files_window_tasks: 200, sign_ins: [signIn] }))
     const one = await makeClient().getEndUser({ externalId: 'u_8812', provider: 'acme' })
     expect(lastCall().url).toBe(`${BASE_URL}/end-users/u_8812?provider=acme`)
     expect(one.name).toBe('Ms Rao')
+    expect(one.sign_ins?.[0].connection_name).toBe('Google Drive')
   })
 
   it('throws ApiError with the status on 404', async () => {
@@ -126,10 +128,10 @@ describe('end-user calls', () => {
     fetchMock.mockResolvedValueOnce(json({ job_id: 'j1' }, 202))
     const job = await makeClient().exportEndUser({ externalId: 'u_8812' })
     expect(lastCall().url).toBe(`${BASE_URL}/end-users/u_8812/export`)
-    fetchMock.mockResolvedValueOnce(json({ status: 'ready', url: 'https://r2/x', expires_at: '2026-12-16T00:15:00Z' }))
+    fetchMock.mockResolvedValueOnce(json({ status: 'done', url: 'https://r2/x', expires_at: '2026-12-16T00:15:00Z' }))
     const st = await makeClient().getEndUserExport({ externalId: 'u_8812' }, job.job_id)
     expect(lastCall().url).toBe(`${BASE_URL}/end-users/u_8812/export/j1`)
-    expect(st.status).toBe('ready')
+    expect(st.status).toBe('done')
   })
 })
 

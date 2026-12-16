@@ -63,8 +63,15 @@ export interface EndUserDetail extends EndUserWithCounts {
   cap: EndUserCap | null;
   /** `counts.files` covers this many of the latest tasks. */
   files_window_tasks?: number;
-  /** Per-person sign-ins (lane 4); absent until the server files them. */
-  sign_ins?: unknown[];
+  /** The person's own connection sign-ins (lane 4). */
+  sign_ins?: EndUserSignIn[];
+}
+
+export interface EndUserSignIn {
+  connection_id: string;
+  connection_name: string;
+  kind: 'oauth' | 'api_key' | string;
+  expires_at: string | null;
 }
 
 export interface EndUserPage {
@@ -135,8 +142,8 @@ export interface EndUserExportJob {
 }
 
 export interface EndUserExportStatus {
-  status: 'queued' | 'running' | 'ready' | 'failed' | string;
-  /** A signed link that lasts 15 minutes. */
+  status: 'pending' | 'running' | 'done' | 'failed' | 'expired' | string;
+  /** A signed link that lasts 15 minutes; only when `status` is `done`. */
   url?: string;
   expires_at?: string;
 }
