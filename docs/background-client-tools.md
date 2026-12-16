@@ -90,7 +90,14 @@ const tools = [
 - **A token with no readable subject that the client refreshes itself** (host mode, `onTokenRefresh`)
   counts as a new person at each refresh: the runner stops sending, and nothing restarts it because
   `config.accessToken` did not change. Serving then stops until the page reloads or the host passes the
-  new token. Give background tools a token with a `sub` (any JWT the cloud issues has one).
+  new token. **Background serving needs tokens with a `sub`** (any JWT the cloud issues has one).
+  Otherwise, restart the runner after it halts: remount `BackgroundToolsProvider`, or call `stop()` and
+  `start()` on a `BackgroundCallRunner`.
+- **A 401 on a checked token** (clock skew, a rotated key): the client refreshes its token, and the
+  runner sends the same request once more with the refreshed token, checking whom it names again. A
+  second 401 gives the call up in this tab: a result is not sent, the claim goes back, and another tab
+  may run it. A card's answer shows the error, and the person can answer again.
+- **The shared stream reopens only when the person changes**, not on a refresh of the same person.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s

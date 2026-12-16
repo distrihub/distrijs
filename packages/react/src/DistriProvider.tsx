@@ -138,11 +138,13 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
       return;
     }
     if (pushedToken.current === bgToken) return;
+    const before = pushedToken.current;
     pushedToken.current = bgToken;
     client.setTokens({ accessToken: bgToken ?? undefined });
-    // The shared live stream signed in with the previous token: reopen it as the new one
-    // (the hub also drops what the old stream still brings, and reopens on its own).
-    taskEventHubFor(client).reopen();
+    // Another person: the shared live stream signed in as the previous one, so reopen
+    // it now (the hub also drops what the old stream still brings). A refresh of the
+    // same person keeps it open.
+    if (bgToken && tokenIdentity(before) !== tokenIdentity(bgToken)) taskEventHubFor(client).reopen();
   }, [client, bgToken]);
   const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);

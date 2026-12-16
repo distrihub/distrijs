@@ -60,6 +60,8 @@ class FakeServer {
   sendMine = true
   /** The Authorization header of each request. */
   auth: string[] = []
+  /** Bearer tokens the server refuses with a 401 (a rotated key, clock skew). */
+  rejectTokens = new Set<string>()
 
   add(c: Partial<FakeCall> & { call_id: string; tool: string }): FakeCall {
     const call: FakeCall = { task_id: 'task-1', input: {}, status: 'pending', ...c }
@@ -81,7 +83,9 @@ class FakeServer {
     const method = (init?.method ?? 'GET').toUpperCase()
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     this.requests.push({ method, path: path + url.search, body, keepalive: init?.keepalive })
-    this.auth.push(new Headers(init?.headers).get('authorization') ?? '')
+    const bearer = new Headers(init?.headers).get('authorization') ?? ''
+    this.auth.push(bearer)
+    if (this.rejectTokens.has(bearer.replace(/^Bearer /, ''))) return this.json(401, { error: 'invalid token' })
     const now = Date.now()
 
     if (method === 'GET' && path === '/pending-calls') {
@@ -1155,6 +1159,82 @@ describe('BackgroundCallRunner', () => {
       expect(server.calls.get('q1')!.status).toBe('completed')
       expect(server.of('/pending-calls/q1/answer')).toHaveLength(1)
       await r.stop()
+    })
+
+    describe('a 401 on a checked token', () => {
+      const tok = (sub: string, n: string) => `h.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, '')}.s`
+
+      it('the result goes once more with the refreshed token: completed, one run', async () => {
+        const a = tok('person-1', 'a')
+        const b = tok('person-1', 'b')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => b, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { client: real, instanceId: 'tab-1' })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a) // the key rotated while the tool ran
+        gate.resolve('found')
+        await settle(20)
+        expect(call.status).toBe('completed')
+        expect(handler).toHaveBeenCalledTimes(1)
+        const sent = server.requests.map((q, i) => ({ path: q.path, auth: server.auth[i] })).filter((q) => q.path.endsWith('/complete'))
+        expect(sent.at(-1)).toEqual({ path: '/pending-calls/c1/complete', auth: `Bearer ${b}` })
+        expect(r.state.recent[0].outcome).toBe('completed')
+        await r.stop()
+      })
+
+      it('a second 401 with the refreshed token gives the call up here', async () => {
+        const a = tok('person-1', 'a')
+        const b = tok('person-1', 'b')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => b, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { client: real, instanceId: 'tab-1' })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a)
+        server.rejectTokens.add(b)
+        gate.resolve('found')
+        await settle(20)
+        expect(call.status).toBe('pending')
+        expect(r.state.running).toEqual([])
+        expect(r.state.recent[0].outcome).toBe('failed')
+        expect(handler).toHaveBeenCalledTimes(1)
+        await r.stop()
+      })
+
+      it('a claim refused with a 401 is asked once more with the refreshed token', async () => {
+        const a = tok('person-1', 'a')
+        const b = tok('person-1', 'b')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => b, retryAttempts: 0 })
+        server.rejectTokens.add(a)
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], { client: real, instanceId: 'tab-1' })
+        r.start()
+        await settle(20)
+        expect(call.status).toBe('completed')
+        expect(server.auth.filter((x) => x === `Bearer ${b}`).length).toBeGreaterThan(0)
+        await r.stop()
+      })
+
+      it("a card's answer refused with a 401, then a switch: no answer goes out as the next person", async () => {
+        const a = tok('person-1', 'a')
+        const next = tok('person-2', 'a')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => next, retryAttempts: 0 })
+        const call = server.add({ call_id: 'q1', tool: 'ask', waits_on_person: 'question' })
+        const { runner: r } = runner([{ name: 'ask', background: true, waitsOnPerson: 'question' }], { client: real })
+        r.start()
+        await settle()
+        expect(r.state.cards).toHaveLength(1)
+        server.rejectTokens.add(a)
+        await expect(r.answer('q1', { text: 'yes' } as never)).rejects.toThrow()
+        expect(server.auth).not.toContain(`Bearer ${next}`)
+        expect(call.status).toBe('pending')
+        await r.stop()
+      })
     })
 
     it('a card is not answered under the next person', async () => {

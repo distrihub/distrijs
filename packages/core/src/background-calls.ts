@@ -435,11 +435,14 @@ export async function completeBackgroundCall(
   const baseDelayMs = options.retry?.baseDelayMs ?? 1000;
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
+  let authRetried = false;
+  let sentAuth: RequestHeaders = {};
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (signal?.aborted) return 'lost';
     let response: Response;
     try {
       const auth = options.authorize ? await options.authorize() : {};
+      if (auth) sentAuth = auth;
       if (auth === null || signal?.aborted) return 'lost';
       response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
         method: 'POST',
@@ -457,6 +460,13 @@ export async function completeBackgroundCall(
     }
     if (response.ok) return 'completed';
     const payload = await readJson(response);
+    if (response.status === 401 && options.authorize && sentAuth.Authorization && !authRetried) {
+      // A checked token the server refused (skew, a rotated key): once more with the
+      // refreshed one (authorize checks it again); a second 401 ends the call.
+      authRetried = true;
+      attempt--;
+      continue;
+    }
     if (response.status === 404) return 'lost';
     if (response.status === 409) {
       const c = conflictOf(payload, options.instanceId);
@@ -777,6 +787,25 @@ export class BackgroundCallRunner {
     return this.checkToken(true);
   }
 
+  /**
+   * Sends one request with the checked headers. A 401 on a checked token (clock
+   * skew, a rotated key: the client refreshes on it but resends the header it was
+   * given) is tried once more with the refreshed token, its identity checked again;
+   * a second 401 is thrown. Null: someone else now, nothing sent.
+   */
+  private async withAuth<T>(send: (auth: RequestHeaders) => Promise<T>): Promise<T | null> {
+    const auth = await this.authorize();
+    if (!auth) return null;
+    try {
+      return await send(auth);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.statusCode === 401) || !auth.Authorization) throw e;
+      const fresh = await this.authorize();
+      if (!fresh) return null;
+      return await send(fresh);
+    }
+  }
+
   /** The same check with the token the client holds now (the page is going: no waiting). */
   private authorizeNow(): RequestHeaders | null {
     if (this.halted) return null;
@@ -909,9 +938,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return;
     let result: { calls: BackgroundCall[]; complete: boolean };
     try {
-      const auth = await this.authorize();
-      if (!auth) return;
-      result = await listBackgroundCalls(this.client, names, { headers: auth });
+      const listed = await this.withAuth((auth) => listBackgroundCalls(this.client, names, { headers: auth }));
+      if (!listed) return;
+      result = listed;
     } catch (e) {
       this.onError?.(e);
       return;
@@ -997,9 +1026,9 @@ export class BackgroundCallRunner {
     this.claiming.add(call.callId);
     let outcome: LeaseOutcome;
     try {
-      const auth = await this.authorize();
-      if (!auth) return;
-      outcome = await claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs, auth);
+      const claimed = await this.withAuth((auth) => claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs, auth));
+      if (!claimed) return;
+      outcome = claimed;
     } catch (e) {
       this.onError?.(e, call);
       return;
@@ -1128,9 +1157,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return false;
     let outcome: LeaseOutcome;
     try {
-      const auth = await this.authorize();
-      if (!auth) return false;
-      outcome = await claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth);
+      const claimed = await this.withAuth((auth) => claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth));
+      if (!claimed) return false;
+      outcome = claimed;
     } catch (e) {
       if (h.lost || this.held.get(h.call.callId) !== h) return false;
       this.onError?.(e, h.call);
@@ -1164,9 +1193,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return;
     let outcome: LeaseOutcome;
     try {
-      const auth = await this.authorize();
-      if (!auth) return;
-      outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth);
+      const renewed = await this.withAuth((auth) => renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth));
+      if (!renewed) return;
+      outcome = renewed;
     } catch (e) {
       // A network error: the lease may still run; the next renewal tries again.
       this.onError?.(e, h.call);
@@ -1273,10 +1302,13 @@ export class BackgroundCallRunner {
     const card = this.card(callId);
     return this.settleCard(card, async () => {
       try {
-        // Sent once, with exactly the token and workspace checked.
-        const auth = await this.authorize();
-        if (!auth) throw new ApiError('Signed out: this answer was not sent', 401);
-        await this.client.answerQuestion(callId, answer, { headers: auth });
+        // Sent with exactly the token and workspace checked (a 401 is not an answer
+        // taken: once more with the refreshed token, checked again).
+        const sent = await this.withAuth(async (auth) => {
+          await this.client.answerQuestion(callId, answer, { headers: auth });
+          return true;
+        });
+        if (!sent) throw new ApiError('Signed out: this answer was not sent', 401);
         return 'completed';
       } catch (e) {
         if (e instanceof ToolCallClosedError) return 'closed';
