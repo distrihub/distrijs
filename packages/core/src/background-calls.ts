@@ -130,14 +130,22 @@ export function tokenSubject(token: string | null | undefined): string | null {
   }
 }
 
-/** A short fingerprint of a token (FNV-1a), so a token with no readable subject still names one person. */
+/**
+ * A fingerprint of a token (two 32-bit lanes, 64 bits: cyrb53's mixing), so a
+ * token with no readable subject still names one person, and two such tokens
+ * all but never collide. Not reversible; the token itself is never kept.
+ */
 function tokenFingerprint(token: string): string {
-  let h = 0x811c9dc5;
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
   for (let i = 0; i < token.length; i++) {
-    h ^= token.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
+    const c = token.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
   }
-  return (h >>> 0).toString(16);
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
 /**
@@ -479,6 +487,12 @@ export interface BackgroundCallsState {
 /** A feed of events; `null` is a tick to re-read everything (a reconnect, a poll). */
 export interface BackgroundEventSource {
   subscribe(listener: (event: TaskEvent | null) => void): () => void;
+  /**
+   * The credential key ({@link backgroundCredentialKey}) the stream now open was
+   * opened with. When given, the runner takes nothing from an event unless it is
+   * the key the runner started with: a stream signed in as someone else.
+   */
+  streamKey?: () => string | undefined;
 }
 
 /** Where `pagehide` and `pageshow` are heard; `window` in a browser. */
@@ -591,7 +605,7 @@ export class BackgroundCallRunner {
   private started = false;
   private unsubscribe?: () => void;
   private pollTimer?: ReturnType<typeof setInterval>;
-  private ownStream?: { abort: AbortController; retry?: ReturnType<typeof setTimeout> };
+  private ownStream?: { abort: AbortController; retry?: ReturnType<typeof setTimeout>; key?: string };
   private listing?: Promise<void>;
   private listAgain = false;
   private snapshot: BackgroundCallsState = { running: [], cards: [], recent: [] };
@@ -791,6 +805,12 @@ export class BackgroundCallRunner {
     if (changed) this.emit();
   }
 
+  /** The key the stream this runner follows was opened with. */
+  private streamKey(): string | undefined {
+    if (this.events) return this.events.streamKey ? this.events.streamKey() : this.credentialKey;
+    return this.ownStream?.key;
+  }
+
   private onEvent(ev: TaskEvent | null): void {
     if (!this.started) return;
     if (ev === null) {
@@ -798,6 +818,9 @@ export class BackgroundCallRunner {
       return;
     }
     if (!ev.type.startsWith('client_tool.')) return;
+    // Only from a stream signed in as the person and workspace this runner serves: a
+    // stream opened before a switch carries the previous person's calls.
+    if (!this.guard() || this.streamKey() !== this.credentialKey) return;
     const fields = eventFields(ev);
     const callId = str(fields.call_id);
     if (!callId) return;
@@ -1154,7 +1177,7 @@ export class BackgroundCallRunner {
   private openOwnStream(backoffMs: number): void {
     if (!this.started) return;
     const abort = new AbortController();
-    this.ownStream = { abort };
+    this.ownStream = { abort, key: backgroundCredentialKey(this.client) };
     let opened = false;
     const again = () => {
       if (!this.started || abort.signal.aborted) return;

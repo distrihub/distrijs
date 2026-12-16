@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, ReactNode, useMemo, useCallback } from 'react';
 import { DistriClient, DistriClientConfig, tokenIdentity } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
-import { DefaultTaskApiProvider } from '@distri/state/react';
+import { DefaultTaskApiProvider, taskEventHubFor } from '@distri/state/react';
 import { BackgroundToolsProvider, type BackgroundClientTool } from './background/BackgroundToolsProvider';
 
 interface DistriContextValue {
@@ -140,6 +140,9 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
     if (pushedToken.current === bgToken) return;
     pushedToken.current = bgToken;
     client.setTokens({ accessToken: bgToken ?? undefined });
+    // The shared live stream signed in with the previous token: reopen it as the new one
+    // (the hub also drops what the old stream still brings, and reopens on its own).
+    taskEventHubFor(client).reopen();
   }, [client, bgToken]);
   const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);

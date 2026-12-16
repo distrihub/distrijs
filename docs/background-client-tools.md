@@ -71,6 +71,16 @@ const tools = [
   release and card answer (and the `keepalive` sends as the page goes), the runner compares the client's
   workspace and the token's subject (`backgroundCredentialKey`) with those it started with. If they
   differ, it sends nothing, not even a release (the leases run out instead), and forgets what it held.
+- **The live stream follows the person too.** `/v1/events` signs in once, when it opens. The shared
+  stream (`taskEventHubFor`, also the task hooks') reopens as the new person when the client's
+  credentials change: `DistriProvider` reopens it when it hands the client a new token, and the hub
+  itself reopens at the next subscribe or event that finds them changed. An event still arriving on the
+  old stream is dropped. The runner also makes no card or claim from an event unless the stream it came
+  on signed in as the person and workspace the runner serves (`streamKey`).
+- **A token with no readable subject that the client refreshes itself** (host mode, `onTokenRefresh`)
+  counts as a new person at each refresh: the runner stops sending, and nothing restarts it because
+  `config.accessToken` did not change. Serving then stops until the page reloads or the host passes the
+  new token. Give background tools a token with a `sub` (any JWT the cloud issues has one).
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s

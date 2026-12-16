@@ -4,6 +4,7 @@ import {
   BackgroundCallRunner,
   BACKGROUND_TOOL_FAILED,
   completeBackgroundCall,
+  tokenIdentity,
   backgroundCallFromWire,
   listBackgroundCalls,
   type BackgroundCallsState,
@@ -996,6 +997,47 @@ describe('BackgroundCallRunner', () => {
       await settle()
       expect(call.status).toBe('completed')
       await r.stop()
+    })
+
+    it("an event from a stream signed in as someone else makes no card or claim", async () => {
+      const real = new DistriClient({ baseUrl: BASE, accessToken: jwt('person-2'), workspaceId: 'ws-1', retryAttempts: 0 })
+      const feed = manualFeed()
+      let streamKey: string | undefined = 'ws-1|sub:person-1' // opened before the switch
+      const card = server.add({ call_id: 'c1', tool: 'approve', waits_on_person: 'approval', input: { secret: 'person-1' } })
+      const look = server.add({ call_id: 'c2', tool: 'lookup' })
+      server.calls.delete('c1')
+      server.calls.delete('c2') // the list (person-2's) has neither
+      const handler = vi.fn(() => 'x')
+      const { runner: r } = runner(
+        [
+          { name: 'approve', background: true, waitsOnPerson: 'approval' },
+          { name: 'lookup', background: true, handler },
+        ],
+        { client: real, events: { ...feed.source, streamKey: () => streamKey } },
+      )
+      r.start()
+      await settle()
+      feed.emit(waiting(card))
+      feed.emit(waiting(look))
+      await settle()
+      expect(r.state.cards).toEqual([])
+      expect(server.of('/pending-calls/c2/claim')).toHaveLength(0)
+      expect(handler).not.toHaveBeenCalled()
+      // The same events on a stream signed in as person-2 are taken.
+      streamKey = 'ws-1|sub:person-2'
+      feed.emit(waiting(card))
+      await settle()
+      expect(r.state.cards.map((c) => c.call.callId)).toEqual(['c1'])
+      await r.stop()
+    })
+
+    it('two tokens with no subject have different, 64-bit fingerprints', () => {
+      const a = tokenIdentity('opaque-one')
+      const b = tokenIdentity('opaque-two')
+      expect(a).toMatch(/^token:[0-9a-f]{16}$/)
+      expect(a).not.toBe(b)
+      expect(tokenIdentity('opaque-one')).toBe(a)
+      expect(a).not.toContain('opaque')
     })
 
     it('a card is not answered under the next person', async () => {

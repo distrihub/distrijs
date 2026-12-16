@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import React from 'react'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import type { BackgroundEventSource, DistriClient, TaskEvent } from '@distri/core'
-import { DistriProvider } from '../DistriProvider'
+import { DistriProvider, useDistri } from '../DistriProvider'
+import { taskEventHubFor } from '@distri/state/react'
 import { BackgroundToolsProvider, useBackgroundCalls, type BackgroundClientTool } from '../background/BackgroundToolsProvider'
 import { BackgroundCallCard, BackgroundCalls } from '../background/BackgroundCallCard'
 
@@ -353,6 +354,81 @@ describe('DistriProvider tools', () => {
     // under it (the coordinator's S1); its lease runs out instead.
     const oldInstance = claims[0].body.instance_id
     expect(seen.slice(before).filter((x) => x.req.endsWith('/release') && x.body?.instance_id === oldInstance)).toEqual([])
+  })
+
+  it("a person switch with a task hook mounted: the previous person's waiting call never shows", async () => {
+    // Each /v1/events open is a stream the test writes to, with the bearer it signed in with.
+    const streams: { auth: string; write: (text: string) => void }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const auth = new Headers(init?.headers).get('authorization') ?? ''
+      if (url.pathname === '/v1/events') {
+        let controller!: ReadableStreamDefaultController<Uint8Array>
+        const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+        init?.signal?.addEventListener('abort', () => {
+          try {
+            controller.close()
+          } catch {
+            // already closed
+          }
+        })
+        streams.push({ auth, write: (text) => controller.enqueue(new TextEncoder().encode(text)) })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname === '/v1/pending-calls') return new Response('[]', { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    const sse = (callId: string, secret: string) =>
+      `event: client_tool.waiting\ndata: ${JSON.stringify({ type: 'client_tool.waiting', task_id: 't', call_id: callId, tool: 'approve', input: { secret }, waits_on_person: 'approval', at: 1 })}\n\n`
+    // A listener that holds the shared stream across the switch (a task hook under the
+    // host's own TaskApiProvider, or any hook that does not remount).
+    let held: (() => void) | undefined
+    function TaskHook() {
+      const { client } = useDistri()
+      React.useEffect(() => {
+        if (client && !held) held = taskEventHubFor(client).subscribe(() => {})
+      }, [client])
+      return null
+    }
+    function Cards() {
+      const { cards } = useBackgroundCalls()
+      return <ul>{cards.map((c) => <li key={c.call.callId}>card {c.call.callId} {JSON.stringify(c.call.input)}</li>)}</ul>
+    }
+    const tools = [{ name: 'approve', background: true, waitsOnPerson: 'approval' as const }]
+    const alice = jwt('alice')
+    const bob = jwt('bob')
+    const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+    const app = (token: string) => (
+      <DistriProvider config={{ ...base, accessToken: token }} tools={tools}>
+        <TaskHook />
+        <Cards />
+      </DistriProvider>
+    )
+    const view = render(app(alice))
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].auth).toBe(`Bearer ${alice}`)
+    await act(async () => streams[0].write(sse('a1', 'alice-1')))
+    await waitFor(() => expect(screen.queryByText(/card a1/)).not.toBeNull())
+
+    view.rerender(app(bob))
+    await waitFor(() => expect(streams.some((x) => x.auth === `Bearer ${bob}`)).toBe(true))
+    expect(screen.queryByText(/card a1/)).toBeNull() // Alice's cards cleared
+    // Alice's stream, if anything still reads it, brings another of her calls.
+    await act(async () => {
+      try {
+        streams[0].write(sse('a2', 'alice-2'))
+      } catch {
+        // closed: nothing comes through
+      }
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(screen.queryByText(/alice/)).toBeNull()
+    // Bob's own stream works.
+    const bobs = streams.filter((x) => x.auth === `Bearer ${bob}`)
+    await act(async () => bobs[bobs.length - 1].write(sse('b1', 'bob-1')))
+    await waitFor(() => expect(screen.queryByText(/card b1/)).not.toBeNull())
+    expect(screen.queryByText(/alice/)).toBeNull()
+    held?.()
   })
 
   it('stops when the host sets authReady false while a handler runs', async () => {
