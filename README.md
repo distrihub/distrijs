@@ -26,18 +26,25 @@ Versions: `@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-na
 npm i @distri/react @distri/core
 ```
 
-Three pieces: a token for the browser, the provider, and the chat with your tools.
+Three pieces: a token for the signed-in user, the provider, and the chat with your tools.
 
-**1. A short-lived token, from your server.** Your server exchanges its `DISTRI_API_KEY` for a token the browser can hold; the key never reaches the page:
+**1. A token for each signed-in user, minted on your server.** For every user who signs in, your server exchanges its `DISTRI_API_KEY` for a token bound to that one user, and hands only that token to their browser. The key never reaches the page:
 
 ```ts
+// On your server, for the signed-in user (`user.id` is your own id for them).
 const r = await fetch('https://api.distri.dev/v1/token', {
   method: 'POST',
-  headers: { 'x-api-key': process.env.DISTRI_API_KEY!, 'content-type': 'application/json' },
-  body: JSON.stringify({ ttl: 3600 }),
+  headers: {
+    'x-api-key': process.env.DISTRI_API_KEY!,
+    'x-workspace-id': process.env.DISTRI_WORKSPACE_ID!, // only when the key is not tied to one workspace
+    'content-type': 'application/json',
+  },
+  body: JSON.stringify({ identifier_id: user.id }),
 });
-const { access_token } = await r.json();
+const { access_token, refresh_token } = await r.json();
 ```
+
+`identifier_id` makes it an end-user token (`scope=user`): the browser sees that user's threads, tasks and questions, and no one else's. Without it the server mints a workspace-member token for the whole workspace, and every visitor who got it would see, and answer, each other's tasks and questions: never send that one to a browser. The server sets the token's lifetime; keep `refresh_token` on your server.
 
 On Distri Cloud a public client id (`dpc_…`, from the Integrate page or `distri apply` on a blueprint with `[embed]`) can take the token's place: pass `clientId` instead of `accessToken`, and `DistriProvider` gets the token from the embed host.
 
@@ -62,7 +69,6 @@ const addToCart: DistriFnTool = {
   description: 'Add a product to the cart',
   type: 'function',
   parameters: { type: 'object', properties: { sku: { type: 'string' } }, required: ['sku'] },
-  autoExecute: true,
   handler: async ({ sku }) => {
     await cart.add(sku); // your code, in the user's browser
     return { ok: true, items: cart.count };
@@ -72,7 +78,7 @@ const addToCart: DistriFnTool = {
 <Chat agentId="shop_agent" threadId={threadId} externalTools={[addToCart]} />
 ```
 
-The agent lists `add_to_cart` under `[tools] external` in its markdown file. When it calls the tool, the handler runs in the page and the cart changes the way it does for a click. With `autoExecute: true` the tool runs without asking; leave it off for tools that change data, and the user confirms each call. `baseUrl` can be a self-hosted `distri-server` (`http://127.0.0.1:8081/v1`) instead of Distri Cloud. The snippets in this README typecheck against 0.6.0 (`tsc --strict`).
+The agent lists `add_to_cart` under `[tools] external` in its markdown file. When it calls the tool, the handler runs in the page and the cart changes the way it does for a click. Without `autoExecute` the user confirms each call, as here; set `autoExecute: true` only on tools that are safe to run without asking. `baseUrl` can be a self-hosted `distri-server` (`http://127.0.0.1:8081/v1`) instead of Distri Cloud. The snippets are fragments: each typechecks against 0.6.0 (`tsc --strict`) once the names it uses but does not define (`user`, `accessToken`, `workspaceId`, `threadId`, `cart`, `navigate`) are declared, with steps 2 and 3 in one file.
 
 A complete app with all three pieces, tested end to end in Chromium: [distri `samples/docs-agent`](https://github.com/distrihub/distri/tree/main/samples/docs-agent) (a React docs portal whose agent searches and opens its pages).
 
@@ -80,7 +86,7 @@ Without a bundler, one script tag loads the hosted embed: `<script src="https://
 
 ## Tasks and questions
 
-Since 0.6, `@distri/react` also shows an agent's longer work: tasks that run without the chat open, the questions they stop to ask the person, and live counts. Inside `DistriProvider` the hooks need no other setup; the server is Distri Cloud (`/v1/runs`, `/v1/questions`, `/v1/events`).
+Since 0.6, `@distri/react` also shows an agent's longer work: tasks that run without the chat open, the questions they stop to ask the person, and live counts. Inside `DistriProvider` the hooks need no other setup; the server is Distri Cloud, whose task API they call.
 
 The ready-made parts, styled from distri's theme tokens:
 
@@ -128,6 +134,7 @@ npm i @distri/react-native @distri/core
 ```
 
 ```tsx
+import { useMemo } from 'react';
 import { Text } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { Chat, DistriNativeProvider, useAgent } from '@distri/react-native';
@@ -139,9 +146,11 @@ function AgentChat() {
   return <Chat agent={agent} threadId="support-thread" />;
 }
 
-export function App() {
+export function App({ accessToken }: { accessToken: string }) {
+  // Memoized: the provider makes a new client whenever `config` changes.
+  const config = useMemo(() => ({ baseUrl: 'https://api.distri.dev/v1', accessToken, fetchImpl: expoFetch }), [accessToken]);
   return (
-    <DistriNativeProvider config={{ baseUrl: 'https://api.distri.dev/v1', accessToken, fetchImpl: expoFetch }}>
+    <DistriNativeProvider config={config}>
       <AgentChat />
     </DistriNativeProvider>
   );
@@ -152,7 +161,7 @@ Chat streams, so the fetch must return a readable body: Expo apps pass `expo/fet
 
 ## Upgrading
 
-`@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` move together and pin each other exactly: upgrade them in one step (`npm i @distri/react@0.6.0 @distri/core@0.6.0`). The full list is in [CHANGELOG.md](CHANGELOG.md).
+`@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` move together and pin each other exactly: upgrade every one of them your package.json lists to 0.6.0 in one step, e.g. `npm i @distri/react@0.6.0 @distri/core@0.6.0`, or `npm i @distri/react-native@0.6.0 @distri/core@0.6.0`. If you list `@distri/state` yourself (for `@distri/state/react`), add `@distri/state@0.6.0`, or you end up with two copies of it. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ### From 0.5 to 0.6
 
@@ -169,6 +178,7 @@ Nothing is renamed or removed; the task API above is new. Check these:
 Everything in "From 0.5 to 0.6", and:
 
 - 0.5 speaks A2A 1.0: it reads the agent card from `/.well-known/agent-card.json`, so it needs a server that serves it (Distri Cloud, or a `distri-server` built from distri `main` since distri#187, 2026-11-21). 0.4.x clients keep working against those servers: the server still serves the older card on `/.well-known/agent.json` with the fields 0.4.x reads (distri#190, distri-cloud#284).
+- `DistriClient.createBrowserSession()` and the `BrowserSession` type are removed (since 0.5, with the server's browser sessions).
 - `uuidv4` is deprecated: use `uuid` (the same function, which also works on plain-http origins). 0.6 still exports `uuidv4`; it goes in a later release.
 - `@distri/react-native` was 0.1.0 on npm; 0.5 is its chat SDK, on the same version as the other packages.
 
