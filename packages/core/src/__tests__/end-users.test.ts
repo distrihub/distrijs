@@ -28,7 +28,7 @@ const RECORD = {
   first_seen_at: '2026-09-02T00:00:00Z', last_seen_at: '2026-12-16T00:00:00Z',
   created_at: '2026-09-02T00:00:00Z', updated_at: '2026-12-16T00:00:00Z',
 }
-const COUNTS = { tasks: 14, threads: 9, files: 11, memory: 23, spend_30d_usd: 3.8 }
+const COUNTS = { tasks: 14, threads: 9, files: null as number | null, memory: 23, spend_30d_usd: 3.8 }
 
 beforeEach(() => {
   fetchMock = vi.fn()
@@ -49,6 +49,8 @@ describe('helpers', () => {
     expect(endUserPath({ externalId: 'u/1' })).toBe('/end-users/u%2F1')
     expect(endUserPath({ externalId: 'u1', provider: 'api' })).toBe('/end-users/u1')
     expect(endUserPath({ externalId: 'u1', provider: 'acme' }, '/export')).toBe('/end-users/u1/export?provider=acme')
+    expect(endUserPath({ externalId: '...' })).toBe('/end-users/...')
+    expect(() => endUserPath({ externalId: '..' })).toThrow(TypeError)
   })
   it('parses a user key, keeping colons in the external id', () => {
     expect(parseEndUserKey('user:api:u_8812')).toEqual({ provider: 'api', externalId: 'u_8812' })
@@ -59,11 +61,26 @@ describe('helpers', () => {
 
 describe('end-user calls', () => {
   it('lists with filters and keeps the cursor', async () => {
-    fetchMock.mockResolvedValueOnce(json({ items: [{ ...RECORD, counts: COUNTS }], next_cursor: 'next' }))
+    fetchMock.mockResolvedValueOnce(json({ items: [{ ...RECORD, counts: COUNTS }], next_cursor: 'next', total: 612 }))
     const page = await makeClient().listEndUsers({ account: 'school:42', limit: 50 })
     expect(lastCall().url).toBe(`${BASE_URL}/end-users?account=school%3A42&limit=50`)
     expect(page.items[0].counts.tasks).toBe(14)
     expect(page.next_cursor).toBe('next')
+    expect(page.total).toBe(612)
+  })
+
+  it('gets the facets', async () => {
+    fetchMock.mockResolvedValueOnce(json({ accounts: ['school:42'], groups: ['teacher'] }))
+    const f = await makeClient().getEndUserFacets()
+    expect(lastCall().url).toBe(`${BASE_URL}/end-users/facets`)
+    expect(f).toEqual({ accounts: ['school:42'], groups: ['teacher'] })
+  })
+
+  it('refuses . and .. as ids before any request', async () => {
+    await expect(makeClient().getEndUser({ externalId: '..' })).rejects.toThrow(TypeError)
+    await expect(makeClient().updateEndUser({ externalId: '.' }, { name: 'x' })).rejects.toThrow(TypeError)
+    await expect(makeClient().deleteEndUser({ externalId: '..' })).rejects.toThrow(TypeError)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('gets one record, with provider for embed users', async () => {
@@ -75,7 +92,7 @@ describe('end-user calls', () => {
 
   it('throws ApiError with the status on 404', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'not found' }, 404))
-    await expect(makeClient().getEndUser({ externalId: 'gone' })).rejects.toMatchObject({ status: 404 })
+    await expect(makeClient().getEndUser({ externalId: 'gone' })).rejects.toMatchObject({ statusCode: 404 })
   })
 
   it('creates once, and surfaces 409', async () => {
@@ -87,7 +104,7 @@ describe('end-user calls', () => {
     expect(JSON.parse(String(init.body))).toEqual({ external_id: 'u_8812', name: 'Ms Rao', groups: ['teacher'] })
 
     fetchMock.mockResolvedValueOnce(json({ error: 'exists' }, 409))
-    await expect(makeClient().createEndUser({ external_id: 'u_8812' })).rejects.toMatchObject({ status: 409 })
+    await expect(makeClient().createEndUser({ external_id: 'u_8812' })).rejects.toMatchObject({ statusCode: 409 })
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
@@ -118,7 +135,7 @@ describe('end-user calls', () => {
 
 describe('issueToken record fields', () => {
   it('sends name, account, groups, notes and metadata only when set', async () => {
-    fetchMock.mockResolvedValue(json({ access_token: 'a', refresh_token: 'r', expires_at: 1 }))
+    fetchMock.mockImplementation(async () => json({ access_token: 'a', refresh_token: 'r', expires_at: 1 }))
     await makeClient().issueToken({
       scope: 'user', identifier_id: 'u_8812', name: 'Ms Rao', account: 'school:42',
       groups: ['teacher'], notes: 'trial', metadata: { grade: 5 },

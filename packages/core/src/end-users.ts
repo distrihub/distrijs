@@ -61,6 +61,8 @@ export interface EndUserCap {
 /** `GET /v1/end-users/{external_id}`: the record, its counts, cap and sign-ins. */
 export interface EndUserDetail extends EndUserWithCounts {
   cap: EndUserCap | null;
+  /** `counts.files` covers this many of the latest tasks. */
+  files_window_tasks?: number;
   /** Per-person sign-ins (lane 4); absent until the server files them. */
   sign_ins?: unknown[];
 }
@@ -68,6 +70,8 @@ export interface EndUserDetail extends EndUserWithCounts {
 export interface EndUserPage {
   items: EndUserWithCounts[];
   next_cursor: string | null;
+  /** Records matching the filters across every page (the cursor does not change it). */
+  total: number;
 }
 
 /** `GET /v1/end-users/facets`: distinct accounts and groups of live records (at most 200 each). */
@@ -149,8 +153,14 @@ export function endUserListQueryString(query: EndUserListQuery = {}): string {
   return sp.toString();
 }
 
-/** `/end-users/{external_id}[suffix]?provider=` for one record. */
+/**
+ * `/end-users/{external_id}[suffix]?provider=` for one record. An id of `.` or `..` is refused: encoding
+ * leaves dots alone, and a URL parser would resolve it to another route.
+ */
 export function endUserPath(ref: EndUserRef, suffix = ''): string {
+  if (ref.externalId === '.' || ref.externalId === '..') {
+    throw new TypeError(`"${ref.externalId}" cannot be used as an end user's id in a URL`);
+  }
   const base = `/end-users/${encodeURIComponent(ref.externalId)}${suffix}`;
   return ref.provider && ref.provider !== 'api' ? `${base}?provider=${encodeURIComponent(ref.provider)}` : base;
 }

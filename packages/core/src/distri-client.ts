@@ -7,6 +7,7 @@ import {
   type EndUserDetail,
   type EndUserExportJob,
   type EndUserExportStatus,
+  type EndUserFacets,
   type EndUserListQuery,
   type EndUserPage,
   type EndUserPatch,
@@ -2545,7 +2546,14 @@ export class DistriClient {
   async listEndUsers(query: EndUserListQuery = {}): Promise<EndUserPage> {
     const qs = endUserListQueryString(query);
     const payload = (await this.getJson(qs ? `/end-users?${qs}` : '/end-users', 'list end users')) as Partial<EndUserPage> | undefined;
-    return { items: payload?.items ?? [], next_cursor: payload?.next_cursor ?? null };
+    const items = payload?.items ?? [];
+    return { items, next_cursor: payload?.next_cursor ?? null, total: typeof payload?.total === 'number' ? payload.total : items.length };
+  }
+
+  /** `GET /v1/end-users/facets`: the distinct accounts and groups of live records (at most 200 each), for filters. */
+  async getEndUserFacets(): Promise<EndUserFacets> {
+    const payload = (await this.getJson('/end-users/facets', 'fetch end-user facets')) as Partial<EndUserFacets> | undefined;
+    return { accounts: payload?.accounts ?? [], groups: payload?.groups ?? [] };
   }
 
   /** `GET /v1/end-users/{external_id}`: the record, counts and cap. @throws ApiError 404 when missing or deleted. */
