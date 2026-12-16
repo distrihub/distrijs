@@ -9,8 +9,15 @@ export type TaskLiveMode = 'connecting' | 'live' | 'polling';
 type Listener = (event: TaskEvent | null) => void;
 
 export interface TaskLiveOptions {
-  /** Poll interval while the stream is down (ms, default 10 000). */
+  /** Poll interval while the stream is down and the page is visible (ms, default 10 000). */
   pollMs?: number;
+  /**
+   * Poll interval while the stream is down and the page is hidden (ms, default
+   * 60 000; 0 stops polling while hidden). When the page shows again the hub
+   * ticks once to catch up, if a visible interval has passed, and polls every
+   * `pollMs` again.
+   */
+  hiddenPollMs?: number;
   /** Wait before reopening the stream after it failed (ms, default 30 000). */
   retryMs?: number;
   /** Longest a burst of events holds a refetch back (ms, default 1 500): the debounce fires by then. */
@@ -23,7 +30,9 @@ export interface TaskLiveOptions {
  * One `/v1/events` stream per task API, shared by every hook on the page and
  * closed when the last one unmounts. When the stream cannot be opened (or
  * drops with an error) the hub polls: each listener gets a `null` tick
- * every `pollMs`, and the stream is retried every `retryMs`.
+ * every `pollMs`, and the stream is retried every `retryMs`. While the page
+ * is hidden it polls every `hiddenPollMs` instead (60 s, or not at all), and
+ * catches up with one tick when the page shows again.
  *
  * A stream signs in once, when it opens. When the API's credentials change in
  * place (`setTokens` with another person, another workspace), the hub drops
@@ -35,6 +44,10 @@ export class TaskEventHub {
   private modeListeners = new Set<(mode: TaskLiveMode) => void>();
   private abort?: AbortController;
   private pollTimer?: ReturnType<typeof setInterval>;
+  /** Polling (the stream is down), whether or not a timer runs now (none while hidden with `hiddenPollMs` 0). */
+  private polling = false;
+  /** When the last polling tick (or the start of polling) was. */
+  private lastTickAt = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
   /** Wait before reopening a stream the server closed; doubles while it keeps closing. */
   private reopenMs = 1000;
@@ -48,7 +61,7 @@ export class TaskEventHub {
 
   constructor(
     private readonly api: TaskApi,
-    private readonly options: Required<Pick<TaskLiveOptions, 'pollMs' | 'retryMs'>>,
+    private readonly options: Required<Pick<TaskLiveOptions, 'pollMs' | 'retryMs'>> & Pick<TaskLiveOptions, 'hiddenPollMs'>,
   ) {}
 
   /**
@@ -133,7 +146,7 @@ export class TaskEventHub {
     this.openKey = undefined;
     let key: string | undefined;
     let openedAt = 0;
-    if (!this.pollTimer) this.setMode('connecting');
+    if (!this.polling) this.setMode('connecting');
     this.signIn()
       .then((signIn) => {
         if (abort.signal.aborted) return;
@@ -160,7 +173,7 @@ export class TaskEventHub {
             onOpen: () => {
               if (abort.signal.aborted) return;
               openedAt = Date.now();
-              const wasPolling = !!this.pollTimer;
+              const wasPolling = this.polling;
               this.stopPolling();
               this.setMode('live');
               // Catch up on what changed while the stream was down.
@@ -222,14 +235,49 @@ export class TaskEventHub {
 
   private startPolling() {
     this.setMode('polling');
-    if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => this.emit(null), this.options.pollMs);
+    if (this.polling) return;
+    this.polling = true;
+    this.lastTickAt = Date.now();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
+    this.schedulePoll();
   }
 
   private stopPolling() {
+    this.polling = false;
+    this.clearPollTimer();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+  }
+
+  private clearPollTimer() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = undefined;
   }
+
+  /** The poll interval for the page as it is now (0: none). */
+  private pollEvery(): number {
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    return hidden ? (this.options.hiddenPollMs ?? 60_000) : this.options.pollMs;
+  }
+
+  private schedulePoll() {
+    this.clearPollTimer();
+    const every = this.pollEvery();
+    if (every <= 0) return;
+    this.pollTimer = setInterval(() => this.tick(), every);
+  }
+
+  private tick() {
+    this.lastTickAt = Date.now();
+    this.emit(null);
+  }
+
+  /** Hidden: poll every `hiddenPollMs` (or not at all). Shown: catch up once if due, then every `pollMs`. */
+  private onVisibility = () => {
+    if (!this.polling) return;
+    const shown = document.visibilityState !== 'hidden';
+    if (shown && Date.now() - this.lastTickAt >= this.options.pollMs) this.tick();
+    this.schedulePoll();
+  };
 
   private clearTimers() {
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -260,7 +308,11 @@ export function taskEventHubFor(api: TaskApi, options: TaskLiveOptions = {}): Ta
 function hubFor(api: TaskApi, options: TaskLiveOptions): TaskEventHub {
   let hub = hubs.get(api);
   if (!hub) {
-    hub = new TaskEventHub(api, { pollMs: options.pollMs ?? 10_000, retryMs: options.retryMs ?? 30_000 });
+    hub = new TaskEventHub(api, {
+      pollMs: options.pollMs ?? 10_000,
+      hiddenPollMs: options.hiddenPollMs ?? 60_000,
+      retryMs: options.retryMs ?? 30_000,
+    });
     hubs.set(api, hub);
   }
   return hub;
