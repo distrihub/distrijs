@@ -30,30 +30,19 @@ function App() {
 
 ## Auth Tokens
 
-For cloud auth, pass both access and refresh tokens to the provider. The client will
-auto-refresh when the access token expires and call `onTokenRefresh` so you can persist
-the updated tokens.
+Your server mints a token for each signed-in user (`POST /v1/token` with its API key, `X-Workspace-Id` and `identifier_id`; see the [root README](../../README.md#use-it-in-react)) and gives the browser only the `access_token`. When it expires, the client calls `onTokenRefresh` (`() => Promise<string | null>`) and uses the token it returns; the refresh token stays on your server.
 
 ```tsx
-import React from 'react';
-import { DistriProvider } from '@distri/react';
+import { Chat, DistriProvider } from '@distri/react';
 
-const accessToken = '<access-token>';
-const refreshToken = '<refresh-token>';
+// Your endpoint mints a new token for the signed-in user (or refreshes with the refresh token it kept).
+const onTokenRefresh = (): Promise<string | null> =>
+  fetch('/api/distri-token').then((r) => (r.ok ? r.json() : null)).then((j) => j?.access_token ?? null);
 
-export function App() {
+export function App({ accessToken }: { accessToken: string }) {
   return (
-    <DistriProvider
-      config={{
-        baseUrl: 'http://localhost:8080/v1',
-        accessToken,
-        refreshToken,
-        onTokenRefresh: ({ accessToken, refreshToken }) => {
-          // Persist refreshed tokens here (localStorage, cookies, etc.)
-        },
-      }}
-    >
-      {/* ... */}
+    <DistriProvider config={{ baseUrl: 'https://api.distri.dev/v1', accessToken, onTokenRefresh }}>
+      <Chat agentId="support" />
     </DistriProvider>
   );
 }

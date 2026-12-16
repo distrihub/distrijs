@@ -36,7 +36,7 @@ const r = await fetch('https://api.distri.dev/v1/token', {
   method: 'POST',
   headers: {
     'x-api-key': process.env.DISTRI_API_KEY!,
-    'x-workspace-id': process.env.DISTRI_WORKSPACE_ID!, // only when the key is not tied to one workspace
+    'x-workspace-id': process.env.DISTRI_WORKSPACE_ID!, // required: the workspace the user's token acts in
     'content-type': 'application/json',
   },
   body: JSON.stringify({ identifier_id: user.id }),
@@ -44,17 +44,21 @@ const r = await fetch('https://api.distri.dev/v1/token', {
 const { access_token, refresh_token } = await r.json();
 ```
 
-`identifier_id` makes it an end-user token (`scope=user`): the browser sees that user's threads, tasks and questions, and no one else's. Without it the server mints a workspace-member token for the whole workspace, and every visitor who got it would see, and answer, each other's tasks and questions: never send that one to a browser. The server sets the token's lifetime; keep `refresh_token` on your server.
+`identifier_id` makes it an end-user token (`scope=user`): the browser sees that user's threads, tasks and questions, and no one else's. Without it the server mints a workspace-member token for the whole workspace, and every visitor who got it would see, and answer, each other's tasks and questions: never send that one to a browser. An API key is not tied to a workspace, so `x-workspace-id` names the one the token acts in; without it the server answers 400. The token lasts 60 minutes by default; keep `refresh_token` on your server.
 
 On Distri Cloud a public client id (`dpc_…`, from the Integrate page or `distri apply` on a blueprint with `[embed]`) can take the token's place: pass `clientId` instead of `accessToken`, and `DistriProvider` gets the token from the embed host.
 
-**2. The provider and the styles.**
+**2. The provider and the styles.** When the token expires, the client calls `onTokenRefresh` for a new one: point it at an endpoint of yours that mints again for the signed-in user (or refreshes with the `refresh_token` it kept) and returns the new `access_token`.
 
 ```tsx
 import { DistriProvider, Chat } from '@distri/react';
 import '@distri/react/globals.css';
 
-<DistriProvider config={{ baseUrl: 'https://api.distri.dev/v1', accessToken, workspaceId, authReady: true }}>
+// Your endpoint runs step 1 again for the signed-in user.
+const onTokenRefresh = (): Promise<string | null> =>
+  fetch('/api/distri-token').then((r) => (r.ok ? r.json() : null)).then((j) => j?.access_token ?? null);
+
+<DistriProvider config={{ baseUrl: 'https://api.distri.dev/v1', accessToken, workspaceId, authReady: true, onTokenRefresh }}>
   …
 </DistriProvider>
 ```
