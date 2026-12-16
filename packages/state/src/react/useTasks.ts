@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   NewTask,
+  TaskEvent,
   Question,
   QuestionAnswer,
   TaskCounts,
@@ -8,11 +9,15 @@ import type {
   TaskDetail,
   TaskKind,
   TaskListQuery,
+  TaskRetryOptions,
+  TaskRetryResult,
   TaskRow,
+  TaskThread,
+  TaskThreadQuery,
 } from '@distri/core';
-import { ToolCallClosedError } from '@distri/core';
+import { TaskRetryConflictError, ToolCallClosedError, uuid } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
-import { useTaskLive, type TaskLiveMode, type TaskLiveOptions } from './taskEvents';
+import { useTaskLive, type TaskLiveMode, type TaskLiveOptions, type TaskLiveVerdict } from './taskEvents';
 
 interface Loadable {
   loading: boolean;
@@ -22,6 +27,60 @@ interface Loadable {
 
 function toError(e: unknown, fallback: string): Error {
   return e instanceof Error ? e : new Error(fallback);
+}
+
+const ENDED_WORDS = new Set(['done', 'failed', 'canceled', 'no_reply']);
+
+/**
+ * Whether an off-page event's state can match a state filter. `task.changed`
+ * carries the run's state, never `no_reply` (a task that ends with no reply
+ * says `done` or `failed`), so a `no_reply` filter takes those too. An event
+ * with no state may match anything.
+ */
+function stateMatches(state: string | undefined, filter: readonly string[]): boolean {
+  if (!state || filter.length === 0) return true;
+  if (filter.includes(state)) return true;
+  return filter.includes('no_reply') && (state === 'done' || state === 'failed');
+}
+
+/**
+ * The live rule of a page (`useTaskThreads`, `useTaskPage`):
+ * - an event of a thread or task on the page, a new task or question
+ *   anywhere, or an event with no thread (a server before the Tasks
+ *   redesign): refetch (debounced);
+ * - a `task.changed` off the page that can bring a row onto it: page 1
+ *   (offset 0) whose filter its state can match and whose order puts it
+ *   there (`activity`: any change; `ended_at`: an end; `created`: only through
+ *   a state filter it now matches): refetch at most once per `slowMs`;
+ * - any other event off the page (a later page, a state the filter excludes):
+ *   ignore.
+ */
+function pageVerdict(
+  ev: TaskEvent,
+  shown: { threads: Set<string>; tasks: Set<string> },
+  page: { offset: number; order: string; states: readonly string[] },
+): TaskLiveVerdict {
+  if (!ev.type.startsWith('task.') && !ev.type.startsWith('question.')) return false;
+  if (ev.type === 'task.created' || ev.type === 'question.opened') return true;
+  if (!ev.threadId) return true;
+  if (
+    shown.threads.has(ev.threadId) ||
+    (!!ev.taskId && shown.tasks.has(ev.taskId)) ||
+    (!!ev.parentTaskId && shown.tasks.has(ev.parentTaskId))
+  ) {
+    return true;
+  }
+  if (ev.type !== 'task.changed' || page.offset > 0) return false;
+  if (!stateMatches(ev.state, page.states)) return false;
+  if (page.order === 'activity') return 'slow';
+  if (page.order === 'ended_at') return !ev.state || ENDED_WORDS.has(ev.state) ? 'slow' : false;
+  // created: a change does not move a task; it joins page 1 only through a state filter it now matches.
+  return page.states.length > 0 ? 'slow' : false;
+}
+
+/** A call the hooks need that this TaskApi does not have (a TaskApi written before the Tasks redesign). */
+function missing(name: string): Error {
+  return new Error(`This task API has no ${name}: it needs @distri/core with the Tasks redesign`);
 }
 
 /**
@@ -111,11 +170,130 @@ export function useTasks(query: TaskListQuery = {}, options: UseTasksOptions = {
   return { tasks: data, loading, error, refetch, live };
 }
 
+// ----- useTaskPage -----
+
+export interface UseTaskPageResult extends UseTasksResult {
+  /** How many match the query (every page). */
+  total: number;
+  hasMore: boolean;
+}
+
+/**
+ * One page of the caller's tasks with the total (`GET /v1/tasks?with_total=1`),
+ * live: the Tasks redesign's list. Takes every filter of {@link TaskListQuery}
+ * (order, search, since/until, states, tags, …). It always asks for
+ * `no_reply`, so a task that ended with its question unanswered shows as
+ * `no_reply`, and a state this client does not know shows as `unknown`.
+ * Needs a TaskApi with `listTaskPage`.
+ */
+export function useTaskPage(query: TaskListQuery = {}, options: UseTasksOptions = {}): UseTaskPageResult {
+  const { enabled = true } = options;
+  const q = useMemo<TaskListQuery>(
+    () => ({ rootsOnly: query.parentTaskId || query.threadId ? undefined : true, ...query, withNoReply: true }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [JSON.stringify(query)],
+  );
+  const { data, loading, error, refetch } = useLoad<{ rows: TaskRow[]; total: number; hasMore: boolean }>(
+    enabled
+      ? (api) => (api.listTaskPage ? api.listTaskPage(q) : Promise.reject(missing('listTaskPage')))
+      : null,
+    `page:${JSON.stringify(q)}`,
+    { rows: [], total: 0, hasMore: false },
+  );
+  const shown = useRef({ threads: new Set<string>(), tasks: new Set<string>() });
+  shown.current = { threads: new Set(data.rows.map((t) => t.threadId)), tasks: new Set(data.rows.map((t) => t.id)) };
+  const page = {
+    offset: q.offset ?? 0,
+    order: q.order ?? 'activity',
+    states: [...(q.state ? [q.state] : []), ...(q.states ?? [])],
+  };
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const live = useTaskLive(() => void refetch(), {
+    ...options,
+    enabled,
+    filter: (ev) => pageVerdict(ev, shown.current, pageRef.current),
+  });
+  return { tasks: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
+}
+
+// ----- useTaskThreads -----
+
+export interface UseTaskThreadsResult extends Loadable {
+  /** The page's conversations, each with its root tasks rolled up. */
+  threads: TaskThread[];
+  total: number;
+  hasMore: boolean;
+  live: TaskLiveMode;
+}
+
+/**
+ * The caller's own conversations (`GET /v1/task-threads`; phase 1 is Mine
+ * only, from the token), paged by thread, live. Filters: `status` (`open` /
+ * `ended`), `tags`, `kind`, `agentId`, `search` (titles), `order`
+ * (`activity` / `ended_at`), `limit` / `offset`. `no_reply` is its own
+ * state; a state this client does not know is `unknown`. Needs a TaskApi with
+ * `listTaskThreads`. Live: it refetches on an event of a thread on the page
+ * (events carry `thread_id`) and on a new task or question anywhere; a
+ * change off the page that can bring a thread onto it (page 1, a state the
+ * filter takes) refetches at most once per `slowMs` (3 s).
+ */
+export function useTaskThreads(query: TaskThreadQuery = {}, options: UseTasksOptions = {}): UseTaskThreadsResult {
+  const { enabled = true } = options;
+  const key = JSON.stringify(query);
+  const q = useMemo<TaskThreadQuery>(
+    () => query,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key],
+  );
+  const { data, loading, error, refetch } = useLoad<{ rows: TaskThread[]; total: number; hasMore: boolean }>(
+    enabled
+      ? (api) => (api.listTaskThreads ? api.listTaskThreads(q) : Promise.reject(missing('listTaskThreads')))
+      : null,
+    `threads:${key}`,
+    { rows: [], total: 0, hasMore: false },
+  );
+  const shown = useRef({ threads: new Set<string>(), tasks: new Set<string>() });
+  shown.current = {
+    threads: new Set(data.rows.map((t) => t.threadId)),
+    tasks: new Set(data.rows.flatMap((t) => t.tasks.map((x) => x.id))),
+  };
+  // A thread's status filter as states: `ended` holds threads whose tasks all ended, `open` the others.
+  const page = {
+    offset: q.offset ?? 0,
+    order: q.order ?? 'activity',
+    states: q.status === 'ended' ? [...ENDED_WORDS] : q.status === 'open' ? ['queued', 'working', 'needs_input'] : [],
+  };
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const live = useTaskLive(() => void refetch(), {
+    ...options,
+    enabled,
+    filter: (ev) => pageVerdict(ev, shown.current, pageRef.current),
+  });
+  return { threads: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
+}
+
 // ----- useTask -----
+
+export interface UseTaskOptions extends TaskLiveOptions {
+  /**
+   * Read `no_reply` as its own state (`with_no_reply=1`) and states strictly
+   * (an unknown word is `unknown`). Default false, as in 0.6.0-rc.
+   */
+  withNoReply?: boolean;
+}
 
 export interface UseTaskResult extends Loadable {
   task: TaskDetail | null;
   live: TaskLiveMode;
+  /**
+   * Start this task again (`POST /v1/tasks/{id}/retry`) and return the new
+   * task. A second call for the same task (a double tap, a remount of the
+   * same hook) sends the same `clientRef`, so it never starts two. Needs a
+   * TaskApi with `retryTask`.
+   */
+  retry: () => Promise<TaskRetryResult>;
   /** Answer this task's (or a smaller task's) question; refetches after. */
   answer: (callId: string, answer: QuestionAnswer) => Promise<void>;
   /** Stop the task and the smaller tasks under it; refetches after. */
@@ -125,10 +303,11 @@ export interface UseTaskResult extends Loadable {
 const FILE_LINK_REFRESH_MS = 10 * 60_000;
 
 /** One task with its smaller tasks, live. `null` id loads nothing. */
-export function useTask(taskId: string | null | undefined, options: TaskLiveOptions = {}): UseTaskResult {
+export function useTask(taskId: string | null | undefined, options: UseTaskOptions = {}): UseTaskResult {
+  const withNoReply = !!options.withNoReply;
   const { data, setData, loading, error, refetch, api } = useLoad<TaskDetail | null>(
-    taskId ? (a) => a.getTaskDetail(taskId) : null,
-    taskId ?? '',
+    taskId ? (a) => (withNoReply ? a.getTaskDetail(taskId, { withNoReply }) : a.getTaskDetail(taskId)) : null,
+    `${taskId ?? ''}:${withNoReply}`,
     null,
     // A new id starts empty, not with the previous task.
     { resetOnKey: true },
@@ -170,7 +349,79 @@ export function useTask(taskId: string | null | undefined, options: TaskLiveOpti
     await api.cancelTaskById(taskId);
     await refetch();
   }, [api, taskId, refetch]);
-  return { task: data, loading, error, refetch, live, answer, cancel };
+  const { retry: retryById } = useRetryTask();
+  const retry = useCallback(async () => {
+    if (!taskId) throw new Error('No task to retry');
+    return retryById(taskId);
+  }, [taskId, retryById]);
+  return { task: data, loading, error, refetch, live, answer, cancel, retry };
+}
+
+// ----- useRetryTask -----
+
+export interface UseRetryTaskResult {
+  /**
+   * Start a failed, canceled or no-reply task again. One `clientRef` per task
+   * for the hook's life: calling again for the same task (a double tap)
+   * shares the call in flight, or answers with the task it already started.
+   * An explicit `clientRef` that differs is its own request. The memory is
+   * this hook's: two hooks retrying the same task send two `clientRef`s.
+   */
+  retry: (taskId: string, options?: TaskRetryOptions) => Promise<TaskRetryResult>;
+  retrying: boolean;
+  error: Error | null;
+}
+
+/** Retry from anywhere (a list row, a thread): `POST /v1/tasks/{id}/retry`. */
+export function useRetryTask(): UseRetryTaskResult {
+  const api = useTaskApi();
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  /** The hook's own clientRef per task. */
+  const refs = useRef(new Map<string, string>());
+  /** By task and clientRef. */
+  const inFlight = useRef(new Map<string, Promise<TaskRetryResult>>());
+  const done = useRef(new Map<string, TaskRetryResult>());
+
+  const retry = useCallback(
+    (taskId: string, options: TaskRetryOptions = {}): Promise<TaskRetryResult> => {
+      let clientRef = options.clientRef;
+      if (!clientRef) {
+        clientRef = refs.current.get(taskId) ?? uuid();
+        refs.current.set(taskId, clientRef);
+      }
+      const key = `${taskId}\u0000${clientRef}`;
+      const pending = inFlight.current.get(key);
+      if (pending) return pending;
+      if (!api) return Promise.reject(new Error('Distri client not ready'));
+      if (!api.retryTask) return Promise.reject(missing('retryTask'));
+      setRetrying(true);
+      setError(null);
+      const call = api
+        .retryTask(taskId, { clientRef })
+        .then((result) => {
+          done.current.set(key, result);
+          return result;
+        })
+        .catch((e: unknown) => {
+          // Two taps of one retry sent at nearly the same moment can get a 409
+          // for the second: keep the first answer (contract v2).
+          const first = done.current.get(key);
+          if (e instanceof TaskRetryConflictError && first) return { ...first, existing: true };
+          const err = toError(e, 'Failed to retry the task');
+          setError(err);
+          throw err;
+        })
+        .finally(() => {
+          inFlight.current.delete(key);
+          setRetrying(inFlight.current.size > 0);
+        });
+      inFlight.current.set(key, call);
+      return call;
+    },
+    [api],
+  );
+  return { retry, retrying, error };
 }
 
 // ----- useCreateTasks -----
@@ -225,7 +476,7 @@ export function useCreateTasks(): UseCreateTasksResult {
 
 // ----- useTaskCounts -----
 
-const ZERO_COUNTS: TaskCounts = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0 };
+const ZERO_COUNTS: TaskCounts = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0, noReply: 0 };
 
 export interface UseTaskCountsResult extends Loadable {
   counts: TaskCounts;
@@ -236,12 +487,20 @@ export interface UseTaskCountsResult extends Loadable {
 
 /** The caller's tasks by state, live (`GET /v1/runs/counts`). */
 export function useTaskCounts(options: UseTasksOptions & TaskCountsQuery = {}): UseTaskCountsResult {
-  const { enabled = true, startedOnly = false, startedBy } = options;
+  const { enabled = true, startedOnly = false, startedBy, kind, withNoReply = false } = options;
+  const tags = (options.tags ?? []).join(',');
   const { data, loading, error, refetch } = useLoad<TaskCounts>(
     enabled
-      ? (api) => api.getTaskCounts({ ...(startedOnly ? { startedOnly } : {}), ...(startedBy ? { startedBy } : {}) })
+      ? (api) =>
+          api.getTaskCounts({
+            ...(startedOnly ? { startedOnly } : {}),
+            ...(startedBy ? { startedBy } : {}),
+            ...(kind ? { kind } : {}),
+            ...(tags ? { tags: tags.split(',') } : {}),
+            ...(withNoReply ? { withNoReply } : {}),
+          })
       : null,
-    `counts:${startedOnly}:${startedBy ?? ''}`,
+    `counts:${startedOnly}:${startedBy ?? ''}:${kind ?? ''}:${tags}:${withNoReply}`,
     ZERO_COUNTS,
   );
   const live = useTaskLive(() => void refetch(), { ...options, enabled });

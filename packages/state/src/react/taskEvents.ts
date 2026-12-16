@@ -13,6 +13,10 @@ export interface TaskLiveOptions {
   pollMs?: number;
   /** Wait before reopening the stream after it failed (ms, default 30 000). */
   retryMs?: number;
+  /** Longest a burst of events holds a refetch back (ms, default 1 500): the debounce fires by then. */
+  maxWaitMs?: number;
+  /** At most one refetch per this many ms for the events a filter marks `'slow'` (ms, default 3 000). */
+  slowMs?: number;
 }
 
 /**
@@ -35,7 +39,7 @@ export class TaskEventHub {
 
   constructor(
     private readonly api: TaskApi,
-    private readonly options: Required<TaskLiveOptions>,
+    private readonly options: Required<Pick<TaskLiveOptions, 'pollMs' | 'retryMs'>>,
   ) {}
 
   subscribe(listener: Listener): () => void {
@@ -156,15 +160,24 @@ function hubFor(api: TaskApi, options: TaskLiveOptions): TaskEventHub {
 }
 
 /**
- * Calls `onChange` (debounced) on every live event that `filter` accepts,
- * and on every polling tick. Returns the live mode.
+ * What a filter says of an event: `true` refetch (debounced), `false` ignore,
+ * `'slow'` refetch at most once per `slowMs` (an event that may bring a row
+ * onto a page, from off it: worth a refetch, but not one per event).
+ */
+export type TaskLiveVerdict = boolean | 'slow';
+
+/**
+ * Calls `onChange` on every live event that `filter` accepts, and on every
+ * polling tick: debounced (`debounceMs`, at most `maxWaitMs` in a burst), and
+ * at most once per `slowMs` for the events the filter marks `'slow'`.
+ * Returns the live mode.
  */
 export function useTaskLive(
   onChange: () => void,
-  options: TaskLiveOptions & { enabled?: boolean; filter?: (event: TaskEvent) => boolean; debounceMs?: number } = {},
+  options: TaskLiveOptions & { enabled?: boolean; filter?: (event: TaskEvent) => TaskLiveVerdict; debounceMs?: number } = {},
 ): TaskLiveMode {
   const api = useTaskApi();
-  const { enabled = true, debounceMs = 250 } = options;
+  const { enabled = true, debounceMs = 250, maxWaitMs = 1500, slowMs = 3000 } = options;
   const [mode, setMode] = useState<TaskLiveMode>('connecting');
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -175,20 +188,42 @@ export function useTaskLive(
     if (!api || !enabled) return;
     const hub = hubFor(api, options);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let slowTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When the first event of the burst the debounce holds arrived; 0 when none is held. */
+    let burstAt = 0;
+    let lastFire = 0;
+    const fire = () => {
+      timer = undefined;
+      burstAt = 0;
+      if (slowTimer) clearTimeout(slowTimer);
+      slowTimer = undefined;
+      lastFire = Date.now();
+      onChangeRef.current();
+    };
     const unsubscribe = hub.subscribe((ev) => {
-      if (ev && filterRef.current && !filterRef.current(ev)) return;
+      const verdict: TaskLiveVerdict = ev && filterRef.current ? filterRef.current(ev) : true;
+      if (!verdict) return;
+      const now = Date.now();
+      if (verdict === 'slow') {
+        // A refetch already on its way covers it; else one per slowMs.
+        if (timer || slowTimer) return;
+        slowTimer = setTimeout(fire, Math.max(debounceMs, lastFire + slowMs - now));
+        return;
+      }
+      if (!burstAt) burstAt = now;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => onChangeRef.current(), debounceMs);
+      timer = setTimeout(fire, Math.max(0, Math.min(debounceMs, burstAt + maxWaitMs - now)));
     });
     setMode(hub.mode);
     const offMode = hub.onMode(setMode);
     return () => {
       if (timer) clearTimeout(timer);
+      if (slowTimer) clearTimeout(slowTimer);
       offMode();
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, enabled, debounceMs]);
+  }, [api, enabled, debounceMs, maxWaitMs, slowMs]);
 
   return mode;
 }

@@ -85,6 +85,23 @@ export class ToolCallClosedError extends ApiError {
   }
 }
 
+/**
+ * `POST /v1/tasks/{id}/retry` answered 409: the `clientRef` was already used
+ * for another task, or the task cannot be retried (it did not fail, was not
+ * canceled and did not end with no reply, or has no start to repeat). The
+ * server's words are in `message` and `details`.
+ */
+export class TaskRetryConflictError extends ApiError {
+  constructor(
+    public readonly taskId: string,
+    message: string,
+    details?: unknown,
+  ) {
+    super(message, 409, details);
+    this.name = 'TaskRetryConflictError';
+  }
+}
+
 /** Retry policy for `complete-tool` (network errors and 5xx). */
 export interface CompleteToolRetryOptions {
   /**
@@ -152,22 +169,54 @@ export function cardHasDurableRuns(card: unknown): boolean {
 // Contract: distri-cloud docs/designs/2026-12-11-distri-phases/p1-backend.html,
 // "For engineers: the shapes" (TaskRow item, Question, Zippy's four questions).
 
-/** A task's state as the screens show it. */
-export type TaskRowState = 'queued' | 'working' | 'needs_input' | 'done' | 'failed' | 'canceled';
+/**
+ * A task's state as the screens show it.
+ *
+ * - `no_reply`: it ended with its question or approval unanswered. The server
+ *   sends it only to a client that asks (`withNoReply`, a `no_reply` state
+ *   filter, or `GET /v1/task-threads`); any other read gets `done` or `failed`.
+ * - `unknown`: a state word this client does not know. Only the strict reads
+ *   (the task page, threads, and every read that asks for `no_reply`) give it;
+ *   the older reads keep reading an unknown word as `working`.
+ */
+export type TaskRowState =
+  | 'queued'
+  | 'working'
+  | 'needs_input'
+  | 'done'
+  | 'failed'
+  | 'canceled'
+  | 'no_reply'
+  | 'unknown';
 
-export const TASK_ROW_STATES: readonly TaskRowState[] = [
+/** A state a list can filter on: every state the server knows. Not `unknown` (the server answers 400). */
+export type TaskStateFilter = Exclude<TaskRowState, 'unknown'>;
+
+/** The states a list or count can filter on (every state the server sends; not `unknown`). */
+export const TASK_ROW_STATES: readonly TaskStateFilter[] = [
   'queued',
   'working',
   'needs_input',
   'done',
   'failed',
   'canceled',
+  'no_reply',
 ];
 
-/** Whether a state is final (no further transitions). */
+/** Whether a state is final (no further transitions). `unknown` is not. */
 export function isTaskRowStateTerminal(state: TaskRowState): boolean {
-  return state === 'done' || state === 'failed' || state === 'canceled';
+  return state === 'done' || state === 'failed' || state === 'canceled' || state === 'no_reply';
 }
+
+/**
+ * The order of `GET /v1/tasks`: `activity` (newest change first, `updated_at`
+ * descending; the default), `created` (newest first) or `ended_at` (latest
+ * ended first). Waiting-on-a-person-first is the threads' order, not this one.
+ */
+export type TaskOrder = 'activity' | 'created' | 'ended_at';
+
+/** The order of `GET /v1/task-threads`: `activity` (threads waiting on the caller first, then newest change; the default) or `ended_at`. */
+export type TaskThreadOrder = 'activity' | 'ended_at';
 
 /** The two question kinds a server tool asks. */
 export type QuestionKind = 'ask_user' | 'approval';
@@ -252,6 +301,10 @@ export interface TaskRow {
   outputs: TaskOutput[];
   /** Who started it: a workspace member or a product's end user. Null on old rows. */
   startedBy: TaskStartedBy | null;
+  /** The task this one retries (`retryTask`); null when it is not a retry. Absent on rows a mock made. */
+  retryOf?: string | null;
+  /** The server's state word when this client did not know it (`state` is then `unknown`). */
+  rawState?: string;
 }
 
 /** Who started a task. `label` is a display name when the server knows one. */
@@ -261,11 +314,55 @@ export interface TaskStartedBy {
   label?: string;
 }
 
+/** One step of a task's page: the agent's own words (never a tool name), when it began, and whether the task is on it now. */
+export interface TaskStep {
+  text: string;
+  /** RFC 3339. */
+  at: string;
+  state: 'done' | 'current';
+}
+
+/** A question or approval of a task's page, answered or not. */
+export interface TaskQuestion extends Question {
+  /** The pending call's status: `pending`, `completed`, `expired`, … */
+  status: string;
+  /** What the person answered (text, or a data part's value); null until answered. */
+  answer: unknown;
+  /** RFC 3339; null until answered. */
+  answeredAt: string | null;
+}
+
 /** `useTask(id)`: the row plus its smaller tasks. */
 export interface TaskDetail extends TaskRow {
   childTasks: TaskRow[];
   /** What it was started with (kind form values), for "Try again". */
   inputs?: Record<string, unknown>;
+  /** Its steps, oldest first (at most 200). Absent from a server before the Tasks redesign. */
+  steps?: TaskStep[];
+  /** Its questions and approvals, kept after they are answered. Absent from a server before the Tasks redesign. */
+  questions?: TaskQuestion[];
+}
+
+/** Options of `getTaskDetail`. */
+export interface TaskDetailQuery {
+  /** Read `no_reply` as its own state (sent as `with_no_reply=1`). */
+  withNoReply?: boolean;
+}
+
+/** Options of `retryTask`. */
+export interface TaskRetryOptions {
+  /**
+   * The caller's id for this retry: sending it again answers with the same new
+   * task. A `clientRef` already used for another task is a 409.
+   */
+  clientRef?: string;
+}
+
+/** What `retryTask` started, or found already started for the same `clientRef`. */
+export interface TaskRetryResult {
+  task: TaskRow;
+  /** True when `clientRef` named a retry made before (HTTP 200, not 201). */
+  existing: boolean;
 }
 
 /** One kind a person may start (`GET /v1/task-kinds`; already filtered by access). */
@@ -318,6 +415,10 @@ export interface TaskCounts {
   done: number;
   failed: number;
   canceled: number;
+  /** Ended with no reply. 0 unless the counts were asked `withNoReply` (else they count as done or failed). */
+  noReply?: number;
+  /** All of them, when the server sends it. */
+  total?: number;
 }
 
 /** Filters of `GET /v1/runs/counts` (the same rules as the list). */
@@ -326,6 +427,12 @@ export interface TaskCountsQuery {
   startedOnly?: boolean;
   /** `'me'` (the caller, from the token) or a starter's id. */
   startedBy?: TaskListQuery['startedBy'];
+  /** Only this kind. */
+  kind?: string;
+  /** `key:value` labels; a task must carry all of them. */
+  tags?: string[];
+  /** Count `no_reply` on its own (`with_no_reply=1`). */
+  withNoReply?: boolean;
 }
 
 /** Filters of `GET /v1/tasks`. The server scopes to the caller from the token. */
@@ -341,13 +448,91 @@ export interface TaskListQuery {
    * run an agent or a chat made. Filtered by the server.
    */
   startedOnly?: boolean;
-  state?: TaskRowState;
+  /** One state. `no_reply` makes the server send that state (as `withNoReply`). */
+  state?: TaskStateFilter;
+  /** Several states (any of them); sent with `state` as one comma-separated `state`. */
+  states?: TaskStateFilter[];
   /** Only top-level tasks (default true in `useTasks`). */
   rootsOnly?: boolean;
   parentTaskId?: string;
   threadId?: string;
+  /** `activity` (the default), `created` or `ended_at`. */
+  order?: TaskOrder;
+  /** In the title only; the server cuts it at 100 characters. */
+  search?: string;
+  /** Created at or after (RFC 3339, or a Date). */
+  since?: string | Date;
+  /** Created before (RFC 3339, or a Date). */
+  until?: string | Date;
+  /** Read `no_reply` as its own state (`with_no_reply=1`). `listTaskPage` always does. */
+  withNoReply?: boolean;
   limit?: number;
   offset?: number;
+}
+
+/** One page of `GET /v1/tasks?with_total=1`. */
+export interface TaskPage {
+  rows: TaskRow[];
+  /** How many match, on every page. */
+  total: number;
+  hasMore: boolean;
+}
+
+/** Filters of `GET /v1/task-threads`. Only the caller's own threads (phase 1: Mine). */
+export interface TaskThreadQuery {
+  /** `open`: a root task has not ended (waiting on a person included); `ended`: all have. Absent: both. */
+  status?: 'open' | 'ended';
+  /** `key:value` labels, all on one root task of the thread. */
+  tags?: string[];
+  kind?: string;
+  /** Only this agent's (hidden helper agents are left out unless named). */
+  agentId?: string;
+  /** In a root task's title only; at most 100 characters. */
+  search?: string;
+  order?: TaskThreadOrder;
+  /** Default 20, at most 100. */
+  limit?: number;
+  offset?: number;
+}
+
+/** A thread's third line: its newest root task's question, step, result or error. */
+export interface TaskThreadLatest {
+  kind: 'step' | 'question' | 'result' | 'error' | (string & NonNullable<unknown>);
+  text: string;
+  /** RFC 3339. */
+  at: string;
+}
+
+/** One conversation of `GET /v1/task-threads`, its root tasks rolled up. */
+export interface TaskThread {
+  threadId: string;
+  /** The first root task's title, else its first visible user message; null when neither says anything. */
+  title: string | null;
+  agentId: string | null;
+  /** The union of all its root tasks' tags. */
+  tags: string[];
+  /** RFC 3339: the newest change of its root tasks. */
+  updatedAt: string;
+  /** RFC 3339: when the last root task ended; null while one is open. */
+  endedAt: string | null;
+  latest: TaskThreadLatest | null;
+  /** Its root tasks by state (`noReply` included), and `total`. */
+  rollup: TaskCounts & { noReply: number; total: number };
+  /** The open question (answer with `answerQuestion(callId, …)`). */
+  question: Question | null;
+  /** Its root tasks (the newest 20, oldest first). */
+  tasks: TaskRow[];
+  /** How its last root task ended, once all have. */
+  endedAs: TaskRowState | null;
+  /** Credits, when the server sends them. */
+  cost: unknown;
+}
+
+/** One page of `GET /v1/task-threads`. */
+export interface TaskThreadPage {
+  rows: TaskThread[];
+  total: number;
+  hasMore: boolean;
 }
 
 /** Live event types on `GET /v1/events`. */
@@ -358,6 +543,10 @@ export interface TaskEvent {
   id?: string;
   /** The changed task's parent, when the server sends it (a new smaller task). */
   parentTaskId?: string;
+  /** The changed task's thread, when the server sends it (the Tasks redesign does). */
+  threadId?: string;
+  /** The task's state after the change, as the server sends it (`working`, `done`, …; never `no_reply`). */
+  state?: string;
   type: TaskEventType | (string & NonNullable<unknown>);
   taskId?: string;
   callId?: string;
@@ -403,9 +592,14 @@ export function wireTimeToIso(v: unknown): string | null {
  * (`pending`, `running`, `input_required`, `completed`…) and the A2A ones
  * (`submitted`, `input-required`…).
  */
-export function taskRowStateFromWire(v: unknown): TaskRowState {
+export function taskRowStateFromWire(v: unknown, options: { strict?: boolean } = {}): TaskRowState {
   const s = typeof v === 'string' ? v.toLowerCase().replace(/-/g, '_') : '';
   switch (s) {
+    case 'working':
+    case 'running':
+      return 'working';
+    case 'no_reply':
+      return 'no_reply';
     case 'queued':
     case 'pending':
     case 'submitted':
@@ -424,7 +618,8 @@ export function taskRowStateFromWire(v: unknown): TaskRowState {
     case 'cancelled':
       return 'canceled';
     default:
-      return 'working';
+      // The older reads keep 0.6.0-rc's reading; a strict read never calls an unknown word working.
+      return options.strict ? 'unknown' : 'working';
   }
 }
 
@@ -544,10 +739,11 @@ function childCountsFromWire(o: Wire): TaskChildCounts {
  * A `/v1/tasks` row, a `/v1/runs` node, or an already-camelCase row →
  * {@link TaskRow}. Missing fields get their empty value.
  */
-export function taskRowFromWire(raw: unknown): TaskRow {
+export function taskRowFromWire(raw: unknown, options: { strict?: boolean } = {}): TaskRow {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Wire;
   const id = str(pick(o, 'id', 'task_id', 'taskId')) ?? '';
-  const state = taskRowStateFromWire(pick(o, 'state', 'status'));
+  const stateWord = pick(o, 'state', 'status');
+  const state = taskRowStateFromWire(stateWord, options);
   const question = questionFromWire(pick(o, 'question'), id);
   const children = childCountsFromWire(o);
   const needsInputRaw = pick(o, 'needs_input', 'needsInput');
@@ -580,7 +776,89 @@ export function taskRowFromWire(raw: unknown): TaskRow {
     files: filesFromWire(pick(o, 'files')),
     outputs: outputsFromWire(pick(o, 'outputs')),
     startedBy: startedByFromWire(pick(o, 'started_by', 'startedBy')),
+    retryOf: str(pick(o, 'retry_of', 'retryOf')),
+    ...(state === 'unknown' ? { rawState: typeof stateWord === 'string' ? stateWord : String(stateWord ?? '') } : {}),
   };
+}
+
+/** A task page's `steps[]` → {@link TaskStep}s; entries with no text are dropped. */
+export function taskStepsFromWire(v: unknown): TaskStep[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((x) => {
+    if (!x || typeof x !== 'object') return [];
+    const o = x as Wire;
+    const text = str(pick(o, 'text'));
+    if (!text) return [];
+    return [{ text, at: wireTimeToIso(pick(o, 'at')) ?? new Date(0).toISOString(), state: pick(o, 'state') === 'current' ? 'current' : 'done' }];
+  });
+}
+
+/** A task page's `questions[]` → {@link TaskQuestion}s. */
+export function taskQuestionsFromWire(v: unknown, taskId: string): TaskQuestion[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((x) => {
+    const q = questionFromWire(x, taskId);
+    if (!q) return [];
+    const o = x as Wire;
+    const answer = o.answer;
+    return [{
+      ...q,
+      status: str(pick(o, 'status')) ?? 'pending',
+      answer: answer === undefined ? null : answer,
+      answeredAt: wireTimeToIso(pick(o, 'answered_at', 'answeredAt')),
+    }];
+  });
+}
+
+/** `{rows, total, has_more}` (or a bare array) of `GET /v1/tasks?with_total=1` → {@link TaskPage}, strictly. */
+export function taskPageFromWire(raw: unknown, offset = 0): TaskPage {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Wire;
+  const list = Array.isArray(raw) ? raw : Array.isArray(o.rows) ? o.rows : Array.isArray(o.tasks) ? o.tasks : [];
+  const rows = list.map((r) => taskRowFromWire(r, { strict: true }));
+  const total = num(o.total, offset + rows.length);
+  const hasMore = typeof o.has_more === 'boolean' ? o.has_more : typeof o.hasMore === 'boolean' ? o.hasMore : offset + rows.length < total;
+  return { rows, total, hasMore };
+}
+
+/** One `GET /v1/task-threads` row → {@link TaskThread}, strictly. */
+export function taskThreadFromWire(raw: unknown): TaskThread {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Wire;
+  const tasks = Array.isArray(o.tasks) ? o.tasks.map((t) => taskRowFromWire(t, { strict: true })) : [];
+  const latestRaw = pick(o, 'latest');
+  let latest: TaskThreadLatest | null = null;
+  if (latestRaw && typeof latestRaw === 'object') {
+    const l = latestRaw as Wire;
+    const text = str(pick(l, 'text'));
+    if (text !== null) latest = { kind: str(pick(l, 'kind')) ?? 'step', text, at: wireTimeToIso(pick(l, 'at')) ?? new Date(0).toISOString() };
+  }
+  const questionRaw = pick(o, 'question');
+  const qTask = questionRaw && typeof questionRaw === 'object' ? str(pick(questionRaw as Wire, 'task_id', 'taskId')) : null;
+  const rollup = taskCountsFromWire(pick(o, 'rollup'));
+  const endedAsRaw = pick(o, 'ended_as', 'endedAs');
+  const updatedAt = wireTimeToIso(pick(o, 'updated_at', 'updatedAt')) ?? new Date(0).toISOString();
+  return {
+    threadId: str(pick(o, 'thread_id', 'threadId')) ?? '',
+    title: str(pick(o, 'title')),
+    agentId: str(pick(o, 'agent_id', 'agentId')),
+    tags: stringArray(pick(o, 'tags')) ?? [],
+    updatedAt,
+    endedAt: wireTimeToIso(pick(o, 'ended_at', 'endedAt')),
+    latest,
+    rollup: { ...rollup, noReply: rollup.noReply ?? 0, total: rollup.total ?? 0 },
+    question: questionFromWire(questionRaw, qTask ?? tasks[tasks.length - 1]?.id),
+    tasks,
+    endedAs: endedAsRaw === undefined ? null : taskRowStateFromWire(endedAsRaw, { strict: true }),
+    cost: o.cost ?? null,
+  };
+}
+
+/** `{rows, total, has_more}` of `GET /v1/task-threads` → {@link TaskThreadPage}. */
+export function taskThreadPageFromWire(raw: unknown, offset = 0): TaskThreadPage {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Wire;
+  const rows = (Array.isArray(o.rows) ? o.rows : Array.isArray(raw) ? raw : []).map((r) => taskThreadFromWire(r));
+  const total = num(o.total, offset + rows.length);
+  const hasMore = typeof o.has_more === 'boolean' ? o.has_more : offset + rows.length < total;
+  return { rows, total, hasMore };
 }
 
 /**
@@ -639,6 +917,8 @@ export function taskCountsFromWire(raw: unknown): TaskCounts {
     done: num(pick(src, 'done', 'completed')),
     failed: num(pick(src, 'failed')),
     canceled: num(pick(src, 'canceled', 'cancelled')),
+    noReply: num(pick(src, 'no_reply', 'noReply')),
+    ...(typeof pick(src, 'total') === 'number' ? { total: num(pick(src, 'total')) } : {}),
   };
 }
 
@@ -655,6 +935,10 @@ export function taskEventFromWire(raw: unknown, sseEvent?: string, sseId?: strin
   if (taskId) ev.taskId = taskId;
   const parentTaskId = str(pick(o, 'parent_task_id', 'parentTaskId')) ?? str(pick(inner, 'parent_task_id', 'parentTaskId'));
   if (parentTaskId) ev.parentTaskId = parentTaskId;
+  const threadId = str(pick(o, 'thread_id', 'threadId')) ?? str(pick(inner, 'thread_id', 'threadId'));
+  if (threadId) ev.threadId = threadId;
+  const state = str(pick(o, 'state')) ?? str(pick(inner, 'state'));
+  if (state) ev.state = state;
   const callId = str(pick(o, 'call_id', 'callId')) ?? str(pick(inner, 'call_id', 'callId'));
   if (callId) ev.callId = callId;
   return ev;

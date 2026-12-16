@@ -57,10 +57,18 @@ import {
   TaskCounts,
   TaskCountsQuery,
   TaskDetail,
+  TaskDetailQuery,
   TaskEvent,
   TaskKind,
   TaskListQuery,
+  TaskPage,
+  TaskRetryConflictError,
+  TaskRetryOptions,
+  TaskRetryResult,
   TaskRow,
+  TaskStateFilter,
+  TaskThreadPage,
+  TaskThreadQuery,
   childTasksFromRun,
   isQuestionCall,
   newTaskToWire,
@@ -69,9 +77,55 @@ import {
   taskCountsFromWire,
   taskEventFromWire,
   taskKindFromWire,
+  taskPageFromWire,
+  taskQuestionsFromWire,
   taskRowFromWire,
   taskRowStateToWire,
+  taskStepsFromWire,
+  taskThreadPageFromWire,
 } from './durable-runs';
+
+/**
+ * The states a list query names (`state` and `states`), deduplicated. `unknown`
+ * is not a server state (it would be a 400) and is dropped, also when a caller
+ * without types passes it.
+ */
+function queryStates(query: TaskListQuery): TaskStateFilter[] {
+  const all = [...(query.state ? [query.state] : []), ...(query.states ?? [])];
+  return all.filter((s, i) => (s as string) !== 'unknown' && all.indexOf(s) === i);
+}
+
+/** Whether a list query makes the server send `no_reply` (and so is read strictly). */
+function asksNoReply(query: TaskListQuery): boolean {
+  return !!query.withNoReply || queryStates(query).includes('no_reply');
+}
+
+function timeParam(v: string | Date): string {
+  return v instanceof Date ? v.toISOString() : v;
+}
+
+/** The `GET /v1/tasks` query string of a {@link TaskListQuery}. */
+function taskListParams(query: TaskListQuery): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (query.kind) sp.set('kind', query.kind);
+  for (const tag of query.tags ?? []) sp.append('tag', tag);
+  if (query.agentId) sp.set('agent_id', query.agentId);
+  if (query.startedBy) sp.set('started_by', query.startedBy);
+  if (query.startedOnly) sp.set('started_only', 'true');
+  const states = queryStates(query);
+  if (states.length) sp.set('state', states.map(taskRowStateToWire).join(','));
+  if (query.rootsOnly) sp.set('roots_only', 'true');
+  if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
+  if (query.threadId) sp.set('thread_id', query.threadId);
+  if (query.order) sp.set('order', query.order);
+  if (query.search?.trim()) sp.set('search', query.search.trim());
+  if (query.since) sp.set('since', timeParam(query.since));
+  if (query.until) sp.set('until', timeParam(query.until));
+  if (query.withNoReply) sp.set('with_no_reply', '1');
+  if (query.limit !== undefined) sp.set('limit', String(query.limit));
+  if (query.offset !== undefined) sp.set('offset', String(query.offset));
+  return sp;
+}
 import {
   A2A_EXTENSIONS_HEADER,
   A2A_METHODS,
@@ -1970,7 +2024,8 @@ export class DistriClient {
    *  - treats `200 {status:"duplicate"}` (the same answer was already stored) as success;
    *  - throws {@link ToolCallClosedError} on 409 (`expired` or `conflict`), so callers
    *    can show the call as expired instead of failing the run;
-   *  - throws {@link ApiError} 400 when the server knows no such pending call (as before).
+   *  - throws {@link ApiError} 404 when the server knows no such pending call (400 from a
+   *    server before distri-cloud#393).
    */
   async completeTool(agentId: string, result: ToolResult): Promise<CompleteToolOutcome> {
     const body = JSON.stringify({
@@ -2150,21 +2205,16 @@ export class DistriClient {
   // passes a user. Rows come back as camelCase TaskRow via the tolerant
   // `*FromWire` mappers in durable-runs.ts.
 
-  /** `GET /v1/tasks` with the phase-1 filters, as {@link TaskRow}s. */
+  /**
+   * `GET /v1/tasks` with the filters, as {@link TaskRow}s (a bare array).
+   * A query that asks for `no_reply` (`withNoReply`, or a `no_reply` state)
+   * is read strictly: a state word this client does not know is `unknown`,
+   * never `working`. For the total use {@link listTaskPage}.
+   */
   async listTaskRows(query: TaskListQuery = {}): Promise<TaskRow[]> {
-    const sp = new URLSearchParams();
-    if (query.kind) sp.set('kind', query.kind);
-    for (const tag of query.tags ?? []) sp.append('tag', tag);
-    if (query.agentId) sp.set('agent_id', query.agentId);
-    if (query.startedBy) sp.set('started_by', query.startedBy);
-    if (query.startedOnly) sp.set('started_only', 'true');
-    if (query.state) sp.set('state', taskRowStateToWire(query.state));
-    if (query.rootsOnly) sp.set('roots_only', 'true');
-    if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
-    if (query.threadId) sp.set('thread_id', query.threadId);
-    if (query.limit !== undefined) sp.set('limit', String(query.limit));
-    if (query.offset !== undefined) sp.set('offset', String(query.offset));
-    const qs = sp.toString();
+    const strict = asksNoReply(query);
+    const states = queryStates(query);
+    const qs = taskListParams(query).toString();
     const payload = await this.getJson(qs ? `/tasks?${qs}` : '/tasks', 'list tasks');
     const rows = Array.isArray(payload)
       ? payload
@@ -2175,17 +2225,80 @@ export class DistriClient {
     // /v1/tasks reads only thread_id, parent_task_id and status) still
     // returns what was asked.
     return rows
-      .map((r) => taskRowFromWire(r))
+      .map((r) => taskRowFromWire(r, { strict }))
       .filter(
         (t) =>
           (!query.rootsOnly || !t.parentTaskId) &&
-          (!query.state || t.state === query.state) &&
+          (states.length === 0 || (states as string[]).includes(t.state)) &&
           (!query.kind || t.kind === query.kind) &&
           (!query.agentId || t.agentId === query.agentId) &&
           // 'me' is known only to the server (the token).
           (!query.startedBy || query.startedBy === 'me' || !t.startedBy || t.startedBy.id === query.startedBy) &&
           (query.tags ?? []).every((tag) => t.tags.includes(tag)),
       );
+  }
+
+  /**
+   * One page of `GET /v1/tasks` with its total (`with_total=1`): `{rows,
+   * total, hasMore}`. Always asks for `no_reply` (`with_no_reply=1`) and
+   * reads states strictly: an unknown word is `unknown`, never `working`.
+   */
+  async listTaskPage(query: TaskListQuery = {}): Promise<TaskPage> {
+    const sp = taskListParams({ ...query, withNoReply: true });
+    sp.set('with_total', '1');
+    const payload = await this.getJson(`/tasks?${sp.toString()}`, 'list tasks');
+    return taskPageFromWire(payload, query.offset ?? 0);
+  }
+
+  /**
+   * `GET /v1/task-threads`: the caller's own conversations (phase 1: Mine),
+   * each with its root tasks rolled up, paged by thread. `no_reply` comes as
+   * its own state; states are read strictly.
+   */
+  async listTaskThreads(query: TaskThreadQuery = {}): Promise<TaskThreadPage> {
+    const sp = new URLSearchParams();
+    if (query.status === 'open') sp.set('open', '1');
+    if (query.status === 'ended') sp.set('ended', '1');
+    const tags = (query.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    if (tags.length) sp.set('tags', tags.join(','));
+    if (query.kind) sp.set('kind', query.kind);
+    if (query.agentId) sp.set('agent_id', query.agentId);
+    if (query.search?.trim()) sp.set('search', query.search.trim());
+    if (query.order) sp.set('order', query.order);
+    if (query.limit !== undefined) sp.set('limit', String(query.limit));
+    if (query.offset !== undefined) sp.set('offset', String(query.offset));
+    const qs = sp.toString();
+    const payload = await this.getJson(qs ? `/task-threads?${qs}` : '/task-threads', 'list threads');
+    return taskThreadPageFromWire(payload, query.offset ?? 0);
+  }
+
+  /**
+   * `POST /v1/tasks/{id}/retry`: start a failed, canceled or no-reply task
+   * again, as the caller now (only its starter may). Sent once, never
+   * retried by the client: pass a `clientRef` so that sending it again
+   * answers with the same new task (`existing: true`).
+   *
+   * @throws TaskRetryConflictError (409) when `clientRef` names another
+   *   task's start, or the task cannot be retried.
+   * @throws ApiError for any other refusal (402, 403, 404, 429, …).
+   */
+  async retryTask(taskId: string, options: TaskRetryOptions = {}): Promise<TaskRetryResult> {
+    const body = options.clientRef ? { client_ref: options.clientRef } : {};
+    const response = await this.postOnce(`/tasks/${encodeURIComponent(taskId)}/retry`, body);
+    const payload = await this.readJson(response);
+    if (response.status === 409) {
+      const message = typeof (payload as { error?: unknown })?.error === 'string'
+        ? (payload as { error: string }).error
+        : typeof (payload as { message?: unknown })?.message === 'string'
+          ? (payload as { message: string }).message
+          : `Task ${taskId} cannot be retried`;
+      throw new TaskRetryConflictError(taskId, message, payload);
+    }
+    if (!response.ok) {
+      throw new ApiError(`Failed to retry task ${taskId}: ${response.statusText || response.status}`, response.status, payload);
+    }
+    const raw = (payload as { task?: unknown })?.task ?? payload;
+    return { task: taskRowFromWire(raw, { strict: true }), existing: response.status === 200 };
   }
 
   /**
@@ -2196,15 +2309,16 @@ export class DistriClient {
    *
    * @throws ApiError 404 when the task is unknown or not the caller's.
    */
-  async getTaskDetail(taskId: string): Promise<TaskDetail> {
+  async getTaskDetail(taskId: string, query: TaskDetailQuery = {}): Promise<TaskDetail> {
     const id = encodeURIComponent(taskId);
+    const strict = !!query.withNoReply;
     const [rowRaw, runRaw, filesRaw] = await Promise.all([
-      this.getJson(`/tasks/${id}`, `fetch task ${taskId}`),
+      this.getJson(strict ? `/tasks/${id}?with_no_reply=1` : `/tasks/${id}`, `fetch task ${taskId}`),
       this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined),
       // Signed links (15 min) are made only here, not on list rows.
       this.getJson(`/tasks/${id}/files`, `list files of ${taskId}`).catch(() => undefined),
     ]);
-    const row = taskRowFromWire(rowRaw);
+    const row = taskRowFromWire(rowRaw, { strict });
     if (row.files.length === 0 && filesRaw) {
       const files = Array.isArray(filesRaw) ? filesRaw : (filesRaw as { files?: unknown })?.files;
       row.files = taskRowFromWire({ files }).files;
@@ -2230,10 +2344,14 @@ export class DistriClient {
       const open = calls.find((c) => isQuestionCall(c) && c.status === 'pending');
       row.question = open ? questionFromWire(open, taskId) : null;
     }
-    const inputs = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown }).inputs : undefined;
+    const rawObj = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown; steps?: unknown; questions?: unknown }) : undefined;
+    const inputs = rawObj?.inputs;
     return {
       ...row,
       childTasks,
+      // Only from a server that sends them (the Tasks redesign); absent otherwise.
+      ...(Array.isArray(rawObj?.steps) ? { steps: taskStepsFromWire(rawObj!.steps) } : {}),
+      ...(Array.isArray(rawObj?.questions) ? { questions: taskQuestionsFromWire(rawObj!.questions, row.id || taskId) } : {}),
       ...(inputs && typeof inputs === 'object' && !Array.isArray(inputs) ? { inputs: inputs as Record<string, unknown> } : {}),
     };
   }
@@ -2273,6 +2391,10 @@ export class DistriClient {
     const params = new URLSearchParams();
     if (query.startedOnly) params.set('started_only', 'true');
     if (query.startedBy) params.set('started_by', query.startedBy);
+    if (query.kind) params.set('kind', query.kind);
+    const tags = (query.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    if (tags.length) params.set('tags', tags.join(','));
+    if (query.withNoReply) params.set('with_no_reply', '1');
     const qs = params.toString();
     return taskCountsFromWire(await this.getJson(qs ? `/runs/counts?${qs}` : '/runs/counts', 'fetch task counts'));
   }

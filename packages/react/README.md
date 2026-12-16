@@ -239,6 +239,62 @@ Hooks under them: `useTasks(query)`, `useTask(id)`, `useCreateTasks()`,
 every 10 s while it is down. The server scopes every list to the person in the
 token.
 
+### Threads, pages and retry (Tasks redesign)
+
+These need a server with the Tasks redesign (distri-cloud contract v2). Each
+asks for `no_reply` explicitly, so a task that ended with its question
+unanswered shows as `no_reply`, and a state word this client does not know
+shows as `unknown` (never as working).
+
+```tsx
+// The caller's own conversations (Mine), paged by thread.
+const { threads, total, hasMore } = useTaskThreads({
+  status: 'open',            // or 'ended'; absent: both
+  tags: ['class:7b'], kind: 'feedback', agentId: 'tutor',
+  search: 'essay',           // titles only
+  order: 'activity',         // or 'ended_at'
+  limit: 20, offset: 0,
+});
+// threads[i]: { threadId, title, agentId, tags, updatedAt, endedAt, latest, rollup, question, tasks, endedAs }
+
+// One page of tasks with its total.
+const { tasks, total } = useTaskPage({ order: 'ended_at', search, since, until, states: ['failed', 'no_reply'], tags });
+
+// Counts by kind and tags, no_reply on its own.
+const { counts } = useTaskCounts({ kind: 'feedback', tags: ['class:7b'], withNoReply: true }); // counts.noReply
+
+// A task's steps and questions (kept after answering), and Try again.
+const { task, retry } = useTask(id, { withNoReply: true }); // task.steps, task.questions
+await retry(); // POST /v1/tasks/{id}/retry; a double tap sends one request
+```
+
+`useRetryTask().retry(taskId)` retries from a list row. Each retry carries a
+`clientRef`: sending it again answers with the same new task; a `clientRef` of
+another task is a `TaskRetryConflictError` (409), and so is a task with no
+start to repeat (a chat's). The `clientRef` is the hook's own: `useTask().retry()`
+and a separate `useRetryTask()` retrying the same task send two, so a double
+tap across the two can show the second as a 409. `TaskPage` uses
+`useTask(id, { withNoReply: true })` and its Try again calls `retry()`.
+
+`useTaskThreads` and `useTaskPage` stay live on `GET /v1/events` (events carry
+`thread_id` and the task's state):
+- an event of a thread or task on the page, a new task or a new question
+  anywhere: refetch within 250 ms (at most 1.5 s in a burst, `maxWaitMs`);
+- a change off the page that can bring a row onto it: page 1 (offset 0), a
+  state the filter takes (`status: 'ended'` takes an end; `state: 'failed'` a
+  failure; `no_reply` takes done and failed, since the event never says
+  no_reply), in an order that puts it there (`activity`: any change;
+  `ended_at`: an end; `created`: only through a state filter). These refetch
+  at most once per 3 s (`slowMs`), so a busy workspace costs one request per
+  window;
+- any other change off the page (a later page, a state the filter excludes)
+  is ignored. A later page catches up on the next poll, reopened stream or
+  refetch.
+
+`useTasks` and the bare `useTaskCounts()` / `useTask(id)` read as they did in
+0.6.0 (no `no_reply` unless asked); counts now always carry `noReply` (0 unless
+asked), which a deep-equal check will see.
+
 Build before the server is there with the in-memory API:
 
 ```tsx
