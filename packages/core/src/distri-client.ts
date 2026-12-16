@@ -66,7 +66,7 @@ import {
   TaskRetryOptions,
   TaskRetryResult,
   TaskRow,
-  TaskRowState,
+  TaskStateFilter,
   TaskThreadPage,
   TaskThreadQuery,
   childTasksFromRun,
@@ -85,10 +85,14 @@ import {
   taskThreadPageFromWire,
 } from './durable-runs';
 
-/** The states a list query names (`state` and `states`), deduplicated. */
-function queryStates(query: TaskListQuery): TaskRowState[] {
+/**
+ * The states a list query names (`state` and `states`), deduplicated. `unknown`
+ * is not a server state (it would be a 400) and is dropped, also when a caller
+ * without types passes it.
+ */
+function queryStates(query: TaskListQuery): TaskStateFilter[] {
   const all = [...(query.state ? [query.state] : []), ...(query.states ?? [])];
-  return all.filter((s, i) => all.indexOf(s) === i);
+  return all.filter((s, i) => (s as string) !== 'unknown' && all.indexOf(s) === i);
 }
 
 /** Whether a list query makes the server send `no_reply` (and so is read strictly). */
@@ -2020,7 +2024,8 @@ export class DistriClient {
    *  - treats `200 {status:"duplicate"}` (the same answer was already stored) as success;
    *  - throws {@link ToolCallClosedError} on 409 (`expired` or `conflict`), so callers
    *    can show the call as expired instead of failing the run;
-   *  - throws {@link ApiError} 400 when the server knows no such pending call (as before).
+   *  - throws {@link ApiError} 404 when the server knows no such pending call (400 from a
+   *    server before distri-cloud#393).
    */
   async completeTool(agentId: string, result: ToolResult): Promise<CompleteToolOutcome> {
     const body = JSON.stringify({
@@ -2224,7 +2229,7 @@ export class DistriClient {
       .filter(
         (t) =>
           (!query.rootsOnly || !t.parentTaskId) &&
-          (states.length === 0 || states.includes(t.state)) &&
+          (states.length === 0 || (states as string[]).includes(t.state)) &&
           (!query.kind || t.kind === query.kind) &&
           (!query.agentId || t.agentId === query.agentId) &&
           // 'me' is known only to the server (the token).

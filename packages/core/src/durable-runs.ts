@@ -189,8 +189,11 @@ export type TaskRowState =
   | 'no_reply'
   | 'unknown';
 
+/** A state a list can filter on: every state the server knows. Not `unknown` (the server answers 400). */
+export type TaskStateFilter = Exclude<TaskRowState, 'unknown'>;
+
 /** The states a list or count can filter on (every state the server sends; not `unknown`). */
-export const TASK_ROW_STATES: readonly TaskRowState[] = [
+export const TASK_ROW_STATES: readonly TaskStateFilter[] = [
   'queued',
   'working',
   'needs_input',
@@ -205,10 +208,14 @@ export function isTaskRowStateTerminal(state: TaskRowState): boolean {
   return state === 'done' || state === 'failed' || state === 'canceled' || state === 'no_reply';
 }
 
-/** The order of `GET /v1/tasks`: `activity` (waiting on a person first, then newest change; the default), `created`, `ended_at`. */
+/**
+ * The order of `GET /v1/tasks`: `activity` (newest change first, `updated_at`
+ * descending; the default), `created` (newest first) or `ended_at` (latest
+ * ended first). Waiting-on-a-person-first is the threads' order, not this one.
+ */
 export type TaskOrder = 'activity' | 'created' | 'ended_at';
 
-/** The order of `GET /v1/task-threads`: `activity` (the default) or `ended_at`. */
+/** The order of `GET /v1/task-threads`: `activity` (threads waiting on the caller first, then newest change; the default) or `ended_at`. */
 export type TaskThreadOrder = 'activity' | 'ended_at';
 
 /** The two question kinds a server tool asks. */
@@ -442,9 +449,9 @@ export interface TaskListQuery {
    */
   startedOnly?: boolean;
   /** One state. `no_reply` makes the server send that state (as `withNoReply`). */
-  state?: TaskRowState;
+  state?: TaskStateFilter;
   /** Several states (any of them); sent with `state` as one comma-separated `state`. */
-  states?: TaskRowState[];
+  states?: TaskStateFilter[];
   /** Only top-level tasks (default true in `useTasks`). */
   rootsOnly?: boolean;
   parentTaskId?: string;
@@ -536,6 +543,8 @@ export interface TaskEvent {
   id?: string;
   /** The changed task's parent, when the server sends it (a new smaller task). */
   parentTaskId?: string;
+  /** The changed task's thread, when the server sends it (the Tasks redesign does). */
+  threadId?: string;
   type: TaskEventType | (string & NonNullable<unknown>);
   taskId?: string;
   callId?: string;
@@ -924,6 +933,8 @@ export function taskEventFromWire(raw: unknown, sseEvent?: string, sseId?: strin
   if (taskId) ev.taskId = taskId;
   const parentTaskId = str(pick(o, 'parent_task_id', 'parentTaskId')) ?? str(pick(inner, 'parent_task_id', 'parentTaskId'));
   if (parentTaskId) ev.parentTaskId = parentTaskId;
+  const threadId = str(pick(o, 'thread_id', 'threadId')) ?? str(pick(inner, 'thread_id', 'threadId'));
+  if (threadId) ev.threadId = threadId;
   const callId = str(pick(o, 'call_id', 'callId')) ?? str(pick(inner, 'call_id', 'callId'));
   if (callId) ev.callId = callId;
   return ev;

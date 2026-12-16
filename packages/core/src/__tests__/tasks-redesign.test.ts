@@ -81,6 +81,13 @@ describe('listTaskRows (bare array, as before)', () => {
     }
   })
 
+  it('unknown is not a filter: dropped, never sent as state=unknown (the server answers 400)', async () => {
+    fetchMock.mockResolvedValueOnce(json([]))
+    // @ts-expect-error unknown is not a TaskStateFilter
+    await makeClient().listTaskRows({ states: ['unknown', 'failed'] })
+    expect(query().params).toEqual({ state: 'failed' })
+  })
+
   it('a blank search is not sent', async () => {
     fetchMock.mockResolvedValueOnce(json([]))
     await makeClient().listTaskRows({ search: '   ' })
@@ -221,6 +228,16 @@ describe('listTaskThreads (GET /v1/task-threads)', () => {
     expect(page.rows[0].endedAt).toBe(new Date(1_765_000_300_000).toISOString())
     expect(page.rows[1].endedAs).toBe('unknown')
     expect(page.rows[1].tasks[0].state).toBe('unknown')
+  })
+})
+
+describe('live events', () => {
+  it('a task.* event carries its thread_id', async () => {
+    const frame = (o: unknown) => `event: task.changed\nid: 5-0\ndata: ${JSON.stringify(o)}\n\n`
+    fetchMock.mockResolvedValueOnce(new Response(frame({ id: '5-0', type: 'task.changed', task_id: 't1', thread_id: 'th1', state: 'done', at: 1 }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    const seen: unknown[] = []
+    await makeClient().subscribeEvents((e) => seen.push(e))
+    expect(seen).toEqual([expect.objectContaining({ type: 'task.changed', id: '5-0', taskId: 't1', threadId: 'th1' })])
   })
 })
 

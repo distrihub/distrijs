@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import React from 'react'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { DistriClient, TaskRetryConflictError } from '@distri/core'
 import {
   TaskApiProvider,
@@ -15,6 +15,7 @@ import {
   type TaskApi,
 } from '@distri/state/react'
 import { TASK_STATE_WORDS } from '../components/tasks/parts'
+import { TaskPage } from '../components/tasks/TaskPage'
 
 /**
  * The Tasks redesign A hooks against a real DistriClient on a mocked fetch
@@ -29,14 +30,31 @@ const json = (body: unknown, status = 200) =>
 
 type Handler = (path: string, params: URLSearchParams, init?: RequestInit) => Response | Promise<Response>
 
-function setup(handler: Handler) {
+/** A live `/v1/events` stream the test writes SSE frames into, as the server sends them. */
+function eventStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c } })
+  const enc = new TextEncoder()
+  let id = 0
+  return {
+    response: () => new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    /** One event as the server writes it: `id:`, `event:`, and the flattened FeedItem as `data:`. */
+    send(ev: { type: string; task_id: string; thread_id?: string; state?: string; call_id?: string }) {
+      id++
+      const item = { id: `${id}-0`, ...ev, at: 1_765_000_000_000 + id }
+      controller.enqueue(enc.encode(`id: ${id}-0\nevent: ${ev.type}\ndata: ${JSON.stringify(item)}\n\n`))
+    },
+  }
+}
+
+function setup(handler: Handler, events?: () => Response) {
   const calls: Array<{ path: string; params: URLSearchParams; init?: RequestInit }> = []
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = url.pathname.replace(/^\/v1/, '')
     calls.push({ path, params: url.searchParams, init })
     // No live stream here: the hooks poll.
-    if (path === '/events') return new Response(null, { status: 503 })
+    if (path === '/events') return events ? events() : new Response(null, { status: 503 })
     return handler(path, url.searchParams, init)
   })
   const client = new DistriClient({
@@ -107,6 +125,91 @@ describe('useTaskThreads', () => {
     const { result } = renderHook(() => useTaskThreads(), { wrapper })
     await waitFor(() => expect(result.current.error?.message).toMatch(/listTaskThreads/))
     old.mock.dispose()
+  })
+})
+
+describe('useTaskThreads live, on real event frames', () => {
+  it('refetches on an event of a thread on the page, and on a new question anywhere; not on other threads', async () => {
+    const stream = eventStream()
+    const { of, wrapper } = setup(
+      (path) => (path === '/task-threads' ? json({ rows: [thread()], total: 1, has_more: false }) : json({}, 404)),
+      () => stream.response(),
+    )
+    const { result } = renderHook(() => useTaskThreads({ status: 'open' }), { wrapper })
+    await waitFor(() => expect(result.current.threads).toHaveLength(1))
+    await waitFor(() => expect(result.current.live).toBe('live'))
+    const before = of('/task-threads').length
+
+    // Another thread changes: not on this page, no refetch.
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    await new Promise((r) => setTimeout(r, 400))
+    expect(of('/task-threads')).toHaveLength(before)
+
+    // A task of th1 (on the page) changes: refetch.
+    act(() => stream.send({ type: 'task.changed', task_id: 't2', thread_id: 'th1', state: 'done' }))
+    await waitFor(() => expect(of('/task-threads')).toHaveLength(before + 1))
+
+    // A question opens in a thread off the page: it may now come first, refetch.
+    act(() => stream.send({ type: 'question.opened', task_id: 'x1', thread_id: 'th9', call_id: 'q9' }))
+    await waitFor(() => expect(of('/task-threads')).toHaveLength(before + 2))
+  })
+
+  it('an event with no thread_id (an older server) refetches as before', async () => {
+    const stream = eventStream()
+    const { of, wrapper } = setup(
+      (path) => (path === '/task-threads' ? json({ rows: [thread()], total: 1, has_more: false }) : json({}, 404)),
+      () => stream.response(),
+    )
+    const { result } = renderHook(() => useTaskThreads(), { wrapper })
+    await waitFor(() => expect(result.current.live).toBe('live'))
+    await waitFor(() => expect(result.current.threads).toHaveLength(1))
+    const before = of('/task-threads').length
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', state: 'working' }))
+    await waitFor(() => expect(of('/task-threads')).toHaveLength(before + 1))
+  })
+
+  it('useTaskPage refetches on an event of a task on the page, not on others', async () => {
+    const stream = eventStream()
+    const { of, wrapper } = setup(
+      (path) => (path === '/tasks' ? json({ rows: [row()], total: 1, has_more: false }) : json({}, 404)),
+      () => stream.response(),
+    )
+    const { result } = renderHook(() => useTaskPage(), { wrapper })
+    await waitFor(() => expect(result.current.tasks).toHaveLength(1))
+    await waitFor(() => expect(result.current.live).toBe('live'))
+    const before = of('/tasks').length
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    await new Promise((r) => setTimeout(r, 400))
+    expect(of('/tasks')).toHaveLength(before)
+    act(() => stream.send({ type: 'task.changed', task_id: 't1', thread_id: 'th1', state: 'failed' }))
+    await waitFor(() => expect(of('/tasks')).toHaveLength(before + 1))
+  })
+})
+
+describe('a stale response after a filter change', () => {
+  it('is dropped: the page keeps the new filter\'s rows', async () => {
+    let releaseEnded!: () => void
+    const { wrapper } = setup((path, p) => {
+      if (path !== '/task-threads') return json({}, 404)
+      if (p.get('ended') === '1') {
+        return new Promise<Response>((resolve) => {
+          releaseEnded = () => resolve(json({ rows: [thread({ thread_id: 'old-ended' })], total: 1, has_more: false }))
+        })
+      }
+      return json({ rows: [thread({ thread_id: 'new-open', ended_at: null, ended_as: null })], total: 1, has_more: false })
+    })
+    const { result, rerender } = renderHook((q: Parameters<typeof useTaskThreads>[0]) => useTaskThreads(q), {
+      wrapper,
+      initialProps: { status: 'ended' },
+    })
+    await waitFor(() => expect(releaseEnded).toBeTypeOf('function'))
+    rerender({ status: 'open' })
+    await waitFor(() => expect(result.current.threads.map((t) => t.threadId)).toEqual(['new-open']))
+    await act(async () => {
+      releaseEnded()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(result.current.threads.map((t) => t.threadId)).toEqual(['new-open'])
   })
 })
 
@@ -246,6 +349,26 @@ describe('useTask: steps, questions, no_reply and retry', () => {
 })
 
 describe('useRetryTask', () => {
+  it('a different clientRef is its own request, not the first answer', async () => {
+    const refs: string[] = []
+    const { of, wrapper } = setup((path, _p, init) => {
+      if (path !== '/tasks/t1/retry') return json({}, 404)
+      const ref = JSON.parse(String(init?.body)).client_ref as string
+      refs.push(ref)
+      return json(row({ id: `new-${ref}`, state: 'queued', retry_of: 't1' }), 201)
+    })
+    const { result } = renderHook(() => useRetryTask(), { wrapper })
+    let a: Awaited<ReturnType<typeof result.current.retry>> | undefined
+    let b: typeof a
+    await act(async () => {
+      ;[a, b] = await Promise.all([result.current.retry('t1', { clientRef: 'r1' }), result.current.retry('t1', { clientRef: 'r2' })])
+    })
+    expect(of('/tasks/t1/retry')).toHaveLength(2)
+    expect(refs.sort()).toEqual(['r1', 'r2'])
+    expect(a?.task.id).toBe('new-r1')
+    expect(b?.task.id).toBe('new-r2')
+  })
+
   it('a 409 with no earlier answer is a TaskRetryConflictError, shown in error', async () => {
     const { wrapper } = setup((path) => (path === '/tasks/t1/retry' ? json({ error: 'client_ref names another task' }, 409) : json({}, 404)))
     const { result } = renderHook(() => useRetryTask(), { wrapper })
@@ -256,6 +379,40 @@ describe('useRetryTask', () => {
     expect(err).toBeInstanceOf(TaskRetryConflictError)
     expect(result.current.error).toBe(err)
     expect(result.current.retrying).toBe(false)
+  })
+})
+
+describe('TaskPage', () => {
+  it('asks for no_reply and tries a no-reply task again with the server retry, not a new start', async () => {
+    const onRetried = vi.fn()
+    const { of, wrapper } = setup((path, p) => {
+      if (path === '/tasks/t1') return json(row({ state: p.get('with_no_reply') === '1' ? 'no_reply' : 'done', inputs: { topic: 'x' } }))
+      if (path === '/runs/t1') return json({ task_id: 't1', children: [] })
+      if (path === '/tasks/t1/files') return json([])
+      if (path === '/task-kinds') return json([])
+      if (path === '/tasks/t1/retry') return json(row({ id: 't9', state: 'queued', retry_of: 't1', ended_at: null }), 201)
+      return json({ error: 'not found' }, 404)
+    })
+    render(<TaskPage taskId="t1" kinds={[]} onRetried={onRetried} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(onRetried).toHaveBeenCalledTimes(1))
+    expect(onRetried.mock.calls[0][0]).toMatchObject({ id: 't9', retryOf: 't1' })
+    expect(of('/tasks/t1')[0].params.get('with_no_reply')).toBe('1')
+    expect(of('/tasks/t1/retry')).toHaveLength(1)
+    expect(of('/tasks').filter((c) => c.init?.method === 'POST')).toHaveLength(0)
+  })
+
+  it('shows the 409 of a task with no start to repeat', async () => {
+    const { wrapper } = setup((path) => {
+      if (path === '/tasks/t1') return json(row({ state: 'failed', kind: null }))
+      if (path === '/runs/t1') return json({ task_id: 't1', children: [] })
+      if (path === '/tasks/t1/files') return json([])
+      if (path === '/tasks/t1/retry') return json({ error: 'this task has no start to repeat' }, 409)
+      return json({ error: 'not found' }, 404)
+    })
+    render(<TaskPage taskId="t1" kinds={[]} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/no start to repeat/)).toBeTruthy()
   })
 })
 

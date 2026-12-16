@@ -241,7 +241,7 @@ token.
 
 ### Threads, pages and retry (Tasks redesign)
 
-These need a server with the Tasks redesign (distri-cloud contract v1). Each
+These need a server with the Tasks redesign (distri-cloud contract v2). Each
 asks for `no_reply` explicitly, so a task that ended with its question
 unanswered shows as `no_reply`, and a state word this client does not know
 shows as `unknown` (never as working).
@@ -270,9 +270,20 @@ await retry(); // POST /v1/tasks/{id}/retry; a double tap sends one request
 
 `useRetryTask().retry(taskId)` retries from a list row. Each retry carries a
 `clientRef`: sending it again answers with the same new task; a `clientRef` of
-another task is a `TaskRetryConflictError` (409). `useTasks` and the bare
-`useTaskCounts()` / `useTask(id)` read as they did in 0.6.0 (no `no_reply`
-unless asked).
+another task is a `TaskRetryConflictError` (409), and so is a task with no
+start to repeat (a chat's). The `clientRef` is the hook's own: `useTask().retry()`
+and a separate `useRetryTask()` retrying the same task send two, so a double
+tap across the two can show the second as a 409. `TaskPage` uses
+`useTask(id, { withNoReply: true })` and its Try again calls `retry()`.
+
+`useTaskThreads` and `useTaskPage` stay live on `GET /v1/events`: they refetch
+on an event of a thread or task on the page (events carry `thread_id`), and on
+a new task or a new question anywhere. A change to a thread off the page that
+only reorders it shows on the next of those, a poll, or a reopened stream.
+
+`useTasks` and the bare `useTaskCounts()` / `useTask(id)` read as they did in
+0.6.0 (no `no_reply` unless asked); counts now always carry `noReply` (0 unless
+asked), which a deep-equal check will see.
 
 Build before the server is there with the in-memory API:
 

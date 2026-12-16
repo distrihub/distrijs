@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   NewTask,
+  TaskEvent,
   Question,
   QuestionAnswer,
   TaskCounts,
@@ -26,6 +27,21 @@ interface Loadable {
 
 function toError(e: unknown, fallback: string): Error {
   return e instanceof Error ? e : new Error(fallback);
+}
+
+/**
+ * Whether a live event can change a page that shows `threads` (and `tasks`):
+ * an event of one of them; a new task or a new question anywhere (a new
+ * thread, or one that now waits on the caller, can come onto the page); or an
+ * event with no thread (a server before the Tasks redesign: refresh as before).
+ * A change to a thread off the page that only reorders it waits for the next
+ * of these, a polling tick, or a reopened stream.
+ */
+function touchesPage(ev: TaskEvent, threads: Set<string>, tasks: Set<string>): boolean {
+  if (!ev.type.startsWith('task.') && !ev.type.startsWith('question.')) return false;
+  if (ev.type === 'task.created' || ev.type === 'question.opened') return true;
+  if (!ev.threadId) return true;
+  return threads.has(ev.threadId) || (!!ev.taskId && tasks.has(ev.taskId)) || (!!ev.parentTaskId && tasks.has(ev.parentTaskId));
 }
 
 /** A call the hooks need that this TaskApi does not have (a TaskApi written before the Tasks redesign). */
@@ -150,10 +166,12 @@ export function useTaskPage(query: TaskListQuery = {}, options: UseTasksOptions 
     `page:${JSON.stringify(q)}`,
     { rows: [], total: 0, hasMore: false },
   );
+  const shown = useRef({ threads: new Set<string>(), tasks: new Set<string>() });
+  shown.current = { threads: new Set(data.rows.map((t) => t.threadId)), tasks: new Set(data.rows.map((t) => t.id)) };
   const live = useTaskLive(() => void refetch(), {
     ...options,
     enabled,
-    filter: (ev) => ev.type.startsWith('task.') || ev.type.startsWith('question.'),
+    filter: (ev) => touchesPage(ev, shown.current.threads, shown.current.tasks),
   });
   return { tasks: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
 }
@@ -174,7 +192,8 @@ export interface UseTaskThreadsResult extends Loadable {
  * `ended`), `tags`, `kind`, `agentId`, `search` (titles), `order`
  * (`activity` / `ended_at`), `limit` / `offset`. `no_reply` is its own
  * state; a state this client does not know is `unknown`. Needs a TaskApi with
- * `listTaskThreads`.
+ * `listTaskThreads`. Live: it refetches on an event of a thread on the page
+ * (events carry `thread_id`), and on a new task or question anywhere.
  */
 export function useTaskThreads(query: TaskThreadQuery = {}, options: UseTasksOptions = {}): UseTaskThreadsResult {
   const { enabled = true } = options;
@@ -191,10 +210,15 @@ export function useTaskThreads(query: TaskThreadQuery = {}, options: UseTasksOpt
     `threads:${key}`,
     { rows: [], total: 0, hasMore: false },
   );
+  const shown = useRef({ threads: new Set<string>(), tasks: new Set<string>() });
+  shown.current = {
+    threads: new Set(data.rows.map((t) => t.threadId)),
+    tasks: new Set(data.rows.flatMap((t) => t.tasks.map((x) => x.id))),
+  };
   const live = useTaskLive(() => void refetch(), {
     ...options,
     enabled,
-    filter: (ev) => ev.type.startsWith('task.') || ev.type.startsWith('question.'),
+    filter: (ev) => touchesPage(ev, shown.current.threads, shown.current.tasks),
   });
   return { threads: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
 }
@@ -289,6 +313,8 @@ export interface UseRetryTaskResult {
    * Start a failed, canceled or no-reply task again. One `clientRef` per task
    * for the hook's life: calling again for the same task (a double tap)
    * shares the call in flight, or answers with the task it already started.
+   * An explicit `clientRef` that differs is its own request. The memory is
+   * this hook's: two hooks retrying the same task send two `clientRef`s.
    */
   retry: (taskId: string, options?: TaskRetryOptions) => Promise<TaskRetryResult>;
   retrying: boolean;
@@ -300,40 +326,46 @@ export function useRetryTask(): UseRetryTaskResult {
   const api = useTaskApi();
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** The hook's own clientRef per task. */
   const refs = useRef(new Map<string, string>());
+  /** By task and clientRef. */
   const inFlight = useRef(new Map<string, Promise<TaskRetryResult>>());
   const done = useRef(new Map<string, TaskRetryResult>());
 
   const retry = useCallback(
     (taskId: string, options: TaskRetryOptions = {}): Promise<TaskRetryResult> => {
-      const pending = inFlight.current.get(taskId);
+      let clientRef = options.clientRef;
+      if (!clientRef) {
+        clientRef = refs.current.get(taskId) ?? uuid();
+        refs.current.set(taskId, clientRef);
+      }
+      const key = `${taskId}\u0000${clientRef}`;
+      const pending = inFlight.current.get(key);
       if (pending) return pending;
       if (!api) return Promise.reject(new Error('Distri client not ready'));
       if (!api.retryTask) return Promise.reject(missing('retryTask'));
-      const clientRef = options.clientRef ?? refs.current.get(taskId) ?? uuid();
-      refs.current.set(taskId, clientRef);
       setRetrying(true);
       setError(null);
       const call = api
         .retryTask(taskId, { clientRef })
         .then((result) => {
-          done.current.set(taskId, result);
+          done.current.set(key, result);
           return result;
         })
         .catch((e: unknown) => {
-          // Two taps sent at nearly the same moment can get a 409 for the
-          // second: keep the first answer (contract v1).
-          const first = done.current.get(taskId);
+          // Two taps of one retry sent at nearly the same moment can get a 409
+          // for the second: keep the first answer (contract v2).
+          const first = done.current.get(key);
           if (e instanceof TaskRetryConflictError && first) return { ...first, existing: true };
           const err = toError(e, 'Failed to retry the task');
           setError(err);
           throw err;
         })
         .finally(() => {
-          inFlight.current.delete(taskId);
+          inFlight.current.delete(key);
           setRetrying(inFlight.current.size > 0);
         });
-      inFlight.current.set(taskId, call);
+      inFlight.current.set(key, call);
       return call;
     },
     [api],

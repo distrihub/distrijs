@@ -40,6 +40,7 @@ export type {
   TaskListQuery,
   TaskCountsQuery,
   TaskOrder,
+  TaskStateFilter,
   TaskPage,
   TaskStep,
   TaskQuestion,

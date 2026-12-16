@@ -116,7 +116,7 @@ function matches(t: TaskRow, q: TaskListQuery, me: TaskStartedBy): boolean {
   if (q.threadId && t.threadId !== q.threadId) return false;
   if (q.kind && t.kind !== q.kind) return false;
   if (q.agentId && t.agentId !== q.agentId) return false;
-  const states = [...(q.state ? [q.state] : []), ...(q.states ?? [])];
+  const states: TaskRowState[] = [...(q.state ? [q.state] : []), ...(q.states ?? [])];
   const asks = !!q.withNoReply || states.includes('no_reply');
   const state = asks ? t.state : hideNoReply(t).state;
   if (states.length && !states.includes(state)) return false;
