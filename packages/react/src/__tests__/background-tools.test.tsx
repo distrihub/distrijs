@@ -3,6 +3,7 @@ import React from 'react'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import type { BackgroundEventSource, DistriClient, TaskEvent } from '@distri/core'
 import { DistriProvider, useDistri } from '../DistriProvider'
+import { useDistriAuth } from '../DistriAuthProvider'
 import { taskEventHubFor, TaskApiProvider, useTaskLive } from '@distri/state/react'
 import { DistriClient as RealClient } from '@distri/core'
 import { BackgroundToolsProvider, useBackgroundCalls, type BackgroundClientTool } from '../background/BackgroundToolsProvider'
@@ -543,6 +544,92 @@ describe('DistriProvider tools', () => {
 
       view.rerender(app({ accessToken: bob }))
       await waitFor(() => expect(streams.some((x) => !x.closed && x.auth === `Bearer ${bob}`)).toBe(true))
+    })
+  }
+
+  for (const variant of ["the client's token", "the client's and the provider's token"] as const) {
+    it(`a clientId embed refreshing its token (${variant} briefly null) keeps useTaskLive's stream open`, async () => {
+      const streams: { auth: string; write: (text: string) => void; closed: boolean }[] = []
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        const auth = new Headers(init?.headers).get('authorization') ?? ''
+        if (url.pathname === '/v1/events') {
+          let controller!: ReadableStreamDefaultController<Uint8Array>
+          const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+          const stream = { auth, closed: false, write: (text: string) => controller.enqueue(new TextEncoder().encode(text)) }
+          init?.signal?.addEventListener('abort', () => {
+            stream.closed = true
+            try {
+              controller.close()
+            } catch {
+              // already closed
+            }
+          })
+          streams.push(stream)
+          return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        return new Response('{}', { status: 404 })
+      })
+      const sse = (taskId: string) => `event: task.updated\ndata: ${JSON.stringify({ type: 'task.updated', task_id: taskId, at: 1 })}\n\n`
+      const realNow = Date.now()
+      const embedToken = (n: string, expMs: number) =>
+        `h.${btoa(JSON.stringify({ sub: 'minter', end_user_provider: 'api', end_user_external_id: 'teacher-1', n, exp: Math.floor(expMs / 1000) })).replace(/=+$/, '')}.s`
+      const first = embedToken('1', realNow + 3_600_000)
+      const second = embedToken('2', realNow + 36_000_000)
+      const reached: string[] = []
+      const driver: { auth?: ReturnType<typeof useDistriAuth>; client?: ReturnType<typeof useDistri>['client'] } = {}
+      function Driver() {
+        driver.auth = useDistriAuth()
+        driver.client = useDistri().client
+        return null
+      }
+      function Hook() {
+        useTaskLive(() => {}, { debounceMs: 0, filter: (ev) => (reached.push(ev.taskId ?? '?'), true) })
+        return null
+      }
+      /** What the embed's provisioner does when it has a token (AuthLoading). */
+      const provision = (token: string) =>
+        act(async () => {
+          driver.auth!.setToken(token)
+          driver.auth!.setStatus('authenticated')
+          driver.auth!.resolveAuth(token)
+        })
+      render(
+        <DistriProvider config={{ baseUrl: 'http://api.test/v1', clientId: 'app_1', retryAttempts: 0 }}>
+          <Driver />
+          <Hook />
+        </DistriProvider>,
+      )
+      await waitFor(() => expect(driver.auth?.status).toBe('loading')) // the stream asked for a token
+      await provision(first)
+      await waitFor(() => expect(streams.some((x) => x.auth === `Bearer ${first}`)).toBe(true))
+      const live = streams.find((x) => x.auth === `Bearer ${first}`)!
+      await act(async () => live.write(sse('before')))
+      await waitFor(() => expect(reached).toContain('before'))
+      const opened = streams.length
+
+      // An hour later the token is expiring: the next request starts the embed's refresh.
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow + 3_590_000)
+      void driver.client!.fetch('/ping').catch(() => {})
+      await waitFor(() => expect(driver.auth?.status).toBe('loading'))
+      expect(driver.client!.getTokens().accessToken).toBeUndefined() // the client cleared it
+      if (variant === "the client's and the provider's token") await act(async () => driver.auth!.setToken(null))
+      await act(async () => {
+        live.write(sse('during'))
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      expect(reached).toContain('during')
+      expect(live.closed).toBe(false)
+
+      await provision(second)
+      await act(async () => {
+        live.write(sse('after'))
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      expect(reached).toEqual(expect.arrayContaining(['before', 'during', 'after']))
+      expect(live.closed).toBe(false) // the same stream all along: never closed or reopened
+      expect(streams.length).toBe(opened)
+      expect(driver.client!.getTokens().accessToken).toBe(second)
     })
   }
 

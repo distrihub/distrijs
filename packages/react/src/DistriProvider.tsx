@@ -131,20 +131,26 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   // goes into it here, before any effect under this provider sends a request. Only a
   // change is pushed, so a token the client refreshed itself is never overwritten.
   const pushedToken = useRef<string | null | undefined>(undefined);
+  /** Whom the last token present named: a token briefly gone (an embed's refresh) is no new person. */
+  const lastIdentity = useRef<string | undefined>(undefined);
   useIsomorphicLayoutEffect(() => {
     if (!client) return;
     if (pushedToken.current === undefined) {
       pushedToken.current = bgToken;
+      if (bgToken) lastIdentity.current = tokenIdentity(bgToken);
       return;
     }
     if (pushedToken.current === bgToken) return;
-    const before = pushedToken.current;
     pushedToken.current = bgToken;
     client.setTokens({ accessToken: bgToken ?? undefined });
+    if (!bgToken) return;
     // Another person: the shared live stream signed in as the previous one, so reopen
     // it now (the hub also drops what the old stream still brings). A refresh of the
-    // same person keeps it open.
-    if (bgToken && tokenIdentity(before) !== tokenIdentity(bgToken)) taskEventHubFor(client).reopen();
+    // same person, also through a moment with no token, keeps it open.
+    const identity = tokenIdentity(bgToken);
+    const before = lastIdentity.current;
+    lastIdentity.current = identity;
+    if (before !== undefined && before !== identity) taskEventHubFor(client).reopen();
   }, [client, bgToken]);
   const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
@@ -157,11 +163,13 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   useIsomorphicLayoutEffect(() => {
     if (!client) return;
     if (bgToken) hadToken.current = true;
-    const signedOut = !authReady || (!bgToken && !isAuthInProgress && (usesTokens || hadToken.current));
+    // Before the first token (an embed still provisioning) nobody has signed out: the
+    // stream's own request asks for the token.
+    const signedOut = !authReady || (!bgToken && !isAuthInProgress && hadToken.current);
     const hub = taskEventHubFor(client);
     if (signedOut) hub.pause();
     else if (hub.isPaused) hub.reopen();
-  }, [client, authReady, bgToken, isAuthInProgress, usesTokens]);
+  }, [client, authReady, bgToken, isAuthInProgress]);
 
   const contextValue: DistriContextValue = useMemo(() => ({
     client,

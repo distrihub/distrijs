@@ -94,8 +94,9 @@ const tools = [
   Otherwise, restart the runner after it halts: remount `BackgroundToolsProvider`, or call `stop()` and
   `start()` on a `BackgroundCallRunner`.
 - **A 401 on a checked token** (clock skew, a rotated key): the client refreshes its token, and the
-  runner sends the same request once more with the refreshed token, checking whom it names again. A
-  second 401 gives the call up in this tab: a result is not sent, the claim goes back, and another tab
+  runner sends the same request once more with the refreshed token, checking whom it names again. If
+  the refresh hands back the same token (an embed's cached one), it is not sent again. A second 401, or
+  the same token back, gives the call up in this tab: a result is not sent, the claim goes back, and another tab
   may run it. A card's answer shows the error, and the person can answer again. If no token comes back
   (the refresh fails), nothing is sent: the result is held and tried again like a server error, at most
   `resendRounds` rounds. Then the call is given up in this tab, never rerun here, and another tab may
