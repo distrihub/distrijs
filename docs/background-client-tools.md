@@ -66,7 +66,20 @@ const tools = [
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s
-  apart (`resendRounds`, `resendEveryMs`). The handler never runs twice.
+  apart (`resendRounds`, `resendEveryMs`). The handler never runs twice in a tab. If the claim's lease
+  runs out meanwhile, the tab claims it again as its own and goes on with the same result. A tab
+  closing during the wait sends the result once more (`keepalive`) before it releases the claim. When
+  every round fails, the tab gives the call back, and **another tab may then run it** before its
+  deadline.
+- **Worst case per call**, when the server keeps failing: 5 rounds × 4 tries = 20 `complete` requests,
+  each of which the client may itself retry on a network error (`retryAttempts`, default 3), so up to
+  about 80 POSTs. Add a renewal every 40 s and a claim, plus a release when it ends.
+- **A 409** is read by its `status` (contract r2), never by `claimed_by`, which end users don't get.
+  `status: "claimed"` with `mine: false` (or no `mine`), or a lease body with `until` and no `status`,
+  means another tab holds it: this tab drops its result and does not mark the call done, so a later
+  list takes it after a release or the lease running out. With `mine: true` it is this tab's own lapsed
+  claim: it claims again and keeps the result. Any other `status` (completed, expired, canceled) is
+  done.
 - **A tool that waits on a person** (`waitsOnPerson: 'approval' | 'question'`, or a call the server marks
   `waits_on_person`) is never claimed or run unattended. It becomes a card on every screen that may
   answer it. The first answer wins. The other cards close and say who answered (`answered_by`).

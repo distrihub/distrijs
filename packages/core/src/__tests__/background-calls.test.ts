@@ -3,6 +3,7 @@ import { DistriClient } from '../distri-client'
 import {
   BackgroundCallRunner,
   BACKGROUND_TOOL_FAILED,
+  completeBackgroundCall,
   backgroundCallFromWire,
   listBackgroundCalls,
   type BackgroundCallsState,
@@ -48,6 +49,12 @@ class FakeServer {
   completeFailures: number[] = []
   /** Called when a claim arrives, before it is answered. */
   onClaim?: () => void
+  /** 409 bodies as #397 sends them to an end user today: `{claimed: false, until}`, no claimed_by, no status. */
+  endUserBodies = false
+  /** Send `status: "claimed"` and `mine` on held 409s (the contract, once #397 ships it). */
+  sendMine = true
+  /** The Authorization header of each request. */
+  auth: string[] = []
 
   add(c: Partial<FakeCall> & { call_id: string; tool: string }): FakeCall {
     const call: FakeCall = { task_id: 'task-1', input: {}, status: 'pending', ...c }
@@ -69,6 +76,7 @@ class FakeServer {
     const method = (init?.method ?? 'GET').toUpperCase()
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     this.requests.push({ method, path: path + url.search, body, keepalive: init?.keepalive })
+    this.auth.push(new Headers(init?.headers).get('authorization') ?? '')
     const now = Date.now()
 
     if (method === 'GET' && path === '/pending-calls') {
@@ -84,7 +92,10 @@ class FakeServer {
           asked_at: '2026-12-16T10:00:00Z',
           ...(c.waits_on_person ? { waits_on_person: c.waits_on_person } : {}),
           ...(c.claimed_by && c.claimed_until! > now
-            ? { claimed_by: c.claimed_by, claimed_until: new Date(c.claimed_until!).toISOString() }
+            ? {
+                ...(this.endUserBodies ? {} : { claimed_by: c.claimed_by }),
+                claimed_until: new Date(c.claimed_until!).toISOString(),
+              }
             : {}),
         }))
       return this.json(200, rows)
@@ -100,6 +111,18 @@ class FakeServer {
       if (op === 'claim') this.onClaim?.()
       const instance = body?.instance_id
       const heldByOther = call.claimed_by && call.claimed_by !== instance && call.claimed_until! > now
+      const held409 = (mine: boolean) =>
+        this.json(
+          409,
+          this.endUserBodies
+            ? { claimed: false, until: new Date(call.claimed_until!).toISOString() }
+            : {
+                claimed: false,
+                claimed_by: call.claimed_by,
+                until: new Date(call.claimed_until!).toISOString(),
+                ...(this.sendMine ? { status: 'claimed', mine } : {}),
+              },
+        )
       if (op === 'answer') {
         if (call.status !== 'pending') return this.json(409, { status: 'conflict' })
         call.status = 'completed'
@@ -116,12 +139,13 @@ class FakeServer {
       }
       if (call.status !== 'pending') return this.json(409, { claimed: false, status: call.status })
       if (op === 'claim') {
-        if (heldByOther) {
-          return this.json(409, { claimed: false, claimed_by: call.claimed_by, until: new Date(call.claimed_until!).toISOString() })
-        }
+        if (heldByOther) return held409(false)
+      } else if (!call.claimed_by) {
+        return this.json(409, { claimed: false, status: 'pending' })
       } else if (call.claimed_by !== instance || call.claimed_until! <= now) {
-        // renew: the holder only, and only while its lease runs
-        return this.json(409, { claimed: false, ...(call.claimed_by ? { claimed_by: call.claimed_by } : {}) })
+        // renew: the holder only, and only while its lease runs; an expired lease of
+        // our own is reported as held by us (mine).
+        return held409(call.claimed_by === instance)
       }
       call.claimed_by = instance
       call.claimed_until = now + (body?.lease_secs ?? 60) * 1000
@@ -137,7 +161,7 @@ class FakeServer {
       if (failure) return this.json(failure, { id: call.call_id, status: 'invalid', error: 'the result does not fit' })
       if (call.status !== 'pending') return this.json(409, { id: call.call_id, status: call.status })
       if (call.claimed_by && call.claimed_until! > now && body?.instance_id !== call.claimed_by) {
-        return this.json(409, { id: call.call_id, status: 'claimed', claimed_by: call.claimed_by })
+        return this.json(409, { id: call.call_id, status: 'claimed', mine: false, ...(this.endUserBodies ? {} : { claimed_by: call.claimed_by }) })
       }
       call.status = 'completed'
       call.result = JSON.stringify(body.result)
@@ -538,7 +562,7 @@ describe('BackgroundCallRunner', () => {
     await r.stop()
   })
 
-  it('a 409 claimed by another tab on completion ends quietly', async () => {
+  it('a 409 claimed by another tab on completion drops the result quietly, without marking it done', async () => {
     const call = server.add({ call_id: 'c1', tool: 'lookup' })
     const { runner: r, errors } = runner(
       [
@@ -556,9 +580,15 @@ describe('BackgroundCallRunner', () => {
     )
     r.start()
     await settle()
-    expect(r.state.recent[0].outcome).toBe('lost')
+    expect(r.state.recent[0].outcome).toBe('claim_lost')
     expect(server.calls.get('c1')!.status).toBe('pending')
     expect(errors).toEqual([])
+    // Not done: after the other tab gives it back, a later list takes it.
+    call.claimed_by = undefined
+    call.claimed_until = undefined
+    await r.refresh()
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(2)
     await r.stop()
   })
 
@@ -727,6 +757,128 @@ describe('BackgroundCallRunner', () => {
       feed.emit({ type: 'client_tool.closed', callId: `q${i}`, taskId: 'task-1', data: { type: 'client_tool.closed', call_id: `q${i}` } })
     }
     expect(r.state.cards.length).toBe(50)
+    await r.stop()
+  })
+
+  describe('409 bodies (contract r2: status and mine)', () => {
+    async function outcomeOf(body: unknown, opts: { instanceId?: string; resend?: boolean } = {}) {
+      globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(body), { status: 409 })) as unknown as typeof fetch
+      return completeBackgroundCall(client(), 'c1', 'x', { instanceId: 'tab-1', ...opts })
+    }
+    it('reads status and mine, never claimed_by alone', async () => {
+      expect(await outcomeOf({ status: 'claimed', mine: true })).toBe('mine')
+      expect(await outcomeOf({ status: 'claimed', mine: false, claimed_by: 'tab-2' })).toBe('held_elsewhere')
+      expect(await outcomeOf({ status: 'claimed' })).toBe('held_elsewhere') // a missing mine is false
+      expect(await outcomeOf({ status: 'completed' })).toBe('closed')
+      expect(await outcomeOf({ status: 'completed' }, { resend: true })).toBe('duplicate')
+      expect(await outcomeOf({ status: 'expired' })).toBe('closed')
+    })
+  })
+
+  it("an end user's 409 for a call held elsewhere (no claimed_by) is not done: taken after the release", async () => {
+    server.endUserBodies = true
+    server.add({ call_id: 'c1', tool: 'lookup', claimed_by: 'tab-2', claimed_until: Date.now() + 60_000 })
+    const handler = vi.fn(() => 'x')
+    const feed = manualFeed()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { instanceId: 'tab-1', events: feed.source })
+    r.start()
+    // The list shows an end user only claimed_until: the tab leaves the call alone.
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(0)
+    // The feed's waiting event carries no lease: the tab claims, and gets the end user's
+    // 409 body (no claimed_by, no status). Held elsewhere, not done.
+    feed.emit(waiting(server.calls.get('c1')!))
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+    expect(handler).not.toHaveBeenCalled()
+    // The holder gives it back; the next list takes it.
+    server.calls.get('c1')!.claimed_by = undefined
+    server.calls.get('c1')!.claimed_until = undefined
+    feed.emit(null)
+    await settle()
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    await r.stop()
+  })
+
+  it('a lease that runs out during resends is claimed again: one handler run, one completion', async () => {
+    vi.useFakeTimers()
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500]
+    const handler = vi.fn(() => 'found')
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      leaseSecs: 1,
+      renewEveryMs: 2_000,
+      resendEveryMs: 5_000,
+      completeRetry: { attempts: 1 },
+    })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(completes()).toHaveLength(1) // the 500
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(server.of('/pending-calls/c1/claim').length).toBeGreaterThanOrEqual(2) // claimed again as its own
+    expect(completes()).toHaveLength(2)
+    expect(call.status).toBe('completed')
+    expect(call.result).toBe(JSON.stringify('found'))
+    expect(r.state.recent[0].outcome).toBe('completed')
+    expect(errors).toHaveLength(1) // the 500 only
+    await r.stop()
+  })
+
+  it('pagehide during a resend wait sends the result once with keepalive, then releases', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500]
+    const unload = new EventTarget()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'found' }], {
+      instanceId: 'tab-1',
+      unloadTarget: unload as unknown as Window,
+      completeRetry: { attempts: 1 },
+      resendEveryMs: 60_000,
+    })
+    r.start()
+    await settle()
+    expect(completes()).toHaveLength(1)
+    unload.dispatchEvent(new Event('pagehide'))
+    await settle()
+    const tail = server.requests.slice(-2)
+    expect(tail.map((q) => q.path)).toEqual(['/pending-calls/c1/complete', '/pending-calls/c1/release'])
+    expect(tail.every((q) => q.keepalive === true)).toBe(true)
+    expect(tail[0].body).toEqual({ result: 'found', instance_id: 'tab-1' })
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    await r.stop()
+  })
+
+  it('a real DistriClient that gets a new JWT on expiry sends it on /renew and /complete', async () => {
+    vi.useFakeTimers()
+    const jwt = (sub: string, exp: number) =>
+      `h.${btoa(JSON.stringify({ sub, exp: Math.floor(exp / 1000) })).replace(/=+$/, '')}.s`
+    const first = jwt('first', Date.now() + 100_000)
+    const second = jwt('second', Date.now() + 3_600_000)
+    const refresh = vi.fn(async () => second)
+    const real = new DistriClient({ baseUrl: BASE, accessToken: first, tokenRefreshSkewMs: 0, onTokenRefresh: refresh, retryAttempts: 0 })
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const gate = deferred()
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], {
+      client: real,
+      instanceId: 'tab-1',
+    })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    const claimAt = server.requests.findIndex((q) => q.path === '/pending-calls/c1/claim')
+    expect(server.auth[claimAt]).toBe(`Bearer ${first}`)
+    // Renewals at 40 s and 80 s use the first token; at 120 s it has expired.
+    await vi.advanceTimersByTimeAsync(120_000)
+    const renews = server.requests.map((q, i) => [q, server.auth[i]] as const).filter(([q]) => q.path.endsWith('/renew'))
+    expect(renews).toHaveLength(3)
+    expect(renews[0][1]).toBe(`Bearer ${first}`)
+    expect(renews[2][1]).toBe(`Bearer ${second}`)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    gate.resolve('x')
+    await vi.advanceTimersByTimeAsync(0)
+    const completeAt = server.requests.findIndex((q) => q.path === '/pending-calls/c1/complete')
+    expect(server.auth[completeAt]).toBe(`Bearer ${second}`)
     await r.stop()
   })
 

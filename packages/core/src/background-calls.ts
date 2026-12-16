@@ -118,12 +118,36 @@ export type BackgroundCallsClient = Pick<DistriClient, 'fetch' | 'answerQuestion
 /** The outcome of a claim or a renewal. */
 export type LeaseOutcome =
   | { held: true; until?: string }
-  /** Another instance holds it (409 with `claimed_by`). */
+  /** Another instance holds it: retry later, never done (409 `status: "claimed"`, `mine: false`). */
   | { held: false; reason: 'held_elsewhere'; claimedBy?: string; until?: string }
-  /** It closed (409 with `status`), or its lease ran out before a renewal. */
+  /** This instance's own claim, whose lease ran out: claim it again (409 `status: "claimed"`, `mine: true`). */
+  | { held: false; reason: 'mine'; until?: string }
+  /** It closed (409 with any other `status`: completed, expired, canceled). */
   | { held: false; reason: 'closed'; status?: string }
   /** Unknown, or not the caller's to take (404). */
   | { held: false; reason: 'not_found' };
+
+/**
+ * What a 409 says (contract r2, B's ruling): read `status`, not `claimed_by`
+ * (absent for end users). `status: "claimed"` is held, and `mine` says whose (a
+ * missing `mine` is false). A body with no `status` but a lease (`until` or
+ * `claimed_by`) is held too: the claim and renew routes before `mine`, and an
+ * end user's. `claimed_by` naming this very instance also counts as `mine`
+ * until every server sends `mine`. Any other `status` is closed.
+ */
+function conflictOf(
+  payload: Wire | undefined,
+  instanceId?: string,
+): { held: true; mine: boolean; claimedBy?: string; until?: string } | { held: false; status?: string } {
+  const status = str(payload?.status);
+  const until = str(payload?.until);
+  const by = str(payload?.claimed_by);
+  if (status === 'claimed' || (!status && (until || by))) {
+    const mine = payload?.mine === true || (!!instanceId && by === instanceId);
+    return { held: true, mine, ...(by ? { claimedBy: by } : {}), ...(until ? { until } : {}) };
+  }
+  return { held: false, ...(status ? { status } : {}) };
+}
 
 async function readJson(response: Response): Promise<Wire | undefined> {
   try {
@@ -135,12 +159,13 @@ async function readJson(response: Response): Promise<Wire | undefined> {
   }
 }
 
-function leaseOutcome(status: number, payload: Wire | undefined, what: string, id: string): LeaseOutcome {
+function leaseOutcome(status: number, payload: Wire | undefined, what: string, id: string, instanceId: string): LeaseOutcome {
   if (status === 404) return { held: false, reason: 'not_found' };
   if (status === 409) {
-    const by = str(payload?.claimed_by);
-    if (by) return { held: false, reason: 'held_elsewhere', claimedBy: by, ...(str(payload?.until) ? { until: str(payload?.until) } : {}) };
-    return { held: false, reason: 'closed', ...(str(payload?.status) ? { status: str(payload?.status) } : {}) };
+    const c = conflictOf(payload, instanceId);
+    if (c.held && c.mine) return { held: false, reason: 'mine', ...(c.until ? { until: c.until } : {}) };
+    if (c.held) return { held: false, reason: 'held_elsewhere', ...(c.claimedBy ? { claimedBy: c.claimedBy } : {}), ...(c.until ? { until: c.until } : {}) };
+    return { held: false, reason: 'closed', ...(c.status ? { status: c.status } : {}) };
   }
   if (status >= 200 && status < 300) return { held: true, ...(str(payload?.until) ? { until: str(payload?.until) } : {}) };
   throw new ApiError(`Failed to ${what} pending call ${id}: ${status}`, status, payload);
@@ -211,7 +236,7 @@ export async function claimBackgroundCall(
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
 ): Promise<LeaseOutcome> {
   const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs });
-  return leaseOutcome(response.status, await readJson(response), 'claim', id);
+  return leaseOutcome(response.status, await readJson(response), 'claim', id, instanceId);
 }
 
 /** `POST /v1/pending-calls/{id}/renew {instance_id, lease_secs}`: the holder only. */
@@ -222,7 +247,7 @@ export async function renewBackgroundCall(
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
 ): Promise<LeaseOutcome> {
   const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs });
-  return leaseOutcome(response.status, await readJson(response), 'renew', id);
+  return leaseOutcome(response.status, await readJson(response), 'renew', id, instanceId);
 }
 
 /**
@@ -246,11 +271,30 @@ export async function releaseBackgroundCall(
 }
 
 /**
- * How a completion ended. `closed`: answered first by someone else, expired or
- * canceled (409); `lost`: unknown, or not the caller's to take (404), or claimed
- * by another instance (409 `claimed`).
+ * How a completion ended.
+ * - `completed`, or `duplicate`: an earlier try of the same result went through;
+ * - `closed`: answered first by someone else, expired or canceled (409); done;
+ * - `lost`: unknown, or not the caller's to take (404), or `signal` aborted; done;
+ * - `held_elsewhere`: another instance holds the claim (409 `claimed`, `mine: false`);
+ *   not done: a later list may take it after a release or the lease running out;
+ * - `mine`: this instance's own claim, whose lease ran out (409 `claimed`, `mine: true`):
+ *   claim it again and send the same result.
  */
-export type BackgroundCompleteOutcome = 'completed' | 'duplicate' | 'closed' | 'lost';
+export type BackgroundCompleteOutcome = 'completed' | 'duplicate' | 'closed' | 'lost' | 'held_elsewhere' | 'mine';
+
+/** Waits `ms`, or less when `signal` aborts first. */
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
 
 /** Retries of `complete` after a network error or a 5xx (the result is the one write a client must not lose). */
 export interface BackgroundCompleteRetry {
@@ -271,10 +315,18 @@ export async function completeBackgroundCall(
   client: Pick<DistriClient, 'fetch'>,
   id: string,
   result: unknown,
-  options: { instanceId?: string; retry?: BackgroundCompleteRetry; signal?: AbortSignal } = {},
+  options: {
+    instanceId?: string;
+    retry?: BackgroundCompleteRetry;
+    signal?: AbortSignal;
+    /** A resend of a result an earlier round may already have delivered. */
+    resend?: boolean;
+    /** Send as the page unloads (one try). */
+    keepalive?: boolean;
+  } = {},
 ): Promise<BackgroundCompleteOutcome> {
   const signal = options.signal;
-  const attempts = Math.max(1, options.retry?.attempts ?? 4);
+  const attempts = options.keepalive ? 1 : Math.max(1, options.retry?.attempts ?? 4);
   const baseDelayMs = options.retry?.baseDelayMs ?? 1000;
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
@@ -286,11 +338,12 @@ export async function completeBackgroundCall(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
+        ...(options.keepalive ? { keepalive: true } : {}),
       });
     } catch (e) {
       lastError = e;
       if (attempt < attempts) {
-        await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** (attempt - 1)));
+        await wait(baseDelayMs * 2 ** (attempt - 1), signal);
         continue;
       }
       throw e;
@@ -299,13 +352,16 @@ export async function completeBackgroundCall(
     const payload = await readJson(response);
     if (response.status === 404) return 'lost';
     if (response.status === 409) {
-      if (payload?.status === 'claimed') return 'lost';
-      if (payload?.status === 'completed' && options.instanceId && attempt > 1) return 'duplicate';
+      const c = conflictOf(payload, options.instanceId);
+      if (c.held) return c.mine ? 'mine' : 'held_elsewhere';
+      // Only the holder may complete a held call: a 409 completed after an earlier
+      // try (or round) of ours is that try having gone through.
+      if (c.status === 'completed' && options.instanceId && (attempt > 1 || options.resend)) return 'duplicate';
       return 'closed';
     }
     lastError = new ApiError(`Failed to complete pending call ${id}: ${response.status}`, response.status, payload);
     if (response.status >= 500 && attempt < attempts) {
-      await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** (attempt - 1)));
+      await wait(baseDelayMs * 2 ** (attempt - 1), signal);
       continue;
     }
     throw lastError;
@@ -413,6 +469,10 @@ interface Held {
   renewTimer?: ReturnType<typeof setInterval>;
   /** A result waiting to be sent again (after a network error or a 5xx). */
   resendTimer?: ReturnType<typeof setTimeout>;
+  /** The handler's result, once it has one (sent, or waiting for a resend). */
+  result?: { value: unknown };
+  /** A completion is on its way: a renewal now would race it. */
+  sending?: boolean;
   lost: boolean;
 }
 
@@ -557,8 +617,17 @@ export class BackgroundCallRunner {
   private onUnload = (): void => {
     this.unloading = true;
     for (const h of [...this.held.values()]) {
+      // A result waiting for a resend goes once more, with keepalive, before the release.
+      const waiting = h.resendTimer && h.result ? h.result : undefined;
       this.drop(h);
-      void releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
+      const release = () => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
+      if (waiting) {
+        void completeBackgroundCall(this.client, h.call.callId, waiting.value, { instanceId: this.instanceId, keepalive: true, resend: true })
+          .catch(() => 'lost')
+          .finally(release);
+      } else {
+        void release();
+      }
     }
   };
 
@@ -658,8 +727,9 @@ export class BackgroundCallRunner {
       return;
     }
     if (this.held.has(call.callId) || this.claiming.has(call.callId)) return;
-    // Held by another tab whose lease still runs: its claim would only answer 409.
-    if (call.claimedBy && call.claimedBy !== this.instanceId && call.claimedUntil && Date.parse(call.claimedUntil) > Date.now()) {
+    // Held by another tab whose lease still runs (an end user sees no claimed_by, only
+    // claimed_until; a call this tab holds is in `held`): its claim would only answer 409.
+    if (call.claimedBy !== this.instanceId && call.claimedUntil && Date.parse(call.claimedUntil) > Date.now()) {
       return;
     }
     if (!tool.handler) return;
@@ -677,8 +747,8 @@ export class BackgroundCallRunner {
     } finally {
       this.claiming.delete(call.callId);
     }
-    if (!outcome.held) {
-      // Another tab won, or the call closed: nothing to do here.
+    if (!outcome.held && outcome.reason !== 'mine') {
+      // Another tab holds it (a later list may take it), or the call closed (done).
       if (outcome.reason !== 'held_elsewhere') this.markDone(call.callId);
       return;
     }
@@ -717,22 +787,28 @@ export class BackgroundCallRunner {
   private async sendResult(h: Held, result: unknown, round: number): Promise<void> {
     const call = h.call;
     if (h.lost || this.held.get(call.callId) !== h || !this.started) return;
+    h.result = { value: result };
+    h.resendTimer = undefined;
     let done: BackgroundCompleteOutcome;
+    h.sending = true;
     try {
       done = await completeBackgroundCall(this.client, call.callId, result, {
         instanceId: this.instanceId,
         retry: this.completeRetry,
         signal: h.abort.signal,
+        resend: round > 1,
       });
     } catch (e) {
+      h.sending = false;
       if (h.lost || this.held.get(call.callId) !== h) return;
       this.onError?.(e, call);
       if (isTransient(e) && round < this.resendRounds) {
-        h.resendTimer = setTimeout(() => void this.sendResult(h, result, round + 1), this.resendEveryMs);
+        this.scheduleResend(h, result, round + 1);
         return;
       }
       // Never run again in this tab: the server refused the result, or it could not
-      // be sent. The claim goes back; the call's deadline decides what happens next.
+      // be sent. The claim goes back; another tab may still serve the call before its
+      // deadline.
       this.drop(h);
       this.markDone(call.callId);
       this.record(call, 'failed');
@@ -740,16 +816,62 @@ export class BackgroundCallRunner {
       void releaseBackgroundCall(this.client, call.callId, this.instanceId);
       return;
     }
+    h.sending = false;
     // Given back or stopped while it was being sent: whoever dropped it has said so.
     if (h.abort.signal.aborted && this.held.get(call.callId) !== h) return;
+    if (done === 'mine') {
+      // Our own lease ran out while the result waited: claim it again and send the same result.
+      if (round >= this.resendRounds + 1) return this.giveUp(h);
+      if (await this.reclaim(h)) return this.sendResult(h, result, round + 1);
+      return;
+    }
+    if (done === 'held_elsewhere') {
+      // Another tab holds it now: drop our result, never mark it done here.
+      this.lose(h);
+      return;
+    }
     this.drop(h);
     this.markDone(call.callId);
     this.record(call, done);
     this.emit();
   }
 
+  private scheduleResend(h: Held, result: unknown, round: number): void {
+    h.resendTimer = setTimeout(() => void this.sendResult(h, result, round), this.resendEveryMs);
+  }
+
+  private giveUp(h: Held): void {
+    this.drop(h);
+    this.markDone(h.call.callId);
+    this.record(h.call, 'failed');
+    this.emit();
+    void releaseBackgroundCall(this.client, h.call.callId, this.instanceId);
+  }
+
+  /**
+   * Claims a call this instance held again, after its lease ran out. True when
+   * it holds it again; otherwise the call is let go (and done unless another
+   * tab holds it).
+   */
+  private async reclaim(h: Held): Promise<boolean> {
+    let outcome: LeaseOutcome;
+    try {
+      outcome = await claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
+    } catch (e) {
+      this.onError?.(e, h.call);
+      // The network: the lease is gone, so let it go; a later list may take it again.
+      this.lose(h);
+      return false;
+    }
+    if (h.lost || this.held.get(h.call.callId) !== h) return false;
+    if (outcome.held || outcome.reason === 'mine') return true;
+    if (outcome.reason !== 'held_elsewhere') this.markDone(h.call.callId);
+    this.lose(h);
+    return false;
+  }
+
   private async renew(h: Held): Promise<void> {
-    if (h.lost || this.held.get(h.call.callId) !== h) return;
+    if (h.lost || this.held.get(h.call.callId) !== h || h.sending) return;
     let outcome: LeaseOutcome;
     try {
       outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
@@ -758,7 +880,15 @@ export class BackgroundCallRunner {
       this.onError?.(e, h.call);
       return;
     }
-    if (!outcome.held) this.lose(h);
+    if (h.lost || this.held.get(h.call.callId) !== h) return;
+    if (outcome.held) return;
+    if (outcome.reason === 'mine') {
+      // Our own lease ran out (a long resend, a sleeping laptop): claim it again.
+      await this.reclaim(h);
+      return;
+    }
+    if (outcome.reason === 'closed' || outcome.reason === 'not_found') this.markDone(h.call.callId);
+    this.lose(h);
   }
 
   /** The claim is gone (409 or 404): stop quietly, send nothing. */
@@ -816,6 +946,9 @@ export class BackgroundCallRunner {
     this.emit();
     try {
       const outcome = await send();
+      if (outcome === 'held_elsewhere' || outcome === 'mine') {
+        throw new ApiError('Someone else is answering this now', 409);
+      }
       this.markDone(card.call.callId);
       card.status = outcome === 'completed' || outcome === 'duplicate' ? 'answered' : 'closed';
     } catch (e) {
