@@ -18,9 +18,12 @@ name: Publish Packages
 # (scripts/release/distrijs.sh there). workflow_dispatch is a dry run on any
 # ref: build, test, pack and `npm publish --dry-run`.
 #
-# Auth: npm trusted publishing (OIDC) when the package names this repository
-# and publish.yml as its trusted publisher on npmjs.com; otherwise the
-# NPM_TOKEN secret. Either way npm records provenance.
+# Auth: npm trusted publishing (OIDC) in the `npm` environment is the only
+# way this workflow publishes, and npm records provenance. Each @distri/*
+# package's trusted publisher on npmjs.com must name this repository,
+# publish.yml and the environment `npm`: only that pin makes npm refuse a
+# token minted outside the environment. No npm token is read: there is no
+# NPM_TOKEN fallback, so a token secret created later is never used here.
 
 on:
   push:
@@ -157,7 +160,6 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
           TAG: ${{ steps.v.outputs.tag }}
           DRY: ${{ steps.v.outputs.dry }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for p in $PACKAGES; do
             tgz="./packed/distri-$p-$VERSION.tgz"
