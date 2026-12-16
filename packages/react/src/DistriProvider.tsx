@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useMemo, useCallback } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, ReactNode, useMemo, useCallback } from 'react';
 import { DistriClient, DistriClientConfig } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
 import { DefaultTaskApiProvider } from '@distri/state/react';
@@ -42,6 +42,30 @@ function tokenSubject(token: string | null | undefined): string | null {
     return null;
   }
 }
+
+/** A short fingerprint of a token (FNV-1a), so a token with no readable subject still names one person. */
+function tokenFingerprint(token: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/**
+ * Who a token signs in, for background serving: its `sub`, else (no readable
+ * subject) the token itself, so every change of such a token counts as a new
+ * person (a refresh restarts serving: the safe side). Empty with no token.
+ */
+function tokenIdentity(token: string | null): string {
+  if (!token) return '';
+  const sub = tokenSubject(token);
+  return sub !== null ? `sub:${sub}` : `token:${tokenFingerprint(token)}`;
+}
+
+/** Runs before any passive effect (background serving starts in one); a plain effect on the server. */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** Sent with every request from a `clientId` app; integration health shows it. */
 const CLIENT_HEADER = '@distri/react';
@@ -138,10 +162,24 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   // or a lost token is a sign-out (stop); the embed's own token refresh is not (keep
   // serving); another person or workspace starts afresh.
   const bgToken = token || config.accessToken || null;
+  // The client is made once: a later token (sign-in as someone else, a host's new token)
+  // goes into it here, before any effect under this provider sends a request. Only a
+  // change is pushed, so a token the client refreshed itself is never overwritten.
+  const pushedToken = useRef<string | null | undefined>(undefined);
+  useIsomorphicLayoutEffect(() => {
+    if (!client) return;
+    if (pushedToken.current === undefined) {
+      pushedToken.current = bgToken;
+      return;
+    }
+    if (pushedToken.current === bgToken) return;
+    pushedToken.current = bgToken;
+    client.setTokens({ accessToken: bgToken ?? undefined });
+  }, [client, bgToken]);
   const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
   const bgRefreshing = !!config.clientId && authReady && isAuthInProgress && !!bgToken;
-  const bgIdentity = `${workspaceId ?? ''}|${tokenSubject(bgToken) ?? ''}`;
+  const bgIdentity = `${workspaceId ?? ''}|${tokenIdentity(bgToken)}`;
 
   const contextValue: DistriContextValue = useMemo(() => ({
     client,

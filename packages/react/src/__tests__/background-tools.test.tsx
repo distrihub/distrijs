@@ -293,6 +293,65 @@ describe('BackgroundToolsProvider', () => {
 })
 
 describe('DistriProvider tools', () => {
+  /** A fake server for DistriProvider tests: answers the background routes, records method, path and bearer. */
+  function recordingServer() {
+    const seen: { req: string; auth: string; body?: any }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const req = `${init?.method ?? 'GET'} ${url.pathname}`
+      seen.push({ req, auth: new Headers(init?.headers).get('authorization') ?? '', body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
+      if (url.pathname === '/v1/pending-calls') {
+        return new Response(JSON.stringify([{ call_id: 'c30', task_id: 't', tool: 'lookup', input: {} }]), { status: 200 })
+      }
+      if (url.pathname.endsWith('/claim')) return new Response(JSON.stringify({ claimed: true }), { status: 200 })
+      if (url.pathname.endsWith('/release')) return new Response(JSON.stringify({ released: true }), { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    return seen
+  }
+
+  const jwt = (sub: string) =>
+    `h.${btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 3600 })).replace(/=+$/, '')}.s`
+
+  it('sign-out then sign-in as another person while mounted: the new runner sends the new token', async () => {
+    const seen = recordingServer()
+    const signals: AbortSignal[] = []
+    const tools = [{ name: 'lookup', background: true, handler: (_i: unknown, ctx?: { signal: AbortSignal }) => (signals.push(ctx!.signal), new Promise(() => {})) }]
+    const alice = jwt('alice')
+    const bob = jwt('bob')
+    const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+    const view = render(<DistriProvider config={{ ...base, accessToken: alice }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signals).toHaveLength(1))
+    expect(seen.find((x) => x.req === 'POST /v1/pending-calls/c30/claim')!.auth).toBe(`Bearer ${alice}`)
+
+    // Sign out (the host's authReady false, no token), then in as Bob.
+    view.rerender(<DistriProvider config={{ ...base, authReady: false }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signals[0].aborted).toBe(true))
+    const before = seen.length
+    view.rerender(<DistriProvider config={{ ...base, accessToken: bob }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signals).toHaveLength(2))
+    const after = seen.slice(before).filter((x) => x.req !== 'POST /v1/pending-calls/c30/release')
+    expect(after.length).toBeGreaterThan(0)
+    expect(after.every((x) => x.auth === `Bearer ${bob}`)).toBe(true)
+  })
+
+  it('two tokens with no subject are two people: a change restarts serving on the new token', async () => {
+    const seen = recordingServer()
+    const signals: AbortSignal[] = []
+    const tools = [{ name: 'lookup', background: true, handler: (_i: unknown, ctx?: { signal: AbortSignal }) => (signals.push(ctx!.signal), new Promise(() => {})) }]
+    const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+    const view = render(<DistriProvider config={{ ...base, accessToken: 'opaque-one' }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signals).toHaveLength(1))
+    const before = seen.length
+    view.rerender(<DistriProvider config={{ ...base, accessToken: 'opaque-two' }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signals).toHaveLength(2))
+    expect(signals[0].aborted).toBe(true)
+    const claims = seen.filter((x) => x.req === 'POST /v1/pending-calls/c30/claim')
+    expect(claims.map((c) => c.auth)).toEqual(['Bearer opaque-one', 'Bearer opaque-two'])
+    expect(claims[0].body.instance_id).not.toBe(claims[1].body.instance_id)
+    expect(seen.slice(before).some((x) => x.req === 'POST /v1/pending-calls/c30/release')).toBe(true)
+  })
+
   it('stops when the host sets authReady false while a handler runs', async () => {
     const seen: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

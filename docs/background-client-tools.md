@@ -59,9 +59,11 @@ const tools = [
 - **A token refresh** (an embed's provisioner, near expiry) keeps the provider serving on the same
   client for the same person: nothing running is aborted, given back or run twice.
 - **Signing out or switching person stops it.** On the host's `authReady: false`, a lost token, or a
-  different person or workspace (the token's `sub`), the provider stops serving the previous person:
+  different person or workspace (the token's `sub`; a token with no readable subject counts as a new
+  person on every change, so its refresh restarts serving), the provider stops serving the previous person:
   running handlers abort and their results are never sent, held calls are given back, and the cards
-  clear. A new person starts afresh. With `BackgroundToolsProvider`, pass `ready`, `refreshing` and
+  clear. A new person starts afresh, and `DistriProvider` hands the client the new token first, so
+  nothing goes out under the previous person's. With `BackgroundToolsProvider`, pass `ready`, `refreshing` and
   `identity` for the same.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
