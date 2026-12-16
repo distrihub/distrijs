@@ -38,6 +38,13 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - The task hooks and their types, re-exported from `@distri/state/react`; `useDistriNative().client` feeds them with no setup. With `expo/fetch` the live stream works; with React Native's plain fetch the hooks poll every 10 s (#108).
 - Fix: `useChat` recovers the thread's pending tool calls on load, as `@distri/react`'s does, and takes `threadKnown` (#112).
 
+## 0.5.1
+
+Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.5.0 → 0.5.1, in lockstep: they pin each other exactly). A patch from `release/0.5.x` (tag v0.5.0); only `@distri/state` changes.
+
+### @distri/state
+- `executeTool` answers every call it cannot run with a failed result. A tool call whose input is not valid JSON (and a renderer that throws, or a tool of an unknown type) used to set the call's status to `error` and post nothing, so the agent waited forever and a durable run stayed on "Waiting for you". The agent now gets the error back and can repair its input.
+
 ## 0.5.0
 
 Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.4.7 → 0.5.0; `@distri/react` skips 0.4.7, it was 0.5.0 already on main). npm has 0.4.6 for core, state and react, and 0.1.0 for react-native.
@@ -48,6 +55,7 @@ Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-nativ
 - `showToolWaitStatus` prop, `clientId` apps name their embed host and origin, a `Chat` with no `threadId` starts its own conversation, composer placeholder and optional context dial.
 
 ### @distri/core
+- `uuidv4` is exported again as a deprecated alias of `uuid` (0.4.6 exported it; apps import it). Still exported in 0.6.0; it goes in a later release (#98).
 - Typed decisions: `DistriClient.decide` and the System One types (#82).
 - Namespaced client tool registry and `registerBrowserTools`.
 - One `uuid()` helper that works on plain-http origins.
