@@ -1,4 +1,18 @@
 import { uuid } from './uuid';
+import {
+  endUserListQueryString,
+  endUserPath,
+  type EndUser,
+  type EndUserDeleted,
+  type EndUserDetail,
+  type EndUserExportJob,
+  type EndUserExportStatus,
+  type EndUserListQuery,
+  type EndUserPage,
+  type EndUserPatch,
+  type EndUserRef,
+  type NewEndUser,
+} from './end-users';
 import { Message, MessageSendParams, Task, Part } from '@a2a-js/sdk';
 import {
   DistriMessage,
@@ -309,6 +323,19 @@ export interface IssueTokenOptions {
   permissions?: Partial<Record<ResourceKind, TokenActionValue>>;
   identifier_id?: string;
   limits?: TokenLimits;
+  /**
+   * The end user's groups. Only a server key minting `scope: 'user'` may
+   * send them; with none, cloud puts the record's groups on the token.
+   */
+  groups?: string[];
+  /** Saved on the end-user record (server key, `scope: 'user'` only; else 403). */
+  name?: string;
+  /** A label the product picks, such as `school:42` (server key only). */
+  account?: string;
+  /** Kept on the record for members; agents and end users never read it (server key only). */
+  notes?: string;
+  /** Free JSON on the record, ≤ 16 KB; agents and end users never read it (server key only). */
+  metadata?: Record<string, unknown>;
 }
 
 /** Cloud's response body for `POST /v1/token`. Fields beyond `access_token`,
@@ -334,6 +361,11 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   if (opts.permissions !== undefined) out.permissions = opts.permissions;
   if (opts.identifier_id !== undefined) out.identifier_id = opts.identifier_id;
   if (opts.limits !== undefined) out.limits = opts.limits;
+  if (opts.groups !== undefined) out.groups = opts.groups;
+  if (opts.name !== undefined) out.name = opts.name;
+  if (opts.account !== undefined) out.account = opts.account;
+  if (opts.notes !== undefined) out.notes = opts.notes;
+  if (opts.metadata !== undefined) out.metadata = opts.metadata;
   return out;
 }
 
@@ -619,6 +651,10 @@ export class DistriClient {
    *    `'blinksheets'`); when set, cloud mints a `scope=user` token bound
    *    to that external actor.
    *  - `limits`: per-token rate-limit overrides.
+   *  - `groups`, `name`, `account`, `notes`, `metadata`: saved on the end
+   *    user's record (`/v1/end-users`). Only a server key minting
+   *    `scope: 'user'` may send them; any other caller gets 403. Fields left
+   *    out are kept as they are on the record.
    *
    * Defaults (no body) → cloud mints a `scope=workspace` token with
    * full workspace-member permissions, suitable for typical SDK usage.
@@ -2499,6 +2535,59 @@ export class DistriClient {
     } finally {
       reader.releaseLock?.();
     }
+  }
+
+  // ============================================================
+  // End-user records (`/v1/end-users`): members and server keys only
+  // ============================================================
+
+  /** `GET /v1/end-users`: records with their counts, most recently seen first, keyset paged. */
+  async listEndUsers(query: EndUserListQuery = {}): Promise<EndUserPage> {
+    const qs = endUserListQueryString(query);
+    const payload = (await this.getJson(qs ? `/end-users?${qs}` : '/end-users', 'list end users')) as Partial<EndUserPage> | undefined;
+    return { items: payload?.items ?? [], next_cursor: payload?.next_cursor ?? null };
+  }
+
+  /** `GET /v1/end-users/{external_id}`: the record, counts and cap. @throws ApiError 404 when missing or deleted. */
+  async getEndUser(ref: EndUserRef): Promise<EndUserDetail> {
+    return (await this.getJson(endUserPath(ref), `fetch end user ${ref.externalId}`)) as EndUserDetail;
+  }
+
+  /** `POST /v1/end-users`: create a record ahead of the first pass. @throws ApiError 409 when it exists. */
+  async createEndUser(record: NewEndUser): Promise<EndUser> {
+    return (await this.sendJson('/end-users', record, 'create end user')) as EndUser;
+  }
+
+  /** `PATCH /v1/end-users/{external_id}`: change fields; `null` clears one. */
+  async updateEndUser(ref: EndUserRef, patch: EndUserPatch): Promise<EndUser> {
+    return (await this.sendEndUser('PATCH', endUserPath(ref), patch, `update end user ${ref.externalId}`)) as EndUser;
+  }
+
+  /** `DELETE /v1/end-users/{external_id}`: remove the person's data (idempotent). */
+  async deleteEndUser(ref: EndUserRef): Promise<EndUserDeleted> {
+    return (await this.sendEndUser('DELETE', endUserPath(ref), undefined, `delete end user ${ref.externalId}`)) as EndUserDeleted;
+  }
+
+  /** `POST /v1/end-users/{external_id}/export`: start an export job. */
+  async exportEndUser(ref: EndUserRef): Promise<EndUserExportJob> {
+    return (await this.sendJson(endUserPath(ref, '/export'), {}, `export end user ${ref.externalId}`)) as EndUserExportJob;
+  }
+
+  /** `GET /v1/end-users/{external_id}/export/{job_id}`: the job's state and, when ready, a 15-minute link. */
+  async getEndUserExport(ref: EndUserRef, jobId: string): Promise<EndUserExportStatus> {
+    return (await this.getJson(endUserPath(ref, `/export/${encodeURIComponent(jobId)}`), `fetch export ${jobId}`)) as EndUserExportStatus;
+  }
+
+  /** A PATCH or DELETE sent once (no retries), like {@link sendJson}. */
+  private async sendEndUser(method: 'PATCH' | 'DELETE', path: string, body: unknown, what: string): Promise<unknown> {
+    const response = await this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
+      method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    }, { retryAttempts: 0 });
+    if (!response.ok) {
+      throw new ApiError(`Failed to ${what}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
+    }
+    return this.readJson(response);
   }
 
   private async getJson(path: string, what: string): Promise<unknown> {

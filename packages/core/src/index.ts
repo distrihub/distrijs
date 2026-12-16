@@ -57,6 +57,7 @@ export type {
 } from './durable-runs';
 export * from './a2a';
 export * from './distri-client';
+export * from './end-users';
 export * from './agent';
 export * from './tool-registry';
 export type { A2AStreamDecoderOptions } from './encoder';
