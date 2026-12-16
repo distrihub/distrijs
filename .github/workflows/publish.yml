@@ -39,9 +39,21 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-22.04
-    # The repository's `npm` environment gates every publish (its reviewers
-    # and secrets are set in the repository's settings, not here).
-    environment: npm
+    # A tag push runs in the repository's `npm` environment, which gates every
+    # publish (its required reviewer and its v*-tags-only deployment policy
+    # are set in the repository's settings, not here). A workflow_dispatch dry
+    # run publishes nothing and runs with no environment: an empty name means
+    # none, so the tag-only policy does not refuse it and it waits for no
+    # approval.
+    environment: ${{ github.event_name == 'push' && 'npm' || '' }}
+    # One publish at a time; a second tag's run waits rather than racing the
+    # first, and nothing running is cancelled. GitHub keeps one waiting run
+    # per group, so a third tag pushed meanwhile replaces the waiting one
+    # (re-run it). Dry runs have their own group per ref, so they never hold
+    # up or replace a waiting publish.
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'npm-publish' || format('npm-dry-run-{0}', github.ref) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -86,17 +98,21 @@ jobs:
           # what the tag holds now (0.5.2 once 0.6.0 is latest) goes to its
           # line's tag instead, release-<x>.<y> (stable) or next-<x>.<y> (a
           # prerelease). The same rule as distri-cloud's
-          # scripts/release/distrijs.sh. A tag npm does not have prints
-          # nothing (exit 0); a registry failure exits non-zero, and then a
-          # real publish stops rather than risk the plain tag.
+          # scripts/release/distrijs.sh. A real publish stops when npm cannot
+          # be read (exit non-zero) or prints no version for the tag (empty,
+          # or not x.y.z): it never falls back to the plain tag without
+          # knowing what that tag holds. A dry run warns and goes on.
           BASE=${VERSION%%-*}
           LINE=${BASE%.*}
           if ! CURRENT=$(NPM_CONFIG_USERCONFIG=/dev/null npm view "@distri/core" "dist-tags.$TAG"); then
+            CURRENT=""
+          fi
+          if ! printf '%s\n' "$CURRENT" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
             if [ "$DRY" != true ]; then
-              echo "::error::could not read npm's $TAG for @distri/core: not publishing without knowing which dist-tag is safe"
+              echo "::error::npm gave no version for @distri/core's dist-tag $TAG (got '$CURRENT'): not publishing without knowing which dist-tag is safe"
               exit 1
             fi
-            echo "::warning::could not read npm's $TAG for @distri/core (dry run): dist-tag left at $TAG"
+            echo "::warning::npm gave no version for @distri/core's dist-tag $TAG (got '$CURRENT'; dry run): dist-tag left at $TAG"
             CURRENT=""
           fi
           if [ -n "$CURRENT" ]; then
