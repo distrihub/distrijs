@@ -437,11 +437,29 @@ export async function completeBackgroundCall(
   let lastError: unknown;
   let authRetried = false;
   let sentAuth: RequestHeaders = {};
+  /** After a 401: the token refused, which a retry must not send again. */
+  let refused: string | undefined;
+  let refusal: ApiError | undefined;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (signal?.aborted) return 'lost';
     let response: Response;
+    let auth: RequestHeaders | null;
     try {
-      const auth = options.authorize ? await options.authorize() : {};
+      auth = options.authorize ? await options.authorize() : {};
+    } catch (e) {
+      lastError = e;
+      if (attempt < attempts) {
+        await wait(baseDelayMs * 2 ** (attempt - 1), signal);
+        continue;
+      }
+      throw e;
+    }
+    if (auth && refused !== undefined) {
+      // The refreshed token is the one refused (an embed's cached token): don't resend it.
+      if (auth.Authorization === refused) throw refusal;
+      refused = undefined;
+    }
+    try {
       if (auth) sentAuth = auth;
       if (auth === null || signal?.aborted) return 'lost';
       response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
@@ -464,6 +482,8 @@ export async function completeBackgroundCall(
       // A checked token the server refused (skew, a rotated key): once more with the
       // refreshed one (authorize checks it again); a second 401 ends the call.
       authRetried = true;
+      refused = sentAuth.Authorization;
+      refusal = new ApiError(`Failed to complete pending call ${id}: 401`, 401, payload);
       attempt--;
       continue;
     }
@@ -802,6 +822,8 @@ export class BackgroundCallRunner {
       if (!(e instanceof ApiError && e.statusCode === 401) || !auth.Authorization) throw e;
       const fresh = await this.authorize();
       if (!fresh) return null;
+      // The same token again (an embed's cached token): a resend would only be refused too.
+      if (fresh.Authorization === auth.Authorization) throw e;
       return await send(fresh);
     }
   }
