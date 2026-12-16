@@ -114,7 +114,7 @@ describe('other mappers', () => {
     expect(taskKindFromWire({ kind: 'create_lessons', title: 'Create lessons', agent_id: 'zippy_lessons', access: ['teacher'], input_schema: { type: 'object' } }))
       .toEqual({ kind: 'create_lessons', title: 'Create lessons', agentId: 'zippy_lessons', access: ['teacher'], inputs: { type: 'object' } })
     expect(taskCountsFromWire({ queued: 1, working: 2, needs_input: 3, done: 4, failed: 5, canceled: 6 }))
-      .toEqual({ queued: 1, working: 2, needsInput: 3, done: 4, failed: 5, canceled: 6 })
+      .toEqual({ queued: 1, working: 2, needsInput: 3, done: 4, failed: 5, canceled: 6, noReply: 0 })
   })
   it('wireTimeToIso reads ms, seconds and strings', () => {
     expect(wireTimeToIso(1_700_000_000)).toBe(new Date(1_700_000_000_000).toISOString())

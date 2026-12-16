@@ -132,7 +132,7 @@ export function TaskPage({
                 {canceling ? 'Canceling…' : task.childTasks.length ? 'Cancel it and the tasks under it' : 'Cancel'}
               </button>
             )}
-            {(task.state === 'failed' || task.state === 'canceled') && task.kind && task.inputs && (
+            {(task.state === 'failed' || task.state === 'canceled' || task.state === 'no_reply') && task.kind && task.inputs && (
               <button
                 type="button"
                 disabled={creating}

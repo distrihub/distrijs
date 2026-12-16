@@ -115,7 +115,11 @@ See [`samples/react-native-chat`](../../samples/react-native-chat) for a runnabl
 The task hooks of `@distri/react`, with no DOM: `useTasks`, `useTask` (with
 `cancel()`), `useCreateTasks`, `useTaskCounts`, `useTaskKinds`, `useQuestions`
 (with `answer(callId, {text} | {choice} | {approved})`). `DistriNativeProvider`
-feeds them its client, so no other provider is needed.
+feeds them its client, so no other provider is needed. With a server that has the Tasks
+redesign: `useTaskThreads` (the caller's conversations, paged by thread),
+`useTaskPage` (a page with its total), `useRetryTask`, `useTask(id).retry()`,
+and `withNoReply` on `useTask` and `useTaskCounts`; `@distri/react`'s README
+shows them.
 
 ```tsx
 import { fetch } from 'expo/fetch';

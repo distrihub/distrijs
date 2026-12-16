@@ -15,6 +15,8 @@ export const TASK_STATE_WORDS: Record<TaskRowState, string> = {
   done: 'Done',
   failed: 'Failed',
   canceled: 'Canceled',
+  no_reply: 'No reply',
+  unknown: 'Unknown state',
 };
 
 /** The state line: the step in plain words while working, else the state word. */
@@ -64,6 +66,10 @@ export function TaskStateMark({ state, className }: { state: TaskRowState; class
       return <span aria-label="Failed" className={cn(base, 'text-destructive', className)}>✕</span>;
     case 'canceled':
       return <span aria-label="Canceled" className={cn(base, 'text-muted-foreground', className)}>–</span>;
+    case 'no_reply':
+      return <span aria-label="No reply" className={cn(base, 'text-muted-foreground', className)}>◇</span>;
+    case 'unknown':
+      return <span aria-label="Unknown state" className={cn(base, 'text-muted-foreground', className)}>?</span>;
     case 'queued':
       return (
         <span aria-label="Queued" className={cn(base, className)}>

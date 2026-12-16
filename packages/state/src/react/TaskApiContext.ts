@@ -18,7 +18,10 @@ export type TaskApi = Pick<
   | 'listQuestions'
   | 'answerQuestion'
   | 'subscribeEvents'
->;
+> &
+  // Added with the Tasks redesign: optional so a TaskApi written for 0.6.0-rc
+  // still type-checks. The hooks that need one report an error without it.
+  Partial<Pick<DistriClient, 'listTaskPage' | 'listTaskThreads' | 'retryTask'>>;
 
 /** An explicit API (`TaskApiProvider`): a mock, or a client other than the app's. */
 const TaskApiContext = createContext<TaskApi | null>(null);

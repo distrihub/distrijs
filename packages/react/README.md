@@ -239,6 +239,41 @@ Hooks under them: `useTasks(query)`, `useTask(id)`, `useCreateTasks()`,
 every 10 s while it is down. The server scopes every list to the person in the
 token.
 
+### Threads, pages and retry (Tasks redesign)
+
+These need a server with the Tasks redesign (distri-cloud contract v1). Each
+asks for `no_reply` explicitly, so a task that ended with its question
+unanswered shows as `no_reply`, and a state word this client does not know
+shows as `unknown` (never as working).
+
+```tsx
+// The caller's own conversations (Mine), paged by thread.
+const { threads, total, hasMore } = useTaskThreads({
+  status: 'open',            // or 'ended'; absent: both
+  tags: ['class:7b'], kind: 'feedback', agentId: 'tutor',
+  search: 'essay',           // titles only
+  order: 'activity',         // or 'ended_at'
+  limit: 20, offset: 0,
+});
+// threads[i]: { threadId, title, agentId, tags, updatedAt, endedAt, latest, rollup, question, tasks, endedAs }
+
+// One page of tasks with its total.
+const { tasks, total } = useTaskPage({ order: 'ended_at', search, since, until, states: ['failed', 'no_reply'], tags });
+
+// Counts by kind and tags, no_reply on its own.
+const { counts } = useTaskCounts({ kind: 'feedback', tags: ['class:7b'], withNoReply: true }); // counts.noReply
+
+// A task's steps and questions (kept after answering), and Try again.
+const { task, retry } = useTask(id, { withNoReply: true }); // task.steps, task.questions
+await retry(); // POST /v1/tasks/{id}/retry; a double tap sends one request
+```
+
+`useRetryTask().retry(taskId)` retries from a list row. Each retry carries a
+`clientRef`: sending it again answers with the same new task; a `clientRef` of
+another task is a `TaskRetryConflictError` (409). `useTasks` and the bare
+`useTaskCounts()` / `useTask(id)` read as they did in 0.6.0 (no `no_reply`
+unless asked).
+
 Build before the server is there with the in-memory API:
 
 ```tsx
