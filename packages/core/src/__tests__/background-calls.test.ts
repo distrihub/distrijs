@@ -5,6 +5,7 @@ import {
   BACKGROUND_TOOL_FAILED,
   completeBackgroundCall,
   tokenIdentity,
+  TokenRefusedError,
   backgroundCallFromWire,
   listBackgroundCalls,
   type BackgroundCallsState,
@@ -1206,21 +1207,54 @@ describe('BackgroundCallRunner', () => {
         await r.stop()
       })
 
-      it("the refresh hands back the same token (an embed's cached one): no resend of it, the call is given up", async () => {
+      it("the refresh hands back the same token (an embed's cached one): not resent now, held and sent later with a new token", async () => {
         const a = tok('person-1', 'a')
-        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => a, retryAttempts: 0 })
+        const b = tok('person-1', 'b')
+        let next = a // the embed's cached token, until its provisioner mints a new one
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => next, retryAttempts: 0 })
         const call = server.add({ call_id: 'c1', tool: 'lookup' })
         const gate = deferred()
-        const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], { client: real, instanceId: 'tab-1' })
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], { client: real, instanceId: 'tab-1', resendEveryMs: 200 })
         r.start()
         await settle()
         server.rejectTokens.add(a)
         gate.resolve('found')
         await settle(20)
-        // One send by the runner; the client's own 401 retry resends its header once: 2 requests, not 4.
-        expect(server.of('/pending-calls/c1/complete')).toHaveLength(2)
+        // One send by the runner (the client's own 401 retry resends its header once), then held.
+        expect(server.of('/pending-calls/c1/complete').length).toBeGreaterThanOrEqual(2)
+        expect(call.status).toBe('pending')
+        expect(r.state.running.map((c) => c.callId)).toEqual(['c1']) // still held, not given up
+        expect(errors.some((e) => e instanceof TokenRefusedError)).toBe(true)
+        next = b // the provisioner mints a new token
+        await new Promise((res) => setTimeout(res, 260)) // the next round
+        await settle(20)
+        expect(call.status).toBe('completed')
+        expect(handler).toHaveBeenCalledTimes(1)
+        const sent = server.requests.map((q, i) => ({ path: q.path, auth: server.auth[i] })).filter((q) => q.path.endsWith('/complete'))
+        expect(sent.at(-1)!.auth).toBe(`Bearer ${b}`)
+        expect(sent.filter((q) => q.auth === `Bearer ${b}`)).toHaveLength(1)
+        await r.stop()
+      })
+
+      it('the same token keeps coming back: held for resendRounds, then given up (never rerun here)', async () => {
+        const a = tok('person-1', 'a')
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh: async () => a, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { client: real, instanceId: 'tab-1', resendRounds: 3, resendEveryMs: 1 })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a)
+        gate.resolve('found')
+        await new Promise((res) => setTimeout(res, 30))
+        await settle(40)
         expect(call.status).toBe('pending')
         expect(r.state.recent[0].outcome).toBe('failed')
+        expect(handler).toHaveBeenCalledTimes(1)
+        // 3 rounds, each one runner send (+ the client's own retry of its header): never the same token twice in a round.
+        expect(server.of('/pending-calls/c1/complete')).toHaveLength(6)
         await r.stop()
       })
 

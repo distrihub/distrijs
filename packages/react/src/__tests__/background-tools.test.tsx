@@ -633,6 +633,146 @@ describe('DistriProvider tools', () => {
     })
   }
 
+  /** A fake /v1/events server: each open is a stream the test writes to, with the bearer it signed in with. */
+  function eventStreams() {
+    const streams: { auth: string; write: (text: string) => void; closed: boolean }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const auth = new Headers(init?.headers).get('authorization') ?? ''
+      if (url.pathname === '/v1/events') {
+        let controller!: ReadableStreamDefaultController<Uint8Array>
+        const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+        const stream = { auth, closed: false, write: (text: string) => controller.enqueue(new TextEncoder().encode(text)) }
+        init?.signal?.addEventListener('abort', () => {
+          stream.closed = true
+          try {
+            controller.close()
+          } catch {
+            // already closed
+          }
+        })
+        streams.push(stream)
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname === '/v1/pending-calls') return new Response('[]', { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    return streams
+  }
+  const taskEvent = (taskId: string) => `event: task.updated\ndata: ${JSON.stringify({ type: 'task.updated', task_id: taskId, at: 1 })}\n\n`
+  /** A write that may land on a closed stream (then nothing comes through). */
+  const tryWrite = async (stream: { write: (t: string) => void }, text: string) =>
+    act(async () => {
+      try {
+        stream.write(text)
+      } catch {
+        // closed
+      }
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+  it('sign-out, then the same person signs in again, with useTaskLive mounted: a new stream as them, events again', async () => {
+    const streams = eventStreams()
+    const reached: string[] = []
+    function Hook() {
+      useTaskLive(() => {}, { debounceMs: 0, filter: (ev) => (reached.push(ev.taskId ?? '?'), true) })
+      return null
+    }
+    const alice = jwt('alice')
+    const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+    const app = (config: Record<string, unknown>) => (
+      <DistriProvider config={{ ...base, ...config }}>
+        <Hook />
+      </DistriProvider>
+    )
+    const view = render(app({ accessToken: alice }))
+    await waitFor(() => expect(streams.some((x) => !x.closed)).toBe(true))
+    const first = streams.find((x) => !x.closed)!
+    view.rerender(app({ accessToken: alice, authReady: false }))
+    await waitFor(() => expect(first.closed).toBe(true))
+    await tryWrite(first, taskEvent('while-out'))
+    view.rerender(app({ accessToken: alice }))
+    await waitFor(() => expect(streams.some((x) => x !== first && !x.closed && x.auth === `Bearer ${alice}`)).toBe(true))
+    const again = streams.find((x) => x !== first && !x.closed)!
+    await act(async () => again.write(taskEvent('back')))
+    await waitFor(() => expect(reached).toContain('back'))
+    expect(reached).not.toContain('while-out')
+  })
+
+  it('an app that mounts with no token opens the stream at once on its first token (no 30 s wait)', async () => {
+    const streams = eventStreams()
+    const reached: string[] = []
+    function Hook() {
+      useTaskLive(() => {}, { debounceMs: 0, filter: (ev) => (reached.push(ev.taskId ?? '?'), true) })
+      return null
+    }
+    const alice = jwt('alice')
+    const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+    const app = (config: Record<string, unknown>) => (
+      <DistriProvider config={{ ...base, ...config }}>
+        <Hook />
+      </DistriProvider>
+    )
+    const view = render(app({ accessToken: undefined }))
+    await act(async () => new Promise((r) => setTimeout(r, 30))) // its first open fails: no token
+    expect(streams).toHaveLength(0)
+    view.rerender(app({ accessToken: alice }))
+    await waitFor(() => expect(streams.some((x) => !x.closed && x.auth === `Bearer ${alice}`)).toBe(true), { timeout: 1000 })
+    await act(async () => streams[streams.length - 1].write(taskEvent('first')))
+    await waitFor(() => expect(reached).toContain('first'))
+  })
+
+  it("a clientId embed whose token goes A, then none, then B (another end user): the stream reopens as B; A's events stop", async () => {
+    const streams = eventStreams()
+    const realNow = Date.now()
+    const endUser = (id: string, expMs: number) =>
+      `h.${btoa(JSON.stringify({ sub: 'minter', end_user_provider: 'api', end_user_external_id: id, exp: Math.floor(expMs / 1000) })).replace(/=+$/, '')}.s`
+    const a = endUser('teacher-1', realNow + 3_600_000)
+    const b = endUser('teacher-2', realNow + 36_000_000)
+    const reached: string[] = []
+    const driver: { auth?: ReturnType<typeof useDistriAuth>; client?: ReturnType<typeof useDistri>['client'] } = {}
+    function Driver() {
+      driver.auth = useDistriAuth()
+      driver.client = useDistri().client
+      return null
+    }
+    function Hook() {
+      useTaskLive(() => {}, { debounceMs: 0, filter: (ev) => (reached.push(ev.taskId ?? '?'), true) })
+      return null
+    }
+    const provision = (token: string) =>
+      act(async () => {
+        driver.auth!.setToken(token)
+        driver.auth!.setStatus('authenticated')
+        driver.auth!.resolveAuth(token)
+      })
+    render(
+      <DistriProvider config={{ baseUrl: 'http://api.test/v1', clientId: 'app_1', retryAttempts: 0 }}>
+        <Driver />
+        <Hook />
+      </DistriProvider>,
+    )
+    await waitFor(() => expect(driver.auth?.status).toBe('loading'))
+    await provision(a)
+    await waitFor(() => expect(streams.some((x) => !x.closed && x.auth === `Bearer ${a}`)).toBe(true))
+    const aStream = streams.find((x) => x.auth === `Bearer ${a}`)!
+    await act(async () => aStream.write(taskEvent('a-1')))
+    await waitFor(() => expect(reached).toContain('a-1'))
+
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow + 3_590_000)
+    void driver.client!.fetch('/ping').catch(() => {})
+    await waitFor(() => expect(driver.auth?.status).toBe('loading'))
+    await act(async () => driver.auth!.setToken(null)) // none, for a moment
+    await provision(b) // another end user of the same embed
+    await waitFor(() => expect(aStream.closed).toBe(true))
+    await waitFor(() => expect(streams.some((x) => !x.closed && x.auth === `Bearer ${b}`)).toBe(true))
+    await tryWrite(aStream, taskEvent('a-2'))
+    const bStream = streams.find((x) => !x.closed && x.auth === `Bearer ${b}`)!
+    await act(async () => bStream.write(taskEvent('b-1')))
+    await waitFor(() => expect(reached).toContain('b-1'))
+    expect(reached).not.toContain('a-2')
+  })
+
   it('stops when the host sets authReady false while a handler runs', async () => {
     const seen: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

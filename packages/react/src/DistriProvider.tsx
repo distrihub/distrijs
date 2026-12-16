@@ -150,7 +150,11 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
     const identity = tokenIdentity(bgToken);
     const before = lastIdentity.current;
     lastIdentity.current = identity;
-    if (before !== undefined && before !== identity) taskEventHubFor(client).reopen();
+    const hub = taskEventHubFor(client);
+    if (before !== undefined && before !== identity) hub.reopen();
+    // The first token (an app that mounted with none): a stream that could not sign in
+    // waits up to its retry (30 s) to try again; open it now.
+    else if (before === undefined && hub.mode !== 'live' && !hub.isPaused) hub.reopen();
   }, [client, bgToken]);
   const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
