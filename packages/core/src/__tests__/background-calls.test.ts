@@ -587,9 +587,9 @@ describe('BackgroundCallRunner', () => {
     await r.stop()
   })
 
-  it('a refused result (400) ends the call here: never claimed or run again', async () => {
+  it.each([400, 403, 410])('a refused result (%i) ends the call here: never claimed or run again', async (code) => {
     server.add({ call_id: 'c1', tool: 'lookup' })
-    server.completeFailures = [400]
+    server.completeFailures = [code]
     const handler = vi.fn(() => 'x')
     const feed = manualFeed()
     const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], { instanceId: 'tab-1', events: feed.source })
