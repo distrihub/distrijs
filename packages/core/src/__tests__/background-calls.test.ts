@@ -49,7 +49,7 @@ class FakeServer {
   completeFailures: number[] = []
   /** Called when a claim arrives, before it is answered. */
   onClaim?: () => void
-  /** 409 bodies as #397 sends them to an end user today: `{claimed: false, until}`, no claimed_by, no status. */
+  /** 409 bodies as #397 sends them to an end user: no claimed_by (with `sendMine`, #397 1c6e4b27: status and mine; without, the older `{claimed: false, until}`). */
   endUserBodies = false
   /** Send `status: "claimed"` and `mine` on held 409s (the contract, once #397 ships it). */
   sendMine = true
@@ -115,7 +115,11 @@ class FakeServer {
         this.json(
           409,
           this.endUserBodies
-            ? { claimed: false, until: new Date(call.claimed_until!).toISOString() }
+            ? {
+                claimed: false,
+                until: new Date(call.claimed_until!).toISOString(),
+                ...(this.sendMine ? { status: 'claimed', mine } : {}),
+              }
             : {
                 claimed: false,
                 claimed_by: call.claimed_by,
@@ -775,8 +779,9 @@ describe('BackgroundCallRunner', () => {
     })
   })
 
-  it("an end user's 409 for a call held elsewhere (no claimed_by) is not done: taken after the release", async () => {
+  it("an end user's older 409 for a call held elsewhere ({claimed: false, until}) is not done: taken after the release", async () => {
     server.endUserBodies = true
+    server.sendMine = false
     server.add({ call_id: 'c1', tool: 'lookup', claimed_by: 'tab-2', claimed_until: Date.now() + 60_000 })
     const handler = vi.fn(() => 'x')
     const feed = manualFeed()
@@ -824,6 +829,53 @@ describe('BackgroundCallRunner', () => {
     expect(call.result).toBe(JSON.stringify('found'))
     expect(r.state.recent[0].outcome).toBe('completed')
     expect(errors).toHaveLength(1) // the 500 only
+    await r.stop()
+  })
+
+  it("an end user's own lapsed lease (renew 409 with mine: true, no claimed_by) is claimed again: no rerun", async () => {
+    vi.useFakeTimers()
+    server.endUserBodies = true // #397 1c6e4b27: {claimed: false, status: 'claimed', mine, until}
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    const gate = deferred()
+    const handler = vi.fn(() => gate.promise)
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      leaseSecs: 1,
+      renewEveryMs: 2_000,
+    })
+    r.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(2_000) // the lease lapsed: renew answers mine: true
+    const renew = server.requests.findIndex((q) => q.path.endsWith('/renew'))
+    expect(renew).toBeGreaterThan(-1)
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(2)
+    expect(r.state.running.map((c) => c.callId)).toEqual(['c1'])
+    gate.resolve('found')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(completes()).toHaveLength(1)
+    expect(call.status).toBe('completed')
+    expect(errors).toEqual([])
+    await r.stop()
+  })
+
+  it("another tab's claim answered to an end user with mine: false is held elsewhere, not done", async () => {
+    server.endUserBodies = true
+    server.add({ call_id: 'c1', tool: 'lookup', claimed_by: 'tab-2', claimed_until: Date.now() + 60_000 })
+    const feed = manualFeed()
+    const handler = vi.fn(() => 'x')
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { instanceId: 'tab-1', events: feed.source })
+    r.start()
+    await settle()
+    feed.emit(waiting(server.calls.get('c1')!))
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+    expect(handler).not.toHaveBeenCalled()
+    server.calls.get('c1')!.claimed_by = undefined
+    server.calls.get('c1')!.claimed_until = undefined
+    feed.emit(null)
+    await settle()
+    expect(handler).toHaveBeenCalledTimes(1)
     await r.stop()
   })
 
