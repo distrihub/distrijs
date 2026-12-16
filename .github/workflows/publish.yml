@@ -1,11 +1,16 @@
 name: Publish Packages
 
 # Publishes @distri/core, @distri/state, @distri/react and @distri/react-native
-# to npm when a tag v<version> is pushed. The tag's commit must have all four
-# package.json files at <version>; the build and tests run before anything is
-# published. A version with a prerelease part (0.5.0-rc.1) goes to the npm
-# dist-tag `next`, any other to `latest`. A package already on npm at
-# <version> is skipped, so a re-run after a partial failure finishes the rest.
+# to npm `latest` when a stable tag v<version> (no prerelease part) is pushed.
+# The tag's commit must have all four package.json files at <version>; the
+# build and tests run before anything is published. A package already on npm
+# at <version> is skipped, so a re-run after a partial failure finishes the rest.
+#
+# Prereleases never publish. A tag with a prerelease part (v0.5.0-rc.1) does
+# not start this workflow (the trigger excludes 'v*-*'), and the version step
+# refuses one on a push all the same. Release candidates are internal:
+# distri-cloud's `canopy run rc-distrijs` packs them and files the packs on
+# canopy's hub, and pushes its v<version>-rc.N tag only as a marker.
 #
 # Pushed by distri-cloud's `canopy run release-distrijs -- <version>`
 # (scripts/release/distrijs.sh there). workflow_dispatch is a dry run on any
@@ -19,6 +24,7 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-*'   # prereleases (v0.5.0-rc.1) are internal: never published
   workflow_dispatch:
 
 permissions:
@@ -59,7 +65,18 @@ jobs:
             v=$(node -p "require('./packages/$p/package.json').version")
             [ "$v" = "$VERSION" ] || { echo "::error::packages/$p is $v, not $VERSION"; exit 1; }
           done
-          case "$VERSION" in *-*) TAG=next ;; *) TAG=latest ;; esac
+          # Only stable versions publish. A prerelease is refused on a push;
+          # a dry run of one checks the build and packs, tagged `next`, and
+          # publishes nothing.
+          case "$VERSION" in
+            *-*)
+              if [ "$DRY" != true ]; then
+                echo "::error::$VERSION is a prerelease: prereleases are internal (rc-distrijs files packs on the hub) and never go to npm"
+                exit 1
+              fi
+              TAG=next ;;
+            *) TAG=latest ;;
+          esac
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "dry=$DRY" >> "$GITHUB_OUTPUT"
