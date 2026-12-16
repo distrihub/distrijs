@@ -3,7 +3,8 @@ import React from 'react'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import type { BackgroundEventSource, DistriClient, TaskEvent } from '@distri/core'
 import { DistriProvider, useDistri } from '../DistriProvider'
-import { taskEventHubFor } from '@distri/state/react'
+import { taskEventHubFor, TaskApiProvider, useTaskLive } from '@distri/state/react'
+import { DistriClient as RealClient } from '@distri/core'
 import { BackgroundToolsProvider, useBackgroundCalls, type BackgroundClientTool } from '../background/BackgroundToolsProvider'
 import { BackgroundCallCard, BackgroundCalls } from '../background/BackgroundCallCard'
 
@@ -429,6 +430,57 @@ describe('DistriProvider tools', () => {
     await waitFor(() => expect(screen.queryByText(/card b1/)).not.toBeNull())
     expect(screen.queryByText(/alice/)).toBeNull()
     held?.()
+  })
+
+  it("a task hook across a person switch: no event of the first person reaches it, and it refetches under the new token", async () => {
+    const streams: { auth: string; write: (text: string) => void }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const auth = new Headers(init?.headers).get('authorization') ?? ''
+      if (url.pathname === '/v1/events') {
+        let controller!: ReadableStreamDefaultController<Uint8Array>
+        const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+        init?.signal?.addEventListener('abort', () => {
+          try {
+            controller.close()
+          } catch {
+            // already closed
+          }
+        })
+        streams.push({ auth, write: (text) => controller.enqueue(new TextEncoder().encode(text)) })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return new Response('{}', { status: 404 })
+    })
+    const sse = (taskId: string) =>
+      `event: task.updated\ndata: ${JSON.stringify({ type: 'task.updated', task_id: taskId, at: 1 })}\n\n`
+    const alice = jwt('alice')
+    const bob = jwt('bob')
+    const client = new RealClient({ baseUrl: 'http://api.test/v1', accessToken: alice, retryAttempts: 0 })
+    const reached: string[] = []
+    const refetches: string[] = []
+    function Hook() {
+      useTaskLive(() => refetches.push(client.getTokens().accessToken === bob ? 'bob' : 'alice'), {
+        debounceMs: 0,
+        filter: (ev) => (reached.push(ev.taskId ?? '?'), true),
+      })
+      return null
+    }
+    render(<TaskApiProvider api={client}><Hook /></TaskApiProvider>)
+    await waitFor(() => expect(streams).toHaveLength(1))
+    await act(async () => streams[0].write(sse('alice-task-1')))
+    await waitFor(() => expect(reached).toEqual(['alice-task-1']))
+
+    client.setTokens({ accessToken: bob }) // a switch in place, the hook stays mounted
+    await act(async () => {
+      streams[0].write(sse('alice-task-2'))
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(reached).toEqual(['alice-task-1'])
+    await waitFor(() => expect(streams.map((x) => x.auth)).toEqual([`Bearer ${alice}`, `Bearer ${bob}`]))
+    await waitFor(() => expect(refetches).toContain('bob'))
+    await act(async () => streams[1].write(sse('bob-task-1')))
+    await waitFor(() => expect(reached).toEqual(['alice-task-1', 'bob-task-1']))
   })
 
   it('stops when the host sets authReady false while a handler runs', async () => {

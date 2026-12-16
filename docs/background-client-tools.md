@@ -67,10 +67,18 @@ const tools = [
   nothing goes out under the previous person's. With `BackgroundToolsProvider`, pass `ready`, `refreshing` and
   `identity` for the same.
 - **Nothing goes out under the next person's credentials.** The host can change the shared client's
-  token or workspace before React stops the runner. So before every claim, renewal, completion try,
-  release and card answer (and the `keepalive` sends as the page goes), the runner compares the client's
-  workspace and the token's subject (`backgroundCredentialKey`) with those it started with. If they
-  differ, it sends nothing, not even a release (the leases run out instead), and forgets what it held.
+  token or workspace before React stops the runner. So before every list, claim, renewal, completion
+  try, release and card answer, the runner first waits for the client's token (`ensureAccessToken`: a
+  refresh in progress clears it, and that means not known yet, never another person). Then it compares
+  that token's identity and the workspace (`backgroundCredentialKey`) with the ones it started with, and
+  sends the request with exactly that token as its `Authorization` header. The client never replaces a
+  header that is already set, also on its 401 retry. If they differ, it sends nothing, not even a
+  release (the leases run out instead), and forgets what it held. The `keepalive` sends as the page goes
+  use the token the client holds at that moment, checked the same way. During a refresh they send
+  nothing. A host with a fixed `Authorization` header and no managed token sends with that header.
+- **Who a token names:** its `sub`, plus the end user an embed's token acts for (`end_user_provider` and
+  `end_user_external_id`, or `end_user_key`), because an embed token's `sub` is the minter. A switch
+  between two end users of one embed is a new person. These are held only as a fingerprint.
 - **The live stream follows the person too.** `/v1/events` signs in once, when it opens. The shared
   stream (`taskEventHubFor`, also the task hooks') reopens as the new person when the client's
   credentials change: `DistriProvider` reopens it when it hands the client a new token, and the hub

@@ -114,20 +114,35 @@ function eventFields(ev: TaskEvent): Wire {
 
 /** What the client calls; a `DistriClient` is one (tests pass a stub). */
 export type BackgroundCallsClient = Pick<DistriClient, 'fetch' | 'answerQuestion' | 'subscribeEvents'> &
-  Partial<Pick<DistriClient, 'getTokens' | 'workspaceId'>>;
+  Partial<Pick<DistriClient, 'getTokens' | 'workspaceId' | 'ensureAccessToken'>>;
 
-/** A token's subject (`sub`, `user_id` or `uid` of a JWT), or null when it has none readable. */
-export function tokenSubject(token: string | null | undefined): string | null {
+/** Extra headers for one request: the exact `Authorization` the runner checked. */
+export type RequestHeaders = Record<string, string>;
+
+/** A JWT's claims, or null for any other token. */
+function tokenClaims(token: string | null | undefined): Record<string, unknown> | null {
   if (!token) return null;
   try {
     const part = token.split('.')[1];
     if (!part) return null;
     const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
-    const sub = payload?.sub ?? payload?.user_id ?? payload?.uid;
-    return typeof sub === 'string' || typeof sub === 'number' ? String(sub) : null;
+    return payload && typeof payload === 'object' ? payload : null;
   } catch {
     return null;
   }
+}
+
+function claim(claims: Record<string, unknown> | null, ...names: string[]): string | null {
+  for (const n of names) {
+    const v = claims?.[n];
+    if (typeof v === 'string' || typeof v === 'number') return String(v);
+  }
+  return null;
+}
+
+/** A token's subject (`sub`, `user_id` or `uid` of a JWT), or null when it has none readable. */
+export function tokenSubject(token: string | null | undefined): string | null {
+  return claim(tokenClaims(token), 'sub', 'user_id', 'uid');
 }
 
 /**
@@ -155,8 +170,14 @@ function tokenFingerprint(token: string): string {
  */
 export function tokenIdentity(token: string | null | undefined): string {
   if (!token) return '';
-  const sub = tokenSubject(token);
-  return sub !== null ? `sub:${sub}` : `token:${tokenFingerprint(token)}`;
+  const claims = tokenClaims(token);
+  const sub = claim(claims, 'sub', 'user_id', 'uid');
+  if (sub === null) return `token:${tokenFingerprint(token)}`;
+  // An embed's token names its minter in `sub`; the end user it acts for is in
+  // end_user_provider + end_user_external_id (or end_user_key). Kept as a fingerprint.
+  const external = claim(claims, 'end_user_external_id');
+  const endUser = external !== null ? `${claim(claims, 'end_user_provider') ?? ''}:${external}` : claim(claims, 'end_user_key');
+  return endUser !== null ? `sub:${sub}|eu:${tokenFingerprint(endUser)}` : `sub:${sub}`;
 }
 
 /**
@@ -164,14 +185,31 @@ export function tokenIdentity(token: string | null | undefined): string {
  * token's identity. The runner sends nothing once this differs from the key it
  * started with.
  */
-export function backgroundCredentialKey(client: Partial<Pick<DistriClient, 'getTokens' | 'workspaceId'>>): string {
-  let token: string | undefined;
-  try {
-    token = client.getTokens?.().accessToken;
-  } catch {
-    token = undefined;
+export function backgroundCredentialKey(client: Partial<Pick<DistriClient, 'getTokens' | 'workspaceId'>>, token?: string): string {
+  let t = token;
+  if (t === undefined) {
+    try {
+      t = client.getTokens?.().accessToken;
+    } catch {
+      t = undefined;
+    }
   }
-  return `${client.workspaceId ?? ''}|${tokenIdentity(token)}`;
+  return `${client.workspaceId ?? ''}#${tokenIdentity(t)}`;
+}
+
+/**
+ * Two credential keys: `same`; `unknown` when `now` has no token but `then`
+ * had one (a refresh in progress clears the client's token: not known yet,
+ * never another person); else `different` (another workspace, or a token
+ * that names someone else).
+ */
+export function compareCredentialKeys(then: string, now: string): 'same' | 'unknown' | 'different' {
+  if (then === now) return 'same';
+  const [wsThen, idThen = ''] = then.split('#');
+  const [wsNow, idNow = ''] = now.split('#');
+  if (wsThen !== wsNow) return 'different';
+  if (idNow === '' && idThen !== '') return 'unknown';
+  return 'different';
 }
 
 /** The outcome of a claim or a renewal. */
@@ -239,7 +277,7 @@ function leaseOutcome(status: number, payload: Wire | undefined, what: string, i
 export async function listBackgroundCalls(
   client: Pick<DistriClient, 'fetch'>,
   tools: string[],
-  options: { limit?: number; maxPages?: number } = {},
+  options: { limit?: number; maxPages?: number; headers?: RequestHeaders } = {},
 ): Promise<{ calls: BackgroundCall[]; complete: boolean }> {
   if (tools.length === 0) return { calls: [], complete: true };
   const limit = options.limit ?? 50;
@@ -249,7 +287,7 @@ export async function listBackgroundCalls(
   for (let page = 0; page < maxPages; page++) {
     const sp = new URLSearchParams({ kind: 'client_tool', tools: tools.join(','), limit: String(limit) });
     if (before) sp.set('before', before);
-    const response = await client.fetch(`/pending-calls?${sp.toString()}`);
+    const response = await client.fetch(`/pending-calls?${sp.toString()}`, options.headers ? { headers: options.headers } : undefined);
     if (!response.ok) {
       throw new ApiError(`Failed to list background calls: ${response.status}`, response.status, await readJson(response));
     }
@@ -278,11 +316,12 @@ function lease(
   id: string,
   body: Wire,
   init: RequestInit = {},
+  headers?: RequestHeaders,
 ): Promise<Response> {
   return client.fetch(`/pending-calls/${encodeURIComponent(id)}/${op}`, {
     ...init,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -293,8 +332,9 @@ export async function claimBackgroundCall(
   id: string,
   instanceId: string,
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
+  headers?: RequestHeaders,
 ): Promise<LeaseOutcome> {
-  const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs });
+  const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers);
   return leaseOutcome(response.status, await readJson(response), 'claim', id, instanceId);
 }
 
@@ -304,8 +344,9 @@ export async function renewBackgroundCall(
   id: string,
   instanceId: string,
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
+  headers?: RequestHeaders,
 ): Promise<LeaseOutcome> {
-  const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs });
+  const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers);
   return leaseOutcome(response.status, await readJson(response), 'renew', id, instanceId);
 }
 
@@ -318,10 +359,10 @@ export async function releaseBackgroundCall(
   client: Pick<DistriClient, 'fetch'>,
   id: string,
   instanceId: string,
-  options: { keepalive?: boolean } = {},
+  options: { keepalive?: boolean; headers?: RequestHeaders } = {},
 ): Promise<boolean> {
   try {
-    const response = await lease(client, 'release', id, { instance_id: instanceId }, options.keepalive ? { keepalive: true } : {});
+    const response = await lease(client, 'release', id, { instance_id: instanceId }, options.keepalive ? { keepalive: true } : {}, options.headers);
     if (!response.ok) return false;
     return (await readJson(response))?.released === true;
   } catch {
@@ -382,8 +423,11 @@ export async function completeBackgroundCall(
     resend?: boolean;
     /** Send as the page unloads (one try). */
     keepalive?: boolean;
-    /** Asked before each try; false sends nothing more (`lost`): the person or workspace changed. */
-    canSend?: () => boolean;
+    /**
+     * Asked before each try: the headers to send it with (the exact token checked),
+     * or null to send nothing more (`lost`): the person or workspace changed.
+     */
+    authorize?: () => Promise<RequestHeaders | null>;
   } = {},
 ): Promise<BackgroundCompleteOutcome> {
   const signal = options.signal;
@@ -392,12 +436,14 @@ export async function completeBackgroundCall(
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    if (signal?.aborted || (options.canSend && !options.canSend())) return 'lost';
+    if (signal?.aborted) return 'lost';
     let response: Response;
     try {
+      const auth = options.authorize ? await options.authorize() : {};
+      if (auth === null || signal?.aborted) return 'lost';
       response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body,
         ...(options.keepalive ? { keepalive: true } : {}),
       });
@@ -594,6 +640,8 @@ export class BackgroundCallRunner {
   private credentialKey?: string;
   /** They changed in place: nothing more is sent until the runner starts again. */
   private halted = false;
+  /** Started with no token known yet (and no fixed header seen to stand for one). */
+  private keyPending = false;
 
   private held = new Map<string, Held>();
   /** Claims being asked for now, so an event and a list never claim twice. */
@@ -654,6 +702,8 @@ export class BackgroundCallRunner {
     this.started = true;
     this.halted = false;
     this.credentialKey = backgroundCredentialKey(this.client);
+    // Started while a refresh had cleared the token: the first token seen is the person's.
+    this.keyPending = this.credentialKey.endsWith('#');
     if (this.events) {
       this.unsubscribe = this.events.subscribe((ev) => this.onEvent(ev));
     } else {
@@ -692,13 +742,73 @@ export class BackgroundCallRunner {
     // A stopped runner shows nothing: its cards were for the person it served.
     this.cardsById.clear();
     this.emit();
-    if (!mayRelease) return;
-    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId)));
+    if (!mayRelease || held.length === 0) return;
+    const auth = await this.authorize().catch(() => null);
+    if (!auth) return;
+    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { headers: auth })));
   }
 
   /** The client still sends as the person and workspace serving started with. */
   private credentialsHold(): boolean {
-    return !this.halted && (this.credentialKey === undefined || backgroundCredentialKey(this.client) === this.credentialKey);
+    if (this.halted) return false;
+    if (this.credentialKey === undefined || this.keyPending) return true;
+    // No token right now (a refresh in progress) is not known yet, never another person.
+    return compareCredentialKeys(this.credentialKey, backgroundCredentialKey(this.client)) !== 'different';
+  }
+
+  /**
+   * Before a request: waits for the client's token (a refresh in progress), checks
+   * that it names the person and workspace serving started with, and returns the
+   * headers to send with exactly that token (the client never replaces a set
+   * `Authorization`, also on its 401 retry). Null: someone else now; the runner
+   * halts and nothing is sent. Throws (a passing error: try later) when no token
+   * can be had yet.
+   */
+  private async authorize(): Promise<RequestHeaders | null> {
+    if (this.halted) return null;
+    if (this.client.ensureAccessToken) {
+      try {
+        await this.client.ensureAccessToken();
+      } catch (e) {
+        throw new Error(`No token yet: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (this.halted) return null;
+    return this.checkToken(true);
+  }
+
+  /** The same check with the token the client holds now (the page is going: no waiting). */
+  private authorizeNow(): RequestHeaders | null {
+    if (this.halted) return null;
+    try {
+      return this.checkToken(false);
+    } catch {
+      return null;
+    }
+  }
+
+  private checkToken(mayThrow: boolean): RequestHeaders | null {
+    let token: string | undefined;
+    try {
+      token = this.client.getTokens?.().accessToken || undefined;
+    } catch {
+      token = undefined;
+    }
+    const now = backgroundCredentialKey(this.client, token ?? '');
+    if (this.keyPending && token && this.credentialKey && now.split('#')[0] === this.credentialKey.split('#')[0]) {
+      this.credentialKey = now;
+      this.keyPending = false;
+    }
+    const verdict = this.credentialKey === undefined ? 'same' : compareCredentialKeys(this.credentialKey, now);
+    if (verdict === 'different') {
+      this.halt();
+      return null;
+    }
+    if (verdict === 'unknown') {
+      if (mayThrow) throw new Error('No token yet: the client is refreshing it');
+      return null;
+    }
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 
   /**
@@ -722,23 +832,37 @@ export class BackgroundCallRunner {
   /** Gives a held call back, unless the client now sends as someone else. */
   private release(callId: string, keepalive = false): void {
     if (!this.guard()) return;
-    void releaseBackgroundCall(this.client, callId, this.instanceId, keepalive ? { keepalive: true } : {});
+    if (keepalive) {
+      const auth = this.authorizeNow();
+      if (auth) void releaseBackgroundCall(this.client, callId, this.instanceId, { keepalive: true, headers: auth });
+      return;
+    }
+    void this.authorize()
+      .catch(() => null)
+      .then((auth) => auth && releaseBackgroundCall(this.client, callId, this.instanceId, { headers: auth }));
   }
 
   /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
   private onUnload = (): void => {
     this.unloading = true;
-    const send = this.guard();
+    // The token the client holds now, checked (no waiting as the page goes; none
+    // during a refresh: the leases run out instead).
+    const auth = this.guard() ? this.authorizeNow() : null;
     for (const h of [...this.held.values()]) {
       // A result this tab has (waiting for a resend or a re-claim, or on its way now)
       // goes once more, with keepalive, before the release. Best effort: no token
       // refresh as the page goes, and a keepalive body is at most 64 KB.
       const waiting = h.result;
       this.drop(h);
-      if (!send) continue;
-      const release = () => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
+      if (!auth) continue;
+      const release = () => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true, headers: auth });
       if (waiting) {
-        void completeBackgroundCall(this.client, h.call.callId, waiting.value, { instanceId: this.instanceId, keepalive: true, resend: true })
+        void completeBackgroundCall(this.client, h.call.callId, waiting.value, {
+          instanceId: this.instanceId,
+          keepalive: true,
+          resend: true,
+          authorize: async () => auth,
+        })
           .catch(() => 'lost')
           .finally(release);
       } else {
@@ -781,7 +905,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return;
     let result: { calls: BackgroundCall[]; complete: boolean };
     try {
-      result = await listBackgroundCalls(this.client, names);
+      const auth = await this.authorize();
+      if (!auth) return;
+      result = await listBackgroundCalls(this.client, names, { headers: auth });
     } catch (e) {
       this.onError?.(e);
       return;
@@ -867,7 +993,9 @@ export class BackgroundCallRunner {
     this.claiming.add(call.callId);
     let outcome: LeaseOutcome;
     try {
-      outcome = await claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs);
+      const auth = await this.authorize();
+      if (!auth) return;
+      outcome = await claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs, auth);
     } catch (e) {
       this.onError?.(e, call);
       return;
@@ -930,7 +1058,7 @@ export class BackgroundCallRunner {
         retry: this.completeRetry,
         signal: h.abort.signal,
         resend: round > 1,
-        canSend: () => this.guard(),
+        authorize: () => this.authorize(),
       });
     } catch (e) {
       h.sending = false;
@@ -996,7 +1124,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return false;
     let outcome: LeaseOutcome;
     try {
-      outcome = await claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
+      const auth = await this.authorize();
+      if (!auth) return false;
+      outcome = await claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth);
     } catch (e) {
       if (h.lost || this.held.get(h.call.callId) !== h) return false;
       this.onError?.(e, h.call);
@@ -1030,7 +1160,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return;
     let outcome: LeaseOutcome;
     try {
-      outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs);
+      const auth = await this.authorize();
+      if (!auth) return;
+      outcome = await renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth);
     } catch (e) {
       // A network error: the lease may still run; the next renewal tries again.
       this.onError?.(e, h.call);
@@ -1128,7 +1260,7 @@ export class BackgroundCallRunner {
   respond(callId: string, value: unknown): Promise<void> {
     const card = this.card(callId);
     return this.settleCard(card, () =>
-      completeBackgroundCall(this.client, callId, value, { retry: this.completeRetry, canSend: () => this.guard() }),
+      completeBackgroundCall(this.client, callId, value, { retry: this.completeRetry, authorize: () => this.authorize() }),
     );
   }
 
@@ -1137,6 +1269,8 @@ export class BackgroundCallRunner {
     const card = this.card(callId);
     return this.settleCard(card, async () => {
       try {
+        // Checked just before; answerQuestion sends once with the client's token.
+        if (!(await this.authorize())) throw new ApiError('Signed out: this answer was not sent', 401);
         await this.client.answerQuestion(callId, answer);
         return 'completed';
       } catch (e) {
@@ -1177,7 +1311,8 @@ export class BackgroundCallRunner {
   private openOwnStream(backoffMs: number): void {
     if (!this.started) return;
     const abort = new AbortController();
-    this.ownStream = { abort, key: backgroundCredentialKey(this.client) };
+    const own: { abort: AbortController; retry?: ReturnType<typeof setTimeout>; key?: string } = { abort };
+    this.ownStream = own;
     let opened = false;
     const again = () => {
       if (!this.started || abort.signal.aborted) return;
@@ -1188,6 +1323,8 @@ export class BackgroundCallRunner {
       .subscribeEvents((ev) => this.onEvent(ev), {
         signal: abort.signal,
         onOpen: () => {
+          // Opened: the client waited for its token first, so this is whom it signed in as.
+          own.key = backgroundCredentialKey(this.client);
           // Catch up on what changed while it was closed.
           if (opened) return;
           opened = true;

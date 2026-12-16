@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { backgroundCredentialKey, type TaskEvent } from '@distri/core';
+import { backgroundCredentialKey, compareCredentialKeys, type TaskEvent } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
 
 /** How the lists stay current: the live stream, or polling while it is down. */
@@ -77,7 +77,7 @@ export class TaskEventHub {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     if (this.listeners.size === 1) this.open();
-    else if (this.abort && this.openKey !== this.currentKey()) this.reopen();
+    else if (this.abort && this.openKey !== undefined && compareCredentialKeys(this.openKey, this.currentKey()) === 'different') this.reopen();
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) this.close();
@@ -109,15 +109,17 @@ export class TaskEventHub {
     this.clearTimers();
     const abort = new AbortController();
     this.abort = abort;
-    const key = this.currentKey();
-    this.openKey = key;
+    // Whom it signs in as is known once it opens (the client first waits for a refresh).
+    this.openKey = undefined;
+    let key: string | undefined;
     let openedAt = 0;
     if (!this.pollTimer) this.setMode('connecting');
     this.api
       .subscribeEvents(
         (ev) => {
           if (abort.signal.aborted) return;
-          if (this.currentKey() !== key) {
+          // A token cleared by a refresh is not known yet: the stream's own person stands.
+          if (key === undefined || compareCredentialKeys(key, this.currentKey()) === 'different') {
             // Signed in as someone else since it opened: drop the event, reopen as the new person.
             this.reopen();
             return;
@@ -132,6 +134,8 @@ export class TaskEventHub {
           lastEventId: this.lastEventId,
           onOpen: () => {
             if (abort.signal.aborted) return;
+            key = this.currentKey();
+            this.openKey = key;
             openedAt = Date.now();
             const wasPolling = !!this.pollTimer;
             this.stopPolling();

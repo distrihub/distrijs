@@ -1002,7 +1002,7 @@ describe('BackgroundCallRunner', () => {
     it("an event from a stream signed in as someone else makes no card or claim", async () => {
       const real = new DistriClient({ baseUrl: BASE, accessToken: jwt('person-2'), workspaceId: 'ws-1', retryAttempts: 0 })
       const feed = manualFeed()
-      let streamKey: string | undefined = 'ws-1|sub:person-1' // opened before the switch
+      let streamKey: string | undefined = 'ws-1#sub:person-1' // opened before the switch
       const card = server.add({ call_id: 'c1', tool: 'approve', waits_on_person: 'approval', input: { secret: 'person-1' } })
       const look = server.add({ call_id: 'c2', tool: 'lookup' })
       server.calls.delete('c1')
@@ -1024,7 +1024,7 @@ describe('BackgroundCallRunner', () => {
       expect(server.of('/pending-calls/c2/claim')).toHaveLength(0)
       expect(handler).not.toHaveBeenCalled()
       // The same events on a stream signed in as person-2 are taken.
-      streamKey = 'ws-1|sub:person-2'
+      streamKey = 'ws-1#sub:person-2'
       feed.emit(waiting(card))
       await settle()
       expect(r.state.cards.map((c) => c.call.callId)).toEqual(['c1'])
@@ -1038,6 +1038,106 @@ describe('BackgroundCallRunner', () => {
       expect(a).not.toBe(b)
       expect(tokenIdentity('opaque-one')).toBe(a)
       expect(a).not.toContain('opaque')
+    })
+
+    const jwtExp = (claims: Record<string, unknown>, expMs: number) =>
+      `h.${btoa(JSON.stringify({ ...claims, exp: Math.floor(expMs / 1000) })).replace(/=+$/, '')}.s`
+
+    for (const who of ['the same person', 'another person'] as const) {
+      it(`a refresh that resolves later, to ${who}: ${who === 'the same person' ? 'keeps serving and completes once with the new token' : 'nothing goes out under the new token'}`, async () => {
+        vi.useFakeTimers()
+        const first = jwtExp({ sub: 'person-1' }, Date.now() + 50_000)
+        const next = jwtExp({ sub: who === 'the same person' ? 'person-1' : 'person-2' }, Date.now() + 3_600_000)
+        const refresh = deferred<string>()
+        const onTokenRefresh = vi.fn(() => refresh.promise)
+        const real = new DistriClient({ baseUrl: BASE, accessToken: first, workspaceId: 'ws-1', tokenRefreshSkewMs: 0, onTokenRefresh, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r } = runner([{ name: 'lookup', background: true, handler }], { client: real, instanceId: 'tab-1', completeRetry: { attempts: 1 } })
+        r.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(server.auth[server.requests.findIndex((q) => q.path.endsWith('/claim'))]).toBe(`Bearer ${first}`)
+        await vi.advanceTimersByTimeAsync(80_000) // 40 s renews; at 80 s the token has expired: the refresh starts
+        expect(onTokenRefresh).toHaveBeenCalledTimes(1)
+        expect(real.getTokens().accessToken).toBeUndefined() // the client cleared it while refreshing
+        gate.resolve('found') // the result is ready mid-refresh
+        await vi.advanceTimersByTimeAsync(0)
+        expect(r.state.running.map((c) => c.callId)).toEqual(['c1']) // not halted: not known yet
+        const before = server.requests.length
+        refresh.resolve(next)
+        await vi.advanceTimersByTimeAsync(0)
+        const after = server.requests.slice(before).map((q, i) => ({ path: q.path, auth: server.auth[before + i] }))
+        if (who === 'the same person') {
+          expect(after.filter((q) => q.path.endsWith('/complete'))).toEqual([{ path: '/pending-calls/c1/complete', auth: `Bearer ${next}` }])
+          expect(after.every((q) => q.auth === `Bearer ${next}`)).toBe(true)
+          expect(call.status).toBe('completed')
+          expect(handler).toHaveBeenCalledTimes(1)
+          // Still serving: the next renewal goes out.
+          server.add({ call_id: 'c2', tool: 'lookup' })
+          await r.refresh()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(server.of('/pending-calls/c2/claim')).toHaveLength(1)
+        } else {
+          expect(after).toEqual([])
+          expect(call.status).toBe('pending')
+          expect(r.state.running).toEqual([])
+        }
+        await r.stop()
+      })
+    }
+
+    it("an embed token's end user is part of the identity: a switch between two end users of one minter is noticed", async () => {
+      const eu = (id: string, extra = '') => `${jwt('minter')}`.replace(
+        /^h\.[^.]+/,
+        `h.${btoa(JSON.stringify({ sub: 'minter', end_user_provider: 'api', end_user_external_id: id, n: extra })).replace(/=+$/, '')}`,
+      )
+      expect(tokenIdentity(eu('teacher-1'))).not.toBe(tokenIdentity(eu('teacher-2')))
+      expect(tokenIdentity(eu('teacher-1', 'a'))).toBe(tokenIdentity(eu('teacher-1', 'b'))) // a refresh: same end user
+      expect(tokenIdentity(eu('teacher-1'))).not.toContain('teacher')
+      const keyed = (k: string) => `h.${btoa(JSON.stringify({ sub: 'minter', end_user_key: k })).replace(/=+$/, '')}.s`
+      expect(tokenIdentity(keyed('u1'))).not.toBe(tokenIdentity(keyed('u2')))
+
+      const real = new DistriClient({ baseUrl: BASE, accessToken: eu('teacher-1'), workspaceId: 'ws-1', retryAttempts: 0 })
+      const call = server.add({ call_id: 'c1', tool: 'lookup' })
+      const gate = deferred()
+      const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => gate.promise }], { client: real, instanceId: 'tab-1' })
+      r.start()
+      await settle()
+      const before = server.requests.length
+      real.setTokens({ accessToken: eu('teacher-2') })
+      gate.resolve('teacher-1 data')
+      await settle()
+      expect(server.requests.slice(before)).toEqual([])
+      expect(call.status).toBe('pending')
+      await r.stop()
+    })
+
+    it('hands each request the exact token it checked, as an explicit Authorization header', async () => {
+      const token = jwt('person-1')
+      const real = new DistriClient({ baseUrl: BASE, accessToken: token, workspaceId: 'ws-1', retryAttempts: 0 })
+      const given: { path: string; auth?: string }[] = []
+      const stub = {
+        getTokens: () => real.getTokens(),
+        ensureAccessToken: () => real.ensureAccessToken(),
+        get workspaceId() {
+          return real.workspaceId
+        },
+        answerQuestion: real.answerQuestion.bind(real),
+        subscribeEvents: real.subscribeEvents.bind(real),
+        fetch: (path: RequestInfo | URL, init?: RequestInit) => {
+          given.push({ path: String(path), auth: (init?.headers as Record<string, string> | undefined)?.Authorization })
+          return real.fetch(path, init)
+        },
+      }
+      server.add({ call_id: 'c1', tool: 'lookup' })
+      const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], { client: stub as never, instanceId: 'tab-1' })
+      r.start()
+      await settle()
+      expect(server.calls.get('c1')!.status).toBe('completed')
+      expect(given.map((g) => g.path.split('?')[0])).toEqual(['/pending-calls', '/pending-calls/c1/claim', '/pending-calls/c1/complete'])
+      expect(given.every((g) => g.auth === `Bearer ${token}`)).toBe(true)
+      await r.stop()
     })
 
     it('a card is not answered under the next person', async () => {

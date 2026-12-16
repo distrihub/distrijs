@@ -57,7 +57,7 @@ describe('TaskEventHub: credentials changing in place', () => {
     expect(opens).toHaveLength(2)
     expect(opens[1].token).toBe(jwt('bob'))
     expect(hub.streamKey()).not.toBe(aliceKey)
-    expect(hub.streamKey()).toBe('ws-1|sub:bob')
+    expect(hub.streamKey()).toBe('ws-1#sub:bob')
     off1()
     off2()
     expect(hub.streamKey()).toBeUndefined()
