@@ -629,6 +629,21 @@ describe('BackgroundCallRunner', () => {
     await r.stop()
   })
 
+  it('no completion try goes out after the call is given back (stop during the retry wait)', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500, 500, 500]
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler: () => 'x' }], {
+      completeRetry: { attempts: 3, baseDelayMs: 30 },
+    })
+    r.start()
+    await settle()
+    expect(completes()).toHaveLength(1)
+    await r.stop()
+    await new Promise((res) => setTimeout(res, 120))
+    expect(completes()).toHaveLength(1)
+    expect(server.of('/pending-calls/c1/release')).toHaveLength(1)
+  })
+
   it('when every resend fails, the call ends here and is never run again', async () => {
     server.add({ call_id: 'c1', tool: 'lookup' })
     server.completeFailures = [500, 500, 500]

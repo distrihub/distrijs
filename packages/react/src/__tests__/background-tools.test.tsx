@@ -174,13 +174,13 @@ describe('BackgroundToolsProvider', () => {
     })
     const tools: BackgroundClientTool[] = [{ name: 'lookup', background: true, handler }]
     const opts = { events: manualFeed().source, pollMs: 0, instanceId: 'tab-1' }
-    const view = render(<BackgroundToolsProvider client={client} ready tools={tools} runnerOptions={opts} />)
+    const view = render(<BackgroundToolsProvider client={client} ready identity="ws|alice" tools={tools} runnerOptions={opts} />)
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
 
-    // The embed refreshes its token: loading again, then ready.
-    view.rerender(<BackgroundToolsProvider client={client} ready={false} tools={tools} runnerOptions={opts} />)
+    // The embed refreshes its token: loading again (not ready, refreshing), then ready.
+    view.rerender(<BackgroundToolsProvider client={client} ready={false} refreshing identity="ws|alice" tools={tools} runnerOptions={opts} />)
     await new Promise((r) => setTimeout(r, 10))
-    view.rerender(<BackgroundToolsProvider client={client} ready tools={tools} runnerOptions={opts} />)
+    view.rerender(<BackgroundToolsProvider client={client} ready identity="ws|alice" tools={tools} runnerOptions={opts} />)
     await new Promise((r) => setTimeout(r, 10))
     expect(signal!.aborted).toBe(false)
     expect(posts.filter((p) => p.path.endsWith('/release'))).toEqual([])
@@ -189,6 +189,82 @@ describe('BackgroundToolsProvider', () => {
     await waitFor(() => expect(completes()).toHaveLength(1))
     expect(handler).toHaveBeenCalledTimes(1)
     expect(posts.filter((p) => p.path.endsWith('/claim'))).toHaveLength(1)
+  })
+
+  it('signing out while a handler runs stops: aborted, given back, nothing sent, cards cleared', async () => {
+    const { client, posts, completes } = stubClient([
+      { call_id: 'c10', task_id: 't1', tool: 'lookup', input: {} },
+      { call_id: 'c11', task_id: 't1', tool: 'confirm', input: { summary: 'Refund?' } },
+    ])
+    let finish!: (v: string) => void
+    let signal: AbortSignal | undefined
+    const tools: BackgroundClientTool[] = [
+      {
+        name: 'lookup',
+        background: true,
+        handler: (_i: unknown, ctx?: { signal: AbortSignal }) => {
+          signal = ctx?.signal
+          return new Promise<string>((r) => (finish = r))
+        },
+      },
+      { name: 'confirm', background: true, waitsOnPerson: 'approval' },
+    ]
+    const opts = { events: manualFeed().source, pollMs: 0, instanceId: 'tab-1' }
+    const view = render(
+      <BackgroundToolsProvider client={client} ready identity="ws|alice" tools={tools} runnerOptions={opts}>
+        <BackgroundCalls empty={<span>nothing waits</span>} />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('Refund?')
+    await waitFor(() => expect(signal).toBeDefined())
+
+    // The host signs out: authReady false, no refresh under way.
+    view.rerender(
+      <BackgroundToolsProvider client={client} ready={false} identity="ws|alice" tools={tools} runnerOptions={opts}>
+        <BackgroundCalls empty={<span>nothing waits</span>} />
+      </BackgroundToolsProvider>,
+    )
+    await screen.findByText('nothing waits')
+    expect(signal!.aborted).toBe(true)
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c10/release')).toBe(true))
+    await act(async () => finish('late'))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(completes()).toEqual([])
+  })
+
+  it('a user switch while a handler runs stops serving the first person and starts afresh', async () => {
+    const { client, posts, completes } = stubClient([{ call_id: 'c12', task_id: 't1', tool: 'lookup', input: {} }])
+    const finishes: Array<(v: string) => void> = []
+    const signals: AbortSignal[] = []
+    const tools: BackgroundClientTool[] = [
+      {
+        name: 'lookup',
+        background: true,
+        handler: (_i: unknown, ctx?: { signal: AbortSignal }) => {
+          signals.push(ctx!.signal)
+          return new Promise<string>((r) => finishes.push(r))
+        },
+      },
+    ]
+    const opts = { events: manualFeed().source, pollMs: 0 }
+    const view = render(<BackgroundToolsProvider client={client} ready identity="ws|alice" tools={tools} runnerOptions={opts} />)
+    await waitFor(() => expect(signals).toHaveLength(1))
+
+    view.rerender(<BackgroundToolsProvider client={client} ready identity="ws|bob" tools={tools} runnerOptions={opts} />)
+    await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c12/release')).toBe(true))
+    expect(signals[0].aborted).toBe(true)
+    // Alice's result never goes out.
+    await act(async () => finishes[0]('alice'))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(completes()).toEqual([])
+    // Bob's runner lists and claims for Bob, with its own instance id.
+    await waitFor(() => expect(signals).toHaveLength(2))
+    const claims = posts.filter((p) => p.path === '/pending-calls/c12/claim')
+    expect(claims).toHaveLength(2)
+    expect(claims[0].body.instance_id).not.toBe(claims[1].body.instance_id)
+    await act(async () => finishes[1]('bob'))
+    await waitFor(() => expect(completes()).toHaveLength(1))
+    expect(completes()[0].body.result).toBe('bob')
   })
 
   it('does not start before auth is ready', async () => {
@@ -217,6 +293,28 @@ describe('BackgroundToolsProvider', () => {
 })
 
 describe('DistriProvider tools', () => {
+  it('stops when the host sets authReady false while a handler runs', async () => {
+    const seen: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      seen.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+      if (url.pathname === '/v1/pending-calls') {
+        return new Response(JSON.stringify([{ call_id: 'c20', task_id: 't', tool: 'lookup', input: {} }]), { status: 200 })
+      }
+      if (url.pathname.endsWith('/claim')) return new Response(JSON.stringify({ claimed: true }), { status: 200 })
+      if (url.pathname.endsWith('/release')) return new Response(JSON.stringify({ released: true }), { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    let signal: AbortSignal | undefined
+    const tools = [{ name: 'lookup', background: true, handler: (_i: unknown, ctx?: { signal: AbortSignal }) => ((signal = ctx?.signal), new Promise(() => {})) }]
+    const config = { baseUrl: 'http://api.test/v1', headers: { Authorization: 'Bearer t' }, retryAttempts: 0 }
+    const view = render(<DistriProvider config={config} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(signal).toBeDefined())
+    view.rerender(<DistriProvider config={{ ...config, authReady: false }} tools={tools}><span>app</span></DistriProvider>)
+    await waitFor(() => expect(seen).toContain('POST /v1/pending-calls/c20/release'))
+    expect(signal!.aborted).toBe(true)
+  })
+
   it('serves the background tools it is given', async () => {
     const seen: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

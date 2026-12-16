@@ -29,6 +29,20 @@ export type DistriProviderConfig = DistriClientConfig & {
   embedUrl?: string;
 };
 
+/** The person a JWT names (`sub`), for telling a refresh from a switch; null for any other token. */
+function tokenSubject(token: string | null | undefined): string | null {
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    const sub = payload?.sub ?? payload?.user_id ?? payload?.uid;
+    return typeof sub === 'string' || typeof sub === 'number' ? String(sub) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Sent with every request from a `clientId` app; integration health shows it. */
 const CLIENT_HEADER = '@distri/react';
 
@@ -120,6 +134,15 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   const isAuthInProgress = status === 'loading';
   const isLoading = !client || isAuthInProgress || !authReady;
 
+  // Background client tools serve only for a signed-in person. The host's authReady false
+  // or a lost token is a sign-out (stop); the embed's own token refresh is not (keep
+  // serving); another person or workspace starts afresh.
+  const bgToken = token || config.accessToken || null;
+  const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
+  const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
+  const bgRefreshing = !!config.clientId && authReady && isAuthInProgress && !!bgToken;
+  const bgIdentity = `${workspaceId ?? ''}|${tokenSubject(bgToken) ?? ''}`;
+
   const contextValue: DistriContextValue = useMemo(() => ({
     client,
     error: initError || (authError ? new Error(authError) : null),
@@ -132,7 +155,14 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   return (
     <DistriContext.Provider value={contextValue}>
       <DefaultTaskApiProvider api={contextValue.client}>
-        <BackgroundToolsProvider client={client} ready={!isLoading} tools={tools} enabled={serveBackgroundCalls ?? true}>
+        <BackgroundToolsProvider
+          client={client}
+          ready={bgReady}
+          refreshing={bgRefreshing}
+          identity={bgIdentity}
+          tools={tools}
+          enabled={serveBackgroundCalls ?? true}
+        >
           {children}
         </BackgroundToolsProvider>
       </DefaultTaskApiProvider>

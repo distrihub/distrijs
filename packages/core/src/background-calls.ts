@@ -263,19 +263,23 @@ export interface BackgroundCompleteRetry {
  * `POST /v1/pending-calls/{id}/complete {result, instance_id?}`. `instanceId`
  * is the claim's holder (a look-up); a card's answer sends none. A 409
  * `{status: "completed"}` after a retry of a call this instance holds is its
- * own first try (only the holder may complete it): `duplicate`.
+ * own first try (only the holder may complete it): `duplicate`. Once `signal`
+ * aborts (the call was given back, or the person signed out), no further try
+ * is sent: `lost`.
  */
 export async function completeBackgroundCall(
   client: Pick<DistriClient, 'fetch'>,
   id: string,
   result: unknown,
-  options: { instanceId?: string; retry?: BackgroundCompleteRetry } = {},
+  options: { instanceId?: string; retry?: BackgroundCompleteRetry; signal?: AbortSignal } = {},
 ): Promise<BackgroundCompleteOutcome> {
+  const signal = options.signal;
   const attempts = Math.max(1, options.retry?.attempts ?? 4);
   const baseDelayMs = options.retry?.baseDelayMs ?? 1000;
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (signal?.aborted) return 'lost';
     let response: Response;
     try {
       response = await client.fetch(`/pending-calls/${encodeURIComponent(id)}/complete`, {
@@ -523,8 +527,9 @@ export class BackgroundCallRunner {
   }
 
   /**
-   * Stops following and gives back every call this tab holds (the result of a
-   * tool still running is thrown away). Called on unmount.
+   * Stops following, gives back every call this tab holds (the result of a
+   * tool still running is thrown away) and clears the cards. Called on
+   * unmount, sign-out and a change of person.
    */
   async stop(): Promise<void> {
     if (!this.started) return;
@@ -542,6 +547,8 @@ export class BackgroundCallRunner {
     this.unloadTarget?.removeEventListener('pageshow', this.onShow);
     const held = [...this.held.values()];
     for (const h of held) this.drop(h);
+    // A stopped runner shows nothing: its cards were for the person it served.
+    this.cardsById.clear();
     this.emit();
     await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId)));
   }
@@ -712,7 +719,11 @@ export class BackgroundCallRunner {
     if (h.lost || this.held.get(call.callId) !== h || !this.started) return;
     let done: BackgroundCompleteOutcome;
     try {
-      done = await completeBackgroundCall(this.client, call.callId, result, { instanceId: this.instanceId, retry: this.completeRetry });
+      done = await completeBackgroundCall(this.client, call.callId, result, {
+        instanceId: this.instanceId,
+        retry: this.completeRetry,
+        signal: h.abort.signal,
+      });
     } catch (e) {
       if (h.lost || this.held.get(call.callId) !== h) return;
       this.onError?.(e, call);
@@ -729,6 +740,8 @@ export class BackgroundCallRunner {
       void releaseBackgroundCall(this.client, call.callId, this.instanceId);
       return;
     }
+    // Given back or stopped while it was being sent: whoever dropped it has said so.
+    if (h.abort.signal.aborted && this.held.get(call.callId) !== h) return;
     this.drop(h);
     this.markDone(call.callId);
     this.record(call, done);

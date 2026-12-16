@@ -56,8 +56,13 @@ const tools = [
   it runs nothing. Unmounting the provider does the same. Another tab can then claim the call at once,
   without waiting out the 2 minutes. A tab that crashes or sleeps loses its claim when the lease runs
   out, and another tab picks the call up. A page restored from the back-forward cache serves again.
-- **A token refresh** (auth loading again, as embeds do near expiry) keeps the provider serving on the
-  same client: nothing running is aborted, given back or run twice.
+- **A token refresh** (an embed's provisioner, near expiry) keeps the provider serving on the same
+  client for the same person: nothing running is aborted, given back or run twice.
+- **Signing out or switching person stops it.** On the host's `authReady: false`, a lost token, or a
+  different person or workspace (the token's `sub`), the provider stops serving the previous person:
+  running handlers abort and their results are never sent, held calls are given back, and the cards
+  clear. A new person starts afresh. With `BackgroundToolsProvider`, pass `ready`, `refreshing` and
+  `identity` for the same.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s
