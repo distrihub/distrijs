@@ -368,7 +368,7 @@ export interface BackgroundEventSource {
   subscribe(listener: (event: TaskEvent | null) => void): () => void;
 }
 
-/** Where `pagehide` and `beforeunload` are heard; `window` in a browser. */
+/** Where `pagehide` and `pageshow` are heard; `window` in a browser. */
 export type UnloadTarget = Pick<Window, 'addEventListener' | 'removeEventListener'>;
 
 export interface BackgroundCallRunnerOptions {
@@ -393,6 +393,12 @@ export interface BackgroundCallRunnerOptions {
   onChange?: (state: BackgroundCallsState) => void;
   /** Retries of a completion after a network error or a 5xx. */
   completeRetry?: BackgroundCompleteRetry;
+  /**
+   * When those retries run out, send the same result again this many rounds in all
+   * (default 5), this far apart (default 30 000 ms), still holding the claim.
+   */
+  resendRounds?: number;
+  resendEveryMs?: number;
   /** A list, claim or completion failed (never a lost claim, which is quiet). */
   onError?: (error: unknown, call?: BackgroundCall) => void;
 }
@@ -401,8 +407,20 @@ interface Held {
   call: BackgroundCall;
   abort: AbortController;
   renewTimer?: ReturnType<typeof setInterval>;
+  /** A result waiting to be sent again (after a network error or a 5xx). */
+  resendTimer?: ReturnType<typeof setTimeout>;
   lost: boolean;
 }
+
+/** A network error or a 5xx: the same result may go through later. */
+function isTransient(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.statusCode >= 500;
+}
+
+/** At most this many call ids are remembered as done; then the oldest go. */
+const DONE_MAX = 1000;
+/** At most this many answered or closed cards are kept; then the oldest go. */
+const SETTLED_CARDS_MAX = 50;
 
 function isBackground(tool: BackgroundToolSpec): boolean {
   return tool.background === true;
@@ -431,6 +449,10 @@ export class BackgroundCallRunner {
   private onChange?: (state: BackgroundCallsState) => void;
   private onError?: (error: unknown, call?: BackgroundCall) => void;
   private completeRetry?: BackgroundCompleteRetry;
+  private resendRounds: number;
+  private resendEveryMs: number;
+  /** The page is going away (pagehide): take nothing new until it shows again. */
+  private unloading = false;
 
   private held = new Map<string, Held>();
   /** Claims being asked for now, so an event and a list never claim twice. */
@@ -463,6 +485,8 @@ export class BackgroundCallRunner {
     this.onChange = options.onChange;
     this.onError = options.onError;
     this.completeRetry = options.completeRetry;
+    this.resendRounds = Math.max(1, options.resendRounds ?? 5);
+    this.resendEveryMs = options.resendEveryMs ?? 30_000;
     this.setTools(options.tools);
   }
 
@@ -494,7 +518,7 @@ export class BackgroundCallRunner {
     }
     if (this.pollMs > 0) this.pollTimer = setInterval(() => void this.refresh(), this.pollMs);
     this.unloadTarget?.addEventListener('pagehide', this.onUnload);
-    this.unloadTarget?.addEventListener('beforeunload', this.onUnload);
+    this.unloadTarget?.addEventListener('pageshow', this.onShow);
     void this.refresh();
   }
 
@@ -515,7 +539,7 @@ export class BackgroundCallRunner {
       this.ownStream = undefined;
     }
     this.unloadTarget?.removeEventListener('pagehide', this.onUnload);
-    this.unloadTarget?.removeEventListener('beforeunload', this.onUnload);
+    this.unloadTarget?.removeEventListener('pageshow', this.onShow);
     const held = [...this.held.values()];
     for (const h of held) this.drop(h);
     this.emit();
@@ -524,10 +548,18 @@ export class BackgroundCallRunner {
 
   /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
   private onUnload = (): void => {
+    this.unloading = true;
     for (const h of [...this.held.values()]) {
       this.drop(h);
       void releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { keepalive: true });
     }
+  };
+
+  /** The page shows again (back from the back-forward cache): serve again. */
+  private onShow = (): void => {
+    if (!this.unloading) return;
+    this.unloading = false;
+    void this.refresh();
   };
 
   /** Re-reads the open calls; at most one list runs at a time. */
@@ -573,7 +605,7 @@ export class BackgroundCallRunner {
     for (const card of this.cardsById.values()) {
       if (card.status === 'waiting' && !open.has(card.call.callId)) {
         card.status = 'closed';
-        this.done.add(card.call.callId);
+        this.markDone(card.call.callId);
         changed = true;
       }
     }
@@ -606,7 +638,7 @@ export class BackgroundCallRunner {
   /** A waiting call: a card when it waits on a person, else claim and run it. */
   private take(call: BackgroundCall): void {
     const tool = this.tools.get(call.tool);
-    if (!tool || this.done.has(call.callId)) return;
+    if (!tool || this.done.has(call.callId) || this.unloading) return;
     const waitsOnPerson = toolWaitsOnPerson(tool) ?? call.waitsOnPerson;
     if (waitsOnPerson) {
       const existing = this.cardsById.get(call.callId);
@@ -640,12 +672,12 @@ export class BackgroundCallRunner {
     }
     if (!outcome.held) {
       // Another tab won, or the call closed: nothing to do here.
-      if (outcome.reason !== 'held_elsewhere') this.done.add(call.callId);
+      if (outcome.reason !== 'held_elsewhere') this.markDone(call.callId);
       return;
     }
-    if (!this.started) {
-      // Stopped while the claim was on its way: give it back at once.
-      void releaseBackgroundCall(this.client, call.callId, this.instanceId);
+    if (!this.started || this.unloading) {
+      // Stopped, or the page went away, while the claim was on its way: give it back, run nothing.
+      void releaseBackgroundCall(this.client, call.callId, this.instanceId, { keepalive: this.unloading });
       return;
     }
     const h: Held = { call, abort: new AbortController(), lost: false };
@@ -666,24 +698,39 @@ export class BackgroundCallRunner {
       // The claim was lost or given back while it ran: the result is never sent.
       return;
     }
-    // Stop renewing before the send: a completed call cannot be renewed.
-    if (h.renewTimer) clearInterval(h.renewTimer);
-    h.renewTimer = undefined;
+    await this.sendResult(h, result, 1);
+  }
+
+  /**
+   * Sends a look-up's result while holding its claim. A network error or a 5xx
+   * after the retries keeps the claim (still renewed) and the result, and sends
+   * the same result again later: the handler never runs twice. A refusal (a 4xx
+   * other than 404/409), or the last round failing, ends the call here for good.
+   */
+  private async sendResult(h: Held, result: unknown, round: number): Promise<void> {
+    const call = h.call;
+    if (h.lost || this.held.get(call.callId) !== h || !this.started) return;
     let done: BackgroundCompleteOutcome;
     try {
       done = await completeBackgroundCall(this.client, call.callId, result, { instanceId: this.instanceId, retry: this.completeRetry });
     } catch (e) {
-      // It could not be sent after the client's retries: give the call back so
-      // another tab (or this one, on the next list) can serve it.
+      if (h.lost || this.held.get(call.callId) !== h) return;
+      this.onError?.(e, call);
+      if (isTransient(e) && round < this.resendRounds) {
+        h.resendTimer = setTimeout(() => void this.sendResult(h, result, round + 1), this.resendEveryMs);
+        return;
+      }
+      // Never run again in this tab: the server refused the result, or it could not
+      // be sent. The claim goes back; the call's deadline decides what happens next.
       this.drop(h);
+      this.markDone(call.callId);
       this.record(call, 'failed');
       this.emit();
-      this.onError?.(e, call);
       void releaseBackgroundCall(this.client, call.callId, this.instanceId);
       return;
     }
     this.drop(h);
-    this.done.add(call.callId);
+    this.markDone(call.callId);
     this.record(call, done);
     this.emit();
   }
@@ -714,12 +761,14 @@ export class BackgroundCallRunner {
   private drop(h: Held): void {
     if (h.renewTimer) clearInterval(h.renewTimer);
     h.renewTimer = undefined;
+    if (h.resendTimer) clearTimeout(h.resendTimer);
+    h.resendTimer = undefined;
     if (!h.abort.signal.aborted) h.abort.abort();
     if (this.held.get(h.call.callId) === h) this.held.delete(h.call.callId);
   }
 
   private closed(callId: string, answeredBy?: string): void {
-    this.done.add(callId);
+    this.markDone(callId);
     const h = this.held.get(callId);
     if (h) this.lose(h);
     const card = this.cardsById.get(callId);
@@ -728,6 +777,13 @@ export class BackgroundCallRunner {
       if (answeredBy) card.answeredBy = answeredBy;
       this.emit();
     }
+  }
+
+  /** Never take this call again; the set stays bounded. */
+  private markDone(callId: string): void {
+    this.done.delete(callId);
+    this.done.add(callId);
+    while (this.done.size > DONE_MAX) this.done.delete(this.done.values().next().value as string);
   }
 
   private record(call: BackgroundCall, outcome: BackgroundRun['outcome']): void {
@@ -747,7 +803,7 @@ export class BackgroundCallRunner {
     this.emit();
     try {
       const outcome = await send();
-      this.done.add(card.call.callId);
+      this.markDone(card.call.callId);
       card.status = outcome === 'completed' || outcome === 'duplicate' ? 'answered' : 'closed';
     } catch (e) {
       card.status = 'waiting';
@@ -793,6 +849,8 @@ export class BackgroundCallRunner {
   }
 
   private emit(): void {
+    const settled = [...this.cardsById.values()].filter((c) => c.status === 'answered' || c.status === 'closed');
+    for (const c of settled.slice(0, Math.max(0, settled.length - SETTLED_CARDS_MAX))) this.cardsById.delete(c.call.callId);
     this.snapshot = {
       running: [...this.held.values()].map((h) => h.call),
       cards: [...this.cardsById.values()]

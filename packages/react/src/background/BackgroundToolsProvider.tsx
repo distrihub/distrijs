@@ -72,6 +72,14 @@ const BackgroundCallsContext = createContext<BackgroundCallsContextValue>({
 
 export interface BackgroundToolsProviderProps {
   client: DistriClient | null;
+  /**
+   * Auth is ready (default true). Serving starts the first time the client is
+   * ready, then stays on that client: a token refresh that sets loading again
+   * (embeds do near expiry) neither stops nor restarts it, so nothing running
+   * is aborted or run twice. Only a different client, `enabled` false or
+   * unmounting stops it.
+   */
+  ready?: boolean;
   tools?: BackgroundClientTool[];
   /** Serve background calls (default true). A per-person switch turns it off. */
   enabled?: boolean;
@@ -102,7 +110,7 @@ function backgroundNames(tools: BackgroundClientTool[] | undefined): string {
  * what it holds on unmount and when the tab closes. `DistriProvider` renders
  * it; an app with its own provider renders it under that.
  */
-export function BackgroundToolsProvider({ client, tools, enabled = true, runnerOptions, children }: BackgroundToolsProviderProps) {
+export function BackgroundToolsProvider({ client, tools, ready = true, enabled = true, runnerOptions, children }: BackgroundToolsProviderProps) {
   const [state, setState] = useState<BackgroundCallsState>(EMPTY);
   const [runner, setRunner] = useState<BackgroundCallRunner | null>(null);
   const toolsRef = useRef(tools ?? []);
@@ -110,9 +118,17 @@ export function BackgroundToolsProvider({ client, tools, enabled = true, runnerO
   const optionsRef = useRef(runnerOptions);
   optionsRef.current = runnerOptions;
   const names = backgroundNames(tools);
-  const active = enabled && !!client && names.length > 0;
+  // The client serving runs on: latched once ready, kept while auth refreshes.
+  const [servingClient, setServingClient] = useState<DistriClient | null>(null);
+  useEffect(() => {
+    if (!client) setServingClient(null);
+    else if (ready) setServingClient(client);
+  }, [client, ready]);
+  const activeClient = servingClient === client ? servingClient : null;
+  const active = enabled && !!activeClient && names.length > 0;
 
   useEffect(() => {
+    const client = activeClient;
     if (!active || !client) return;
     const opts = optionsRef.current ?? {};
     const r = new BackgroundCallRunner({
@@ -133,7 +149,7 @@ export function BackgroundToolsProvider({ client, tools, enabled = true, runnerO
       setState(EMPTY);
       void r.stop();
     };
-  }, [active, client]);
+  }, [active, activeClient]);
 
   // New handlers, and new names (a refresh), without a new runner.
   useEffect(() => {

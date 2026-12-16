@@ -132,7 +132,7 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   return (
     <DistriContext.Provider value={contextValue}>
       <DefaultTaskApiProvider api={contextValue.client}>
-        <BackgroundToolsProvider client={isLoading ? null : client} tools={tools} enabled={serveBackgroundCalls ?? true}>
+        <BackgroundToolsProvider client={client} ready={!isLoading} tools={tools} enabled={serveBackgroundCalls ?? true}>
           {children}
         </BackgroundToolsProvider>
       </DefaultTaskApiProvider>

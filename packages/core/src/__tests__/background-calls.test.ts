@@ -44,6 +44,10 @@ class FakeServer {
   requests: Req[] = []
   /** Throw a network error after completing the next call (the reply is lost on the way). */
   dropNextCompleteReply = false
+  /** Statuses to answer the next completions with, before completing (500: a server error, 400: a refusal). */
+  completeFailures: number[] = []
+  /** Called when a claim arrives, before it is answered. */
+  onClaim?: () => void
 
   add(c: Partial<FakeCall> & { call_id: string; tool: string }): FakeCall {
     const call: FakeCall = { task_id: 'task-1', input: {}, status: 'pending', ...c }
@@ -93,6 +97,7 @@ class FakeServer {
       const call = this.calls.get(decodeURIComponent(m[1]))
       if (!call) return this.json(404, { error: 'not found' })
       const op = m[2]
+      if (op === 'claim') this.onClaim?.()
       const instance = body?.instance_id
       const heldByOther = call.claimed_by && call.claimed_by !== instance && call.claimed_until! > now
       if (op === 'answer') {
@@ -128,6 +133,8 @@ class FakeServer {
       // distri-cloud #397 8dc7ffe1: 404 unknown or not the caller's; 409 closed; 409 claimed by another.
       const call = this.calls.get(decodeURIComponent(m[1]))
       if (!call) return this.json(404, { error: 'not found' })
+      const failure = this.completeFailures.shift()
+      if (failure) return this.json(failure, { id: call.call_id, status: 'invalid', error: 'the result does not fit' })
       if (call.status !== 'pending') return this.json(409, { id: call.call_id, status: call.status })
       if (call.claimed_by && call.claimed_until! > now && body?.instance_id !== call.claimed_by) {
         return this.json(409, { id: call.call_id, status: 'claimed', claimed_by: call.claimed_by })
@@ -577,6 +584,134 @@ describe('BackgroundCallRunner', () => {
     expect(completes()[0].body.result).toEqual({ success: false, error: BACKGROUND_TOOL_FAILED })
     expect(JSON.stringify(completes()[0].body)).not.toContain('shop admin is down')
     expect((errors[0] as Error).message).toBe('shop admin is down')
+    await r.stop()
+  })
+
+  it('a refused result (400) ends the call here: never claimed or run again', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [400]
+    const handler = vi.fn(() => 'x')
+    const feed = manualFeed()
+    const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], { instanceId: 'tab-1', events: feed.source })
+    r.start()
+    await settle()
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(completes()).toHaveLength(1)
+    expect(r.state.recent[0].outcome).toBe('failed')
+    expect(server.of('/pending-calls/c1/release')).toHaveLength(1)
+    expect(errors).toHaveLength(1)
+    // The call is still open on the server; the next lists and events never take it again.
+    feed.emit(null)
+    await settle()
+    feed.emit(waiting(server.calls.get('c1')!))
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+    expect(handler).toHaveBeenCalledTimes(1)
+    await r.stop()
+  })
+
+  it('after server errors, the same result is sent again; the handler runs once', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500, 503]
+    const handler = vi.fn(() => ({ found: true }))
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      completeRetry: { attempts: 1, baseDelayMs: 1 },
+      resendEveryMs: 5,
+    })
+    r.start()
+    await settle(40)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(completes()).toHaveLength(3)
+    expect(completes().every((q) => JSON.stringify(q.body) === JSON.stringify({ result: { found: true }, instance_id: 'tab-1' }))).toBe(true)
+    expect(server.calls.get('c1')!.status).toBe('completed')
+    expect(r.state.recent[0].outcome).toBe('completed')
+    await r.stop()
+  })
+
+  it('when every resend fails, the call ends here and is never run again', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    server.completeFailures = [500, 500, 500]
+    const handler = vi.fn(() => 'x')
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], {
+      completeRetry: { attempts: 1, baseDelayMs: 1 },
+      resendRounds: 3,
+      resendEveryMs: 5,
+    })
+    r.start()
+    await settle(40)
+    expect(completes()).toHaveLength(3)
+    expect(r.state.recent[0].outcome).toBe('failed')
+    await r.refresh()
+    await settle()
+    expect(handler).toHaveBeenCalledTimes(1)
+    await r.stop()
+  })
+
+  it('a lease that runs out is picked up by another tab; the first tab sends nothing', async () => {
+    vi.useFakeTimers()
+    const call = server.add({ call_id: 'c1', tool: 'lookup' })
+    const gateA = deferred()
+    const ranB = vi.fn(() => 'from B')
+    // Tab A claims and hangs, and its renewals never get through (asleep, offline).
+    const a = runner([{ name: 'lookup', background: true, handler: () => gateA.promise }], {
+      instanceId: 'tab-A',
+      renewEveryMs: 10 * 60_000,
+    })
+    a.runner.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(call.claimed_by).toBe('tab-A')
+    const b = runner([{ name: 'lookup', background: true, handler: ranB }], { instanceId: 'tab-B' })
+    b.runner.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ranB).not.toHaveBeenCalled() // A's lease still runs
+    await vi.advanceTimersByTimeAsync(121_000)
+    await b.runner.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ranB).toHaveBeenCalledTimes(1)
+    expect(server.calls.get('c1')!.result).toBe(JSON.stringify('from B'))
+    // A wakes up: its completion is refused (closed), and it ends quietly.
+    gateA.resolve('from A')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.calls.get('c1')!.result).toBe(JSON.stringify('from B'))
+    expect(a.errors).toEqual([])
+    await a.runner.stop()
+    await b.runner.stop()
+  })
+
+  it('a claim that lands after pagehide runs nothing and is given back', async () => {
+    server.add({ call_id: 'c1', tool: 'lookup' })
+    const unload = new EventTarget()
+    server.onClaim = () => unload.dispatchEvent(new Event('pagehide'))
+    const handler = vi.fn(() => 'x')
+    const { runner: r } = runner([{ name: 'lookup', background: true, handler }], {
+      instanceId: 'tab-1',
+      unloadTarget: unload as unknown as Window,
+    })
+    r.start()
+    await settle()
+    expect(server.of('/pending-calls/c1/claim')).toHaveLength(1)
+    expect(handler).not.toHaveBeenCalled()
+    expect(server.of('/pending-calls/c1/release')).toEqual([expect.objectContaining({ keepalive: true })])
+    // Back from the back-forward cache: it serves again.
+    server.onClaim = undefined
+    unload.dispatchEvent(new Event('pageshow'))
+    await settle()
+    expect(handler).toHaveBeenCalledTimes(1)
+    await r.stop()
+  })
+
+  it('keeps at most 50 answered or closed cards', async () => {
+    for (let i = 0; i < 60; i++) server.add({ call_id: `q${i}`, tool: 'ask', waits_on_person: 'question' })
+    const feed = manualFeed()
+    const { runner: r } = runner([{ name: 'ask', background: true }], { events: feed.source })
+    r.start()
+    await settle()
+    expect(r.state.cards).toHaveLength(60)
+    for (let i = 0; i < 60; i++) {
+      feed.emit({ type: 'client_tool.closed', callId: `q${i}`, taskId: 'task-1', data: { type: 'client_tool.closed', call_id: `q${i}` } })
+    }
+    expect(r.state.cards.length).toBe(50)
     await r.stop()
   })
 

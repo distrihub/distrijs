@@ -164,6 +164,43 @@ describe('BackgroundToolsProvider', () => {
     await waitFor(() => expect(posts.some((p) => p.path === '/pending-calls/c5/release' && p.keepalive)).toBe(true))
   })
 
+  it('a token refresh (auth loading again) keeps the runner: nothing aborted, released or run twice', async () => {
+    const { client, posts, completes } = stubClient([{ call_id: 'c8', task_id: 't1', tool: 'lookup', input: {} }])
+    let finish!: (v: string) => void
+    let signal: AbortSignal | undefined
+    const handler = vi.fn((_input: unknown, ctx?: { signal: AbortSignal }) => {
+      signal = ctx?.signal
+      return new Promise<string>((r) => (finish = r))
+    })
+    const tools: BackgroundClientTool[] = [{ name: 'lookup', background: true, handler }]
+    const opts = { events: manualFeed().source, pollMs: 0, instanceId: 'tab-1' }
+    const view = render(<BackgroundToolsProvider client={client} ready tools={tools} runnerOptions={opts} />)
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+
+    // The embed refreshes its token: loading again, then ready.
+    view.rerender(<BackgroundToolsProvider client={client} ready={false} tools={tools} runnerOptions={opts} />)
+    await new Promise((r) => setTimeout(r, 10))
+    view.rerender(<BackgroundToolsProvider client={client} ready tools={tools} runnerOptions={opts} />)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(signal!.aborted).toBe(false)
+    expect(posts.filter((p) => p.path.endsWith('/release'))).toEqual([])
+
+    await act(async () => finish('done'))
+    await waitFor(() => expect(completes()).toHaveLength(1))
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(posts.filter((p) => p.path.endsWith('/claim'))).toHaveLength(1)
+  })
+
+  it('does not start before auth is ready', async () => {
+    const { client } = stubClient([{ call_id: 'c9', task_id: 't1', tool: 'lookup', input: {} }])
+    const tools: BackgroundClientTool[] = [{ name: 'lookup', background: true, handler: vi.fn() }]
+    const view = render(<BackgroundToolsProvider client={client} ready={false} tools={tools} runnerOptions={{ events: manualFeed().source, pollMs: 0 }} />)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(client.fetch).not.toHaveBeenCalled()
+    view.rerender(<BackgroundToolsProvider client={client} ready tools={tools} runnerOptions={{ events: manualFeed().source, pollMs: 0 }} />)
+    await waitFor(() => expect(client.fetch).toHaveBeenCalled())
+  })
+
   it('tools without background: true are untouched (no list, no claim)', async () => {
     const { client } = stubClient([{ call_id: 'c6', task_id: 't1', tool: 'lookup', input: {} }])
     const handler = vi.fn()

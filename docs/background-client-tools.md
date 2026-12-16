@@ -51,9 +51,17 @@ const tools = [
   `onError` in this tab.
 - **A lost claim** (409 or 404 on a renewal, or another tab's `client_tool.claimed`) stops quietly: the
   handler's `signal` aborts, and its result is never sent. Nothing runs twice.
-- **The tab closing** (`pagehide` / `beforeunload`) gives back every call it holds
-  (`POST /v1/pending-calls/{id}/release`, with `keepalive`, best effort). Unmounting the provider does
-  the same. Another tab can then claim the call at once, without waiting out the 2 minutes.
+- **The tab closing** (`pagehide`) gives back every call it holds
+  (`POST /v1/pending-calls/{id}/release`, with `keepalive`, best effort), and a claim that lands after
+  it runs nothing. Unmounting the provider does the same. Another tab can then claim the call at once,
+  without waiting out the 2 minutes. A tab that crashes or sleeps loses its claim when the lease runs
+  out, and another tab picks the call up. A page restored from the back-forward cache serves again.
+- **A token refresh** (auth loading again, as embeds do near expiry) keeps the provider serving on the
+  same client: nothing running is aborted, given back or run twice.
+- **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
+  call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
+  after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s
+  apart (`resendRounds`, `resendEveryMs`). The handler never runs twice.
 - **A tool that waits on a person** (`waitsOnPerson: 'approval' | 'question'`, or a call the server marks
   `waits_on_person`) is never claimed or run unattended. It becomes a card on every screen that may
   answer it. The first answer wins. The other cards close and say who answered (`answered_by`).
