@@ -150,6 +150,18 @@ function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: 
   const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
   const bgRefreshing = !!config.clientId && authReady && isAuthInProgress && !!bgToken;
   const bgIdentity = `${workspaceId ?? ''}|${tokenIdentity(bgToken)}`;
+  // Signed out (the host's authReady false, or the token gone outside an embed's own
+  // refresh): the shared live stream closes, so a mounted task hook hears nothing more
+  // of the previous person. It opens again at the next sign-in.
+  const hadToken = useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    if (!client) return;
+    if (bgToken) hadToken.current = true;
+    const signedOut = !authReady || (!bgToken && !isAuthInProgress && (usesTokens || hadToken.current));
+    const hub = taskEventHubFor(client);
+    if (signedOut) hub.pause();
+    else if (hub.isPaused) hub.reopen();
+  }, [client, authReady, bgToken, isAuthInProgress, usesTokens]);
 
   const contextValue: DistriContextValue = useMemo(() => ({
     client,

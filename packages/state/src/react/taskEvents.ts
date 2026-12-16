@@ -43,6 +43,8 @@ export class TaskEventHub {
   private lastEventId?: string;
   /** The credential key the open stream signed in with (undefined while none is open). */
   private openKey?: string;
+  /** Signed out: no stream until {@link reopen} (a sign-in). */
+  private paused = false;
 
   constructor(
     private readonly api: TaskApi,
@@ -67,11 +69,28 @@ export class TaskEventHub {
    * dropping its cursor (it was the previous person's); listeners refetch.
    */
   reopen(): void {
+    this.paused = false;
     if (this.listeners.size === 0) return;
     this.close();
     this.lastEventId = undefined;
     this.open();
     this.emit(null);
+  }
+
+  /**
+   * The person signed out: closes the stream (and its polling), drops its cursor,
+   * and opens none until {@link reopen}. Listeners stay; they hear nothing more
+   * from the previous person.
+   */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.close();
+    this.lastEventId = undefined;
+  }
+
+  get isPaused(): boolean {
+    return this.paused;
   }
 
   subscribe(listener: Listener): () => void {
@@ -107,6 +126,7 @@ export class TaskEventHub {
 
   private open() {
     this.clearTimers();
+    if (this.paused) return;
     const abort = new AbortController();
     this.abort = abort;
     // Whom it signs in as is recorded when the request goes, with exactly that token.

@@ -101,6 +101,9 @@ const tools = [
   `resendRounds` rounds. Then the call is given up in this tab, never rerun here, and another tab may
   run it once the claim goes back or the lease lapses.
 - **The shared stream reopens only when the person changes**, not on a refresh of the same person.
+  **Signing out closes it** (the host's `authReady: false`, or the token gone outside an embed's own
+  refresh; `TaskEventHub.pause()`), so a mounted task hook hears nothing more of the previous person. It
+  opens again at the next sign-in.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s

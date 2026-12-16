@@ -483,6 +483,69 @@ describe('DistriProvider tools', () => {
     await waitFor(() => expect(reached).toEqual(['alice-task-1', 'bob-task-1']))
   })
 
+  for (const how of ['authReady false', 'the token removed'] as const) {
+    it(`sign-out (${how}) with useTaskLive mounted: the stream closes, no further events arrive; a sign-in opens it again`, async () => {
+      const streams: { auth: string; write: (text: string) => void; closed: boolean }[] = []
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        const auth = new Headers(init?.headers).get('authorization') ?? ''
+        if (url.pathname === '/v1/events') {
+          let controller!: ReadableStreamDefaultController<Uint8Array>
+          const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+          const stream = { auth, closed: false, write: (text: string) => controller.enqueue(new TextEncoder().encode(text)) }
+          init?.signal?.addEventListener('abort', () => {
+            stream.closed = true
+            try {
+              controller.close()
+            } catch {
+              // already closed
+            }
+          })
+          streams.push(stream)
+          return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        if (url.pathname === '/v1/pending-calls') return new Response('[]', { status: 200 })
+        return new Response('{}', { status: 404 })
+      })
+      const sse = (taskId: string) => `event: task.updated\ndata: ${JSON.stringify({ type: 'task.updated', task_id: taskId, at: 1 })}\n\n`
+      const reached: string[] = []
+      function Hook() {
+        useTaskLive(() => {}, { debounceMs: 0, filter: (ev) => (reached.push(ev.taskId ?? '?'), true) })
+        return null
+      }
+      const alice = jwt('alice')
+      const bob = jwt('bob')
+      const base = { baseUrl: 'http://api.test/v1', retryAttempts: 0 }
+      const app = (config: Record<string, unknown>) => (
+        <DistriProvider config={{ ...base, ...config }}>
+          <Hook />
+        </DistriProvider>
+      )
+      const view = render(app({ accessToken: alice }))
+      await waitFor(() => expect(streams.length).toBeGreaterThan(0))
+      const aliceStream = streams[streams.length - 1]
+      await act(async () => aliceStream.write(sse('alice-1')))
+      await waitFor(() => expect(reached).toContain('alice-1'))
+
+      view.rerender(app(how === 'authReady false' ? { accessToken: alice, authReady: false } : {}))
+      await waitFor(() => expect(streams.every((x) => x.closed)).toBe(true))
+      const opened = streams.length
+      await act(async () => {
+        try {
+          aliceStream.write(sse('alice-2'))
+        } catch {
+          // closed
+        }
+        await new Promise((r) => setTimeout(r, 30))
+      })
+      expect(reached).not.toContain('alice-2')
+      expect(streams.length).toBe(opened) // nothing reopened while signed out
+
+      view.rerender(app({ accessToken: bob }))
+      await waitFor(() => expect(streams.some((x) => !x.closed && x.auth === `Bearer ${bob}`)).toBe(true))
+    })
+  }
+
   it('stops when the host sets authReady false while a handler runs', async () => {
     const seen: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
