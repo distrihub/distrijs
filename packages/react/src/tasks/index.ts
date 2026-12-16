@@ -24,6 +24,7 @@ export type {
   TaskApi,
   TaskLiveMode,
   TaskLiveOptions,
+  TaskLiveVerdict,
   UseTasksOptions,
   UseTasksResult,
   UseTaskResult,

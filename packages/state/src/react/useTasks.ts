@@ -17,7 +17,7 @@ import type {
 } from '@distri/core';
 import { TaskRetryConflictError, ToolCallClosedError, uuid } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
-import { useTaskLive, type TaskLiveMode, type TaskLiveOptions } from './taskEvents';
+import { useTaskLive, type TaskLiveMode, type TaskLiveOptions, type TaskLiveVerdict } from './taskEvents';
 
 interface Loadable {
   loading: boolean;
@@ -29,19 +29,53 @@ function toError(e: unknown, fallback: string): Error {
   return e instanceof Error ? e : new Error(fallback);
 }
 
+const ENDED_WORDS = new Set(['done', 'failed', 'canceled', 'no_reply']);
+
 /**
- * Whether a live event can change a page that shows `threads` (and `tasks`):
- * an event of one of them; a new task or a new question anywhere (a new
- * thread, or one that now waits on the caller, can come onto the page); or an
- * event with no thread (a server before the Tasks redesign: refresh as before).
- * A change to a thread off the page that only reorders it waits for the next
- * of these, a polling tick, or a reopened stream.
+ * Whether an off-page event's state can match a state filter. `task.changed`
+ * carries the run's state, never `no_reply` (a task that ends with no reply
+ * says `done` or `failed`), so a `no_reply` filter takes those too. An event
+ * with no state may match anything.
  */
-function touchesPage(ev: TaskEvent, threads: Set<string>, tasks: Set<string>): boolean {
+function stateMatches(state: string | undefined, filter: readonly string[]): boolean {
+  if (!state || filter.length === 0) return true;
+  if (filter.includes(state)) return true;
+  return filter.includes('no_reply') && (state === 'done' || state === 'failed');
+}
+
+/**
+ * The live rule of a page (`useTaskThreads`, `useTaskPage`):
+ * - an event of a thread or task on the page, a new task or question
+ *   anywhere, or an event with no thread (a server before the Tasks
+ *   redesign): refetch (debounced);
+ * - a `task.changed` off the page that can bring a row onto it: page 1
+ *   (offset 0) whose filter its state can match and whose order puts it
+ *   there (`activity`: any change; `ended_at`: an end; `created`: only through
+ *   a state filter it now matches): refetch at most once per `slowMs`;
+ * - any other event off the page (a later page, a state the filter excludes):
+ *   ignore.
+ */
+function pageVerdict(
+  ev: TaskEvent,
+  shown: { threads: Set<string>; tasks: Set<string> },
+  page: { offset: number; order: string; states: readonly string[] },
+): TaskLiveVerdict {
   if (!ev.type.startsWith('task.') && !ev.type.startsWith('question.')) return false;
   if (ev.type === 'task.created' || ev.type === 'question.opened') return true;
   if (!ev.threadId) return true;
-  return threads.has(ev.threadId) || (!!ev.taskId && tasks.has(ev.taskId)) || (!!ev.parentTaskId && tasks.has(ev.parentTaskId));
+  if (
+    shown.threads.has(ev.threadId) ||
+    (!!ev.taskId && shown.tasks.has(ev.taskId)) ||
+    (!!ev.parentTaskId && shown.tasks.has(ev.parentTaskId))
+  ) {
+    return true;
+  }
+  if (ev.type !== 'task.changed' || page.offset > 0) return false;
+  if (!stateMatches(ev.state, page.states)) return false;
+  if (page.order === 'activity') return 'slow';
+  if (page.order === 'ended_at') return !ev.state || ENDED_WORDS.has(ev.state) ? 'slow' : false;
+  // created: a change does not move a task; it joins page 1 only through a state filter it now matches.
+  return page.states.length > 0 ? 'slow' : false;
 }
 
 /** A call the hooks need that this TaskApi does not have (a TaskApi written before the Tasks redesign). */
@@ -168,10 +202,17 @@ export function useTaskPage(query: TaskListQuery = {}, options: UseTasksOptions 
   );
   const shown = useRef({ threads: new Set<string>(), tasks: new Set<string>() });
   shown.current = { threads: new Set(data.rows.map((t) => t.threadId)), tasks: new Set(data.rows.map((t) => t.id)) };
+  const page = {
+    offset: q.offset ?? 0,
+    order: q.order ?? 'activity',
+    states: [...(q.state ? [q.state] : []), ...(q.states ?? [])],
+  };
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const live = useTaskLive(() => void refetch(), {
     ...options,
     enabled,
-    filter: (ev) => touchesPage(ev, shown.current.threads, shown.current.tasks),
+    filter: (ev) => pageVerdict(ev, shown.current, pageRef.current),
   });
   return { tasks: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
 }
@@ -193,7 +234,9 @@ export interface UseTaskThreadsResult extends Loadable {
  * (`activity` / `ended_at`), `limit` / `offset`. `no_reply` is its own
  * state; a state this client does not know is `unknown`. Needs a TaskApi with
  * `listTaskThreads`. Live: it refetches on an event of a thread on the page
- * (events carry `thread_id`), and on a new task or question anywhere.
+ * (events carry `thread_id`) and on a new task or question anywhere; a
+ * change off the page that can bring a thread onto it (page 1, a state the
+ * filter takes) refetches at most once per `slowMs` (3 s).
  */
 export function useTaskThreads(query: TaskThreadQuery = {}, options: UseTasksOptions = {}): UseTaskThreadsResult {
   const { enabled = true } = options;
@@ -215,10 +258,18 @@ export function useTaskThreads(query: TaskThreadQuery = {}, options: UseTasksOpt
     threads: new Set(data.rows.map((t) => t.threadId)),
     tasks: new Set(data.rows.flatMap((t) => t.tasks.map((x) => x.id))),
   };
+  // A thread's status filter as states: `ended` holds threads whose tasks all ended, `open` the others.
+  const page = {
+    offset: q.offset ?? 0,
+    order: q.order ?? 'activity',
+    states: q.status === 'ended' ? [...ENDED_WORDS] : q.status === 'open' ? ['queued', 'working', 'needs_input'] : [],
+  };
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const live = useTaskLive(() => void refetch(), {
     ...options,
     enabled,
-    filter: (ev) => touchesPage(ev, shown.current.threads, shown.current.tasks),
+    filter: (ev) => pageVerdict(ev, shown.current, pageRef.current),
   });
   return { threads: data.rows, total: data.total, hasMore: data.hasMore, loading, error, refetch, live };
 }

@@ -129,7 +129,7 @@ describe('useTaskThreads', () => {
 })
 
 describe('useTaskThreads live, on real event frames', () => {
-  it('refetches on an event of a thread on the page, and on a new question anywhere; not on other threads', async () => {
+  it('refetches on an event of a thread on the page, and on a new question anywhere; not on an off-page change the filter excludes', async () => {
     const stream = eventStream()
     const { of, wrapper } = setup(
       (path) => (path === '/task-threads' ? json({ rows: [thread()], total: 1, has_more: false }) : json({}, 404)),
@@ -140,8 +140,8 @@ describe('useTaskThreads live, on real event frames', () => {
     await waitFor(() => expect(result.current.live).toBe('live'))
     const before = of('/task-threads').length
 
-    // Another thread changes: not on this page, no refetch.
-    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    // Another thread's task ends: it cannot join the Open page, no refetch.
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'done' }))
     await new Promise((r) => setTimeout(r, 400))
     expect(of('/task-threads')).toHaveLength(before)
 
@@ -168,13 +168,13 @@ describe('useTaskThreads live, on real event frames', () => {
     await waitFor(() => expect(of('/task-threads')).toHaveLength(before + 1))
   })
 
-  it('useTaskPage refetches on an event of a task on the page, not on others', async () => {
+  it('useTaskPage refetches on an event of a task on the page, not on an off-page one its filter excludes', async () => {
     const stream = eventStream()
     const { of, wrapper } = setup(
       (path) => (path === '/tasks' ? json({ rows: [row()], total: 1, has_more: false }) : json({}, 404)),
       () => stream.response(),
     )
-    const { result } = renderHook(() => useTaskPage(), { wrapper })
+    const { result } = renderHook(() => useTaskPage({ state: 'failed' }), { wrapper })
     await waitFor(() => expect(result.current.tasks).toHaveLength(1))
     await waitFor(() => expect(result.current.live).toBe('live'))
     const before = of('/tasks').length
@@ -183,6 +183,93 @@ describe('useTaskThreads live, on real event frames', () => {
     expect(of('/tasks')).toHaveLength(before)
     act(() => stream.send({ type: 'task.changed', task_id: 't1', thread_id: 'th1', state: 'failed' }))
     await waitFor(() => expect(of('/tasks')).toHaveLength(before + 1))
+  })
+})
+
+/** Live hook harness: a page served by `serve`, an event stream, and how many times `path` was read. */
+async function livePage<T>(path: string, serve: () => Response, hook: () => T & { live: string }) {
+  const stream = eventStream()
+  const { of, wrapper } = setup((p) => (p === path ? serve() : json({}, 404)), () => stream.response())
+  const view = renderHook(hook, { wrapper })
+  await waitFor(() => expect(view.result.current.live).toBe('live'))
+  await waitFor(() => expect(of(path).length).toBeGreaterThan(0))
+  await new Promise((r) => setTimeout(r, 50))
+  return { stream, reads: () => of(path).length, view }
+}
+const threadsPage = () => json({ rows: [thread()], total: 1, has_more: false })
+const tasksPage = () => json({ rows: [row()], total: 1, has_more: false })
+const quiet = (ms = 400) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+
+describe('off-page events that bring a row onto the page (re-review)', () => {
+  it('useTaskThreads({status: ended}): a thread whose task just finished comes onto the page', async () => {
+    const { stream, reads } = await livePage('/task-threads', threadsPage, () => useTaskThreads({ status: 'ended' }, { slowMs: 300 }))
+    const before = reads()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'done' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    // A task starting elsewhere cannot join Ended: ignored.
+    await quiet()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x2', thread_id: 'th8', state: 'working' }))
+    await quiet()
+    expect(reads()).toBe(before + 1)
+  })
+
+  it('useTaskPage({state: failed}): a newly failed task and its total come onto the page; a working one does not', async () => {
+    const { stream, reads } = await livePage('/tasks', tasksPage, () => useTaskPage({ state: 'failed' }, { slowMs: 300 }))
+    const before = reads()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    await quiet()
+    expect(reads()).toBe(before)
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'failed' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+  })
+
+  it('a no_reply filter takes done and failed events (task.changed never says no_reply)', async () => {
+    const { stream, reads } = await livePage('/tasks', tasksPage, () => useTaskPage({ state: 'no_reply' }, { slowMs: 300 }))
+    const before = reads()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'done' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+  })
+
+  it('page 1 in activity order: new activity off the page moves a thread to the top', async () => {
+    const { stream, reads } = await livePage('/task-threads', threadsPage, () => useTaskThreads({}, { slowMs: 300 }))
+    const before = reads()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+  })
+
+  it('a later page cannot gain rows from an off-page change: ignored', async () => {
+    const { stream, reads } = await livePage('/task-threads', threadsPage, () => useTaskThreads({ offset: 20 }, { slowMs: 300 }))
+    const before = reads()
+    act(() => stream.send({ type: 'task.changed', task_id: 'x1', thread_id: 'th9', state: 'working' }))
+    await quiet()
+    expect(reads()).toBe(before)
+  })
+
+  it('off-page changes are throttled: a burst costs one request per window', async () => {
+    const { stream, reads } = await livePage('/task-threads', threadsPage, () => useTaskThreads({}, { slowMs: 800 }))
+    const before = reads()
+    for (let i = 0; i < 5; i++) act(() => stream.send({ type: 'task.changed', task_id: `x${i}`, thread_id: `th-off-${i}`, state: 'working' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    for (let i = 0; i < 5; i++) act(() => stream.send({ type: 'task.changed', task_id: `y${i}`, thread_id: `th-off-${i}`, state: 'working' }))
+    await quiet(300)
+    // Still inside the window: no second request yet.
+    expect(reads()).toBe(before + 1)
+    await waitFor(() => expect(reads()).toBe(before + 2), { timeout: 2000 })
+    await quiet(300)
+    expect(reads()).toBe(before + 2)
+  })
+
+  it('a steady stream of on-page events still refetches within maxWait', async () => {
+    const { stream, reads } = await livePage('/task-threads', threadsPage, () => useTaskThreads({}, { maxWaitMs: 500 }))
+    const before = reads()
+    // An event every 100 ms for 1.2 s: the trailing 250 ms debounce alone would wait for the end.
+    let during = 0
+    for (let i = 0; i < 12; i++) {
+      act(() => stream.send({ type: 'task.changed', task_id: 't1', thread_id: 'th1', state: 'working' }))
+      await act(() => new Promise<void>((r) => setTimeout(r, 100)))
+      if (i === 9) during = reads() - before
+    }
+    expect(during).toBeGreaterThanOrEqual(1)
   })
 })
 

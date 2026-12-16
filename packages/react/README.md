@@ -276,10 +276,20 @@ and a separate `useRetryTask()` retrying the same task send two, so a double
 tap across the two can show the second as a 409. `TaskPage` uses
 `useTask(id, { withNoReply: true })` and its Try again calls `retry()`.
 
-`useTaskThreads` and `useTaskPage` stay live on `GET /v1/events`: they refetch
-on an event of a thread or task on the page (events carry `thread_id`), and on
-a new task or a new question anywhere. A change to a thread off the page that
-only reorders it shows on the next of those, a poll, or a reopened stream.
+`useTaskThreads` and `useTaskPage` stay live on `GET /v1/events` (events carry
+`thread_id` and the task's state):
+- an event of a thread or task on the page, a new task or a new question
+  anywhere: refetch within 250 ms (at most 1.5 s in a burst, `maxWaitMs`);
+- a change off the page that can bring a row onto it: page 1 (offset 0), a
+  state the filter takes (`status: 'ended'` takes an end; `state: 'failed'` a
+  failure; `no_reply` takes done and failed, since the event never says
+  no_reply), in an order that puts it there (`activity`: any change;
+  `ended_at`: an end; `created`: only through a state filter). These refetch
+  at most once per 3 s (`slowMs`), so a busy workspace costs one request per
+  window;
+- any other change off the page (a later page, a state the filter excludes)
+  is ignored. A later page catches up on the next poll, reopened stream or
+  refetch.
 
 `useTasks` and the bare `useTaskCounts()` / `useTask(id)` read as they did in
 0.6.0 (no `no_reply` unless asked); counts now always carry `noReply` (0 unless

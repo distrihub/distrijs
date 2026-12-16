@@ -545,6 +545,8 @@ export interface TaskEvent {
   parentTaskId?: string;
   /** The changed task's thread, when the server sends it (the Tasks redesign does). */
   threadId?: string;
+  /** The task's state after the change, as the server sends it (`working`, `done`, …; never `no_reply`). */
+  state?: string;
   type: TaskEventType | (string & NonNullable<unknown>);
   taskId?: string;
   callId?: string;
@@ -935,6 +937,8 @@ export function taskEventFromWire(raw: unknown, sseEvent?: string, sseId?: strin
   if (parentTaskId) ev.parentTaskId = parentTaskId;
   const threadId = str(pick(o, 'thread_id', 'threadId')) ?? str(pick(inner, 'thread_id', 'threadId'));
   if (threadId) ev.threadId = threadId;
+  const state = str(pick(o, 'state')) ?? str(pick(inner, 'state'));
+  if (state) ev.state = state;
   const callId = str(pick(o, 'call_id', 'callId')) ?? str(pick(inner, 'call_id', 'callId'));
   if (callId) ev.callId = callId;
   return ev;
