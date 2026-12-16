@@ -54,6 +54,7 @@ export {
   DefaultTaskApiProvider,
   useTaskApi,
   TaskEventHub,
+  taskEventHubFor,
   useTaskLive,
   useTasks,
   useTask,
