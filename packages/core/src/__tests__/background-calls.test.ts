@@ -1220,6 +1220,37 @@ describe('BackgroundCallRunner', () => {
         await r.stop()
       })
 
+      it('no token comes back after a 401: the result is held and retried, bounded by resendRounds, then given up (never rerun)', async () => {
+        const a = tok('person-1', 'a')
+        const onTokenRefresh = vi.fn(async (): Promise<string> => {
+          throw new Error('the provisioner is down')
+        })
+        const real = new DistriClient({ baseUrl: BASE, accessToken: a, workspaceId: 'ws-1', onTokenRefresh, retryAttempts: 0 })
+        const call = server.add({ call_id: 'c1', tool: 'lookup' })
+        const gate = deferred()
+        const handler = vi.fn(() => gate.promise)
+        const { runner: r, errors } = runner([{ name: 'lookup', background: true, handler }], {
+          client: real,
+          instanceId: 'tab-1',
+          resendRounds: 3,
+          resendEveryMs: 1,
+        })
+        r.start()
+        await settle()
+        server.rejectTokens.add(a)
+        gate.resolve('found')
+        await settle(200)
+        expect(call.status).toBe('pending')
+        expect(r.state.running).toEqual([])
+        expect(r.state.recent[0].outcome).toBe('failed')
+        expect(handler).toHaveBeenCalledTimes(1)
+        // Nothing went out without a token, nor with another.
+        const completes = server.requests.map((q, i) => ({ path: q.path, auth: server.auth[i] })).filter((q) => q.path.endsWith('/complete'))
+        expect(completes.every((q) => q.auth === `Bearer ${a}`)).toBe(true)
+        expect(errors.length).toBeGreaterThan(0)
+        await r.stop()
+      })
+
       it("a card's answer refused with a 401, then a switch: no answer goes out as the next person", async () => {
         const a = tok('person-1', 'a')
         const next = tok('person-2', 'a')
