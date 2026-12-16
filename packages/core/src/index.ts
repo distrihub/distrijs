@@ -103,6 +103,7 @@ export {
   completeBackgroundCall,
   backgroundCredentialKey,
   compareCredentialKeys,
+  TokenRefusedError,
   tokenIdentity,
   tokenSubject,
   BACKGROUND_CLAIM_LEASE_SECS,

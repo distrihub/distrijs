@@ -95,8 +95,9 @@ const tools = [
   `start()` on a `BackgroundCallRunner`.
 - **A 401 on a checked token** (clock skew, a rotated key): the client refreshes its token, and the
   runner sends the same request once more with the refreshed token, checking whom it names again. If
-  the refresh hands back the same token (an embed's cached one), it is not sent again. A second 401, or
-  the same token back, gives the call up in this tab: a result is not sent, the claim goes back, and another tab
+  the refresh hands back the same token (an embed's cached one), it is not sent again now. A result is
+  held and sent later, under the same check, once a new token comes (at most `resendRounds` rounds,
+  then given up here, never rerun). A second 401 with a fresh token gives the call up in this tab: a result is not sent, the claim goes back, and another tab
   may run it. A card's answer shows the error, and the person can answer again. If no token comes back
   (the refresh fails), nothing is sent: the result is held and tried again like a server error, at most
   `resendRounds` rounds. Then the call is given up in this tab, never rerun here, and another tab may
@@ -104,7 +105,8 @@ const tools = [
 - **The shared stream reopens only when the person changes**, not on a refresh of the same person.
   **Signing out closes it** (the host's `authReady: false`, or the token gone outside an embed's own
   refresh; `TaskEventHub.pause()`), so a mounted task hook hears nothing more of the previous person. It
-  opens again at the next sign-in.
+  opens again at the next sign-in. An app that mounts with no token opens the stream as soon as its first
+  token comes, without waiting out the stream's retry.
 - **A result the server refuses** (a 4xx other than 404/409, e.g. a result that does not fit) ends the
   call in this tab: it is given back and never run here again. **Server errors** (a 5xx or the network,
   after the retries) keep the claim and the result, and the same result is sent again: 5 rounds, 30 s

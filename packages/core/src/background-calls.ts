@@ -456,7 +456,7 @@ export async function completeBackgroundCall(
     }
     if (auth && refused !== undefined) {
       // The refreshed token is the one refused (an embed's cached token): don't resend it.
-      if (auth.Authorization === refused) throw refusal;
+      if (auth.Authorization === refused) throw new TokenRefusedError(refusal);
       refused = undefined;
     }
     try {
@@ -623,6 +623,18 @@ interface Held {
   /** The result to send once the call is claimed again, and its round. */
   pendingResend?: { result: unknown; round: number };
   lost: boolean;
+}
+
+/**
+ * A 401, and the refresh handed back the same token (an embed's cached one):
+ * not a refusal of the result, so a passing error. The result is held and sent
+ * again later (bounded by `resendRounds`), each time under the same check.
+ */
+export class TokenRefusedError extends Error {
+  constructor(readonly cause: unknown) {
+    super('The server refused the token, and the refresh handed back the same one');
+    this.name = 'TokenRefusedError';
+  }
 }
 
 /** A network error or a 5xx: the same result may go through later. */
@@ -823,7 +835,7 @@ export class BackgroundCallRunner {
       const fresh = await this.authorize();
       if (!fresh) return null;
       // The same token again (an embed's cached token): a resend would only be refused too.
-      if (fresh.Authorization === auth.Authorization) throw e;
+      if (fresh.Authorization === auth.Authorization) throw new TokenRefusedError(e);
       return await send(fresh);
     }
   }
