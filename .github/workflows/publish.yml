@@ -1,7 +1,9 @@
 name: Publish Packages
 
 # Publishes @distri/core, @distri/state, @distri/react and @distri/react-native
-# to npm `latest` when a stable tag v<version> (no prerelease part) is pushed.
+# to npm `latest` when a stable tag v<version> (no prerelease part) is pushed,
+# or to `release-<x>.<y>` when `latest` already holds a newer version (0.5.2
+# once 0.6.0 is latest), so `latest` never moves back to an older line.
 # The tag's commit must have all four package.json files at <version>; the
 # build and tests run before anything is published. A package already on npm
 # at <version> is skipped, so a re-run after a partial failure finishes the rest.
@@ -77,6 +79,35 @@ jobs:
               TAG=next ;;
             *) TAG=latest ;;
           esac
+          # npm's dist-tag never moves back to an older line: a version below
+          # what the tag holds now (0.5.2 once 0.6.0 is latest) goes to its
+          # line's tag instead, release-<x>.<y> (stable) or next-<x>.<y> (a
+          # prerelease). The same rule as distri-cloud's
+          # scripts/release/distrijs.sh. A tag npm does not have prints
+          # nothing (exit 0); a registry failure exits non-zero, and then a
+          # real publish stops rather than risk the plain tag.
+          BASE=${VERSION%%-*}
+          LINE=${BASE%.*}
+          if ! CURRENT=$(NPM_CONFIG_USERCONFIG=/dev/null npm view "@distri/core" "dist-tags.$TAG"); then
+            if [ "$DRY" != true ]; then
+              echo "::error::could not read npm's $TAG for @distri/core: not publishing without knowing which dist-tag is safe"
+              exit 1
+            fi
+            echo "::warning::could not read npm's $TAG for @distri/core (dry run): dist-tag left at $TAG"
+            CURRENT=""
+          fi
+          if [ -n "$CURRENT" ]; then
+            OLDER=$(node -e '
+              const n = (v) => v.split("-")[0].split(".").map(Number);
+              const [a, b] = [n(process.argv[1]), n(process.argv[2])];
+              for (let i = 0; i < 3; i++) if (a[i] !== b[i]) { console.log(a[i] < b[i]); process.exit(0); }
+              console.log(false);' "$VERSION" "$CURRENT")
+            if [ "$OLDER" = true ]; then
+              HELD_BY=$TAG
+              case "$TAG" in latest) TAG="release-$LINE" ;; next) TAG="next-$LINE" ;; esac
+              echo "npm's $HELD_BY is $CURRENT, newer than $VERSION: it goes to the dist-tag $TAG"
+            fi
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "dry=$DRY" >> "$GITHUB_OUTPUT"
@@ -121,8 +152,12 @@ jobs:
           done
 
       - name: Summary
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+          DRY: ${{ steps.v.outputs.dry }}
         run: |
           {
-            echo "## @distri ${{ steps.v.outputs.version }} (npm ${{ steps.v.outputs.tag }}, dry run: ${{ steps.v.outputs.dry }})"
-            for p in $PACKAGES; do echo "- https://www.npmjs.com/package/@distri/$p/v/${{ steps.v.outputs.version }}"; done
+            echo "## @distri $VERSION (npm $TAG, dry run: $DRY)"
+            for p in $PACKAGES; do echo "- https://www.npmjs.com/package/@distri/$p/v/$VERSION"; done
           } >> "$GITHUB_STEP_SUMMARY"
