@@ -241,6 +241,24 @@ export interface Question {
   details?: string;
   /** RFC 3339. */
   askedAt: string;
+  /**
+   * Who may answer, as the server records it (`members`, `owner`,
+   * `group:<name>`, `role:<r>`, `user:<id>`, `end_user:<id>`). Sent to
+   * workspace members only; absent for an end user.
+   */
+  audience?: string[];
+  /** When the question stops waiting (RFC 3339), when it has a deadline. */
+  deadlineAt?: string;
+  /** What asks: a workflow's person step or waiting client tool, when the server says. */
+  source?: 'workflow_step' | 'client_tool';
+  /** A waiting client tool's name (`source: 'client_tool'`). */
+  tool?: string;
+  /** A waiting client tool that needs a person at the app (`'approval'`, or `true`). */
+  waitsOnPerson?: string | boolean;
+  /** Who holds a waiting client tool's claim (the browser running it); members only. */
+  claimedBy?: string;
+  /** Until when that claim holds (RFC 3339). */
+  claimedUntil?: string;
 }
 
 /** One answer: free text, one of the choices, or an approval verdict. */
@@ -655,7 +673,8 @@ export function questionFromWire(raw: unknown, taskIdFallback?: string): Questio
   };
   const question = str(pick(src, 'question'));
   if (question) q.question = question;
-  const choices = stringArray(pick(src, 'choices'));
+  // A workflow's person step sends its answer labels as `buttons` (strings, or button objects with a label).
+  const choices = stringArray(pick(src, 'choices')) ?? buttonLabels(pick(src, 'buttons'));
   if (choices && choices.length) q.choices = choices;
   const allowText = pick(src, 'allow_text', 'allowText');
   if (typeof allowText === 'boolean') q.allowText = allowText;
@@ -663,7 +682,41 @@ export function questionFromWire(raw: unknown, taskIdFallback?: string): Questio
   if (summary) q.summary = summary;
   const details = str(pick(src, 'details'));
   if (details) q.details = details;
+  const audience = stringArray(pick(src, 'audience'));
+  if (audience && audience.length) q.audience = audience;
+  const deadlineAt = wireTimeToIso(pick(src, 'deadline_at', 'deadlineAt'));
+  if (deadlineAt) q.deadlineAt = deadlineAt;
+  if (rawKind === 'workflow_step' || rawKind === 'client_tool') q.source = rawKind;
+  if (rawKind === 'client_tool') {
+    const tool = str(o.tool);
+    if (tool) q.tool = tool;
+    const waits = o.waits_on_person ?? o.waitsOnPerson;
+    if (typeof waits === 'string' || typeof waits === 'boolean') q.waitsOnPerson = waits;
+    const by = str(pick(o, 'claimed_by', 'claimedBy'));
+    if (by) q.claimedBy = by;
+    const until = wireTimeToIso(pick(o, 'claimed_until', 'claimedUntil'));
+    if (until) q.claimedUntil = until;
+  }
   return q;
+}
+
+/** A person step's `buttons` as labels: strings, rows of strings, or `{label|text|title}` objects. */
+function buttonLabels(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  const add = (b: unknown) => {
+    if (typeof b === 'string') {
+      if (b.trim()) out.push(b);
+    } else if (Array.isArray(b)) {
+      b.forEach(add);
+    } else if (b && typeof b === 'object') {
+      const o = b as Wire;
+      const label = str(pick(o, 'label', 'text', 'title'));
+      if (label) out.push(label);
+    }
+  };
+  v.forEach(add);
+  return out.length ? out : undefined;
 }
 
 /** Whether a pending call is a server question (kind `question` or `approval`). */
