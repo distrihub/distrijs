@@ -299,6 +299,8 @@ export interface ChatStateStore extends ChatState {
   addMessage: (message: DistriChatMessage) => void;
   processMessage: (message: DistriChatMessage, isFromStream?: boolean) => void;
   clearAllStates: () => void;
+  /** Stop the claims still retrying (a 429, the network): the chat unmounts or starts afresh. */
+  abortPendingClaims: () => void;
   clearTask: (taskId: string) => void;
   getToolByName: (toolName: string) => ChatStateTool | undefined;
   completeRunningSteps: () => void;
@@ -420,6 +422,42 @@ export function resetStartedInThisPage(): void {
   startedInThisPage.clear();
 }
 
+/**
+ * Adds a `tool_calls` event to the transcript, deduped by call id: the same
+ * call arriving again (a resubscribe replay, a poll, another tab's run) is one
+ * step, kept as its newest copy. An event that repeats an earlier one replaces
+ * it where it stands; calls an earlier event also carried are taken out of it
+ * (an event left with none goes) and the new event is appended.
+ */
+export function mergeToolCallsEvent(messages: DistriChatMessage[], event: DistriEvent): DistriChatMessage[] {
+  const incoming = (event as Extract<DistriEvent, { type: 'tool_calls' }>).data?.tool_calls ?? [];
+  const ids = new Set(incoming.map((c) => c.tool_call_id).filter(Boolean));
+  if (ids.size === 0) return [...messages, event];
+  const isToolCalls = (m: DistriChatMessage): m is Extract<DistriEvent, { type: 'tool_calls' }> =>
+    isDistriEvent(m) && (m as DistriEvent).type === 'tool_calls';
+  const sameSet = (calls: ToolCall[]) => calls.length === ids.size && calls.every((c) => ids.has(c.tool_call_id));
+  const at = messages.findIndex((m) => isToolCalls(m) && sameSet(m.data?.tool_calls ?? []));
+  let replaced = false;
+  const out: DistriChatMessage[] = [];
+  messages.forEach((m, i) => {
+    if (!isToolCalls(m)) {
+      out.push(m);
+      return;
+    }
+    if (i === at) {
+      out.push(event);
+      replaced = true;
+      return;
+    }
+    const calls = m.data?.tool_calls ?? [];
+    const kept = calls.filter((c) => !ids.has(c.tool_call_id));
+    if (kept.length === calls.length) out.push(m);
+    else if (kept.length > 0) out.push({ ...m, data: { ...m.data, tool_calls: kept } } as DistriChatMessage);
+  });
+  if (!replaced) out.push(event);
+  return out;
+}
+
 export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore {
   const { renderTool } = options;
 
@@ -448,6 +486,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // Drops events of a superseded segment attempt (crash re-run).
   const attemptFilter = new AttemptFilter();
 
+  /** Aborted when the chat unmounts or clears: claims still retrying stop. */
+  let claimsAbort = new AbortController();
+
   // Claim a client tool call, then run it once.
   const claimAndRun = async (get: () => ChatStateStore, toolCall: ToolCall, tool: DistriAnyTool): Promise<void> => {
     const id = toolCall.tool_call_id;
@@ -464,8 +505,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     startedToolCallIds.add(id);
     if (durable) startedInThisPage.add(id);
     if (durable && agent) {
+      const signal = claimsAbort.signal;
       try {
-        const claim = await agent.claimPendingCall(id, get().instanceId);
+        const claim = await agent.claimPendingCall(id, get().instanceId, { signal });
+        if (signal.aborted) return;
         if (!claim.claimed) {
           // Another window runs it. Forget it here so a later sync can take
           // over if that window goes away (its claim lease runs out).
@@ -476,6 +519,12 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           return;
         }
       } catch (err) {
+        // The chat unmounted or cleared while the claim was retrying: nothing more here.
+        if (signal.aborted) {
+          startedToolCallIds.delete(id);
+          startedInThisPage.delete(id);
+          return;
+        }
         // A server with durable runs but no claim route (404) cannot
         // arbitrate; run it. Anything else: do not risk a double run.
         if (!(err instanceof ApiError && err.statusCode === 404)) {
@@ -521,12 +570,13 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     err instanceof ToolCallClosedError || (err as { name?: string } | null)?.name === 'ToolCallClosedError';
 
   /**
-   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`)
-   * or the server answered 5xx. Any other error (a 4xx) will not.
+   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`),
+   * the server answered 5xx, or it still rate limited us (429) after the
+   * client's own retries (about 5 minutes). Any other error (a 4xx) will not.
    */
   const isTransientSendError = (err: unknown): boolean => {
     const e = err as { code?: string; statusCode?: number } | null;
-    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && e.statusCode >= 500);
+    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && (e.statusCode >= 500 || e.statusCode === 429));
   };
 
   return createStore<ChatStateStore>((set, get) => ({
@@ -766,6 +816,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
             'tool_results'
           ];
 
+          if (event.type === 'tool_calls') {
+            return { ...state, messages: mergeToolCallsEvent(state.messages, event) };
+          }
           if (!stateOnlyEvents.includes(event.type)) {
             // For other event types, just append
             const messages = [...state.messages, message];
@@ -1899,8 +1952,14 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     );
   },
 
+  abortPendingClaims: () => {
+    claimsAbort.abort();
+    claimsAbort = new AbortController();
+  },
+
   clearAllStates: () => {
     for (const id of [...resends.keys()]) stopResend(id);
+    get().abortPendingClaims();
     set({
       contextBudgets: new Map(),
       tasks: new Map(),

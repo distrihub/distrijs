@@ -141,4 +141,26 @@ describe('TaskEventHub: polling while the stream is down follows the page visibi
     expect(page.listening()).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('holds polling ticks back while the API is rate limited (a 429), then sends one: they never stack', async () => {
+    let until = 0
+    const api = {
+      subscribeEvents: () => Promise.reject(new Error('stream down')),
+      rateLimitedForMs: () => Math.max(0, until - Date.now()),
+    } as unknown as TaskApi
+    const hub = new TaskEventHub(api, { pollMs: 10_000, retryMs: 600_000 })
+    const ticks: (TaskEvent | null)[] = []
+    const off = hub.subscribe((ev) => ticks.push(ev))
+    await flush()
+    vi.advanceTimersByTime(10_000)
+    expect(ticks).toHaveLength(1)
+    until = Date.now() + 35_000 // a 429 asked for 35 s
+    vi.advanceTimersByTime(34_999) // the ticks due meanwhile are held back
+    expect(ticks).toHaveLength(1)
+    vi.advanceTimersByTime(1) // the wait ends: one tick
+    expect(ticks).toHaveLength(2)
+    vi.advanceTimersByTime(10_000) // then every 10 s again
+    expect(ticks).toHaveLength(3)
+    off()
+  })
 })

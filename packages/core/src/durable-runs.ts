@@ -102,18 +102,25 @@ export class TaskRetryConflictError extends ApiError {
   }
 }
 
-/** Retry policy for `complete-tool` (network errors and 5xx). */
+/**
+ * Retry policy for `complete-tool`: a 429 (after its `Retry-After`), network
+ * errors and 5xx are sent again, with backoff and jitter, for at most
+ * `totalMs`; then the caller gets the error (never dropped quietly).
+ */
 export interface CompleteToolRetryOptions {
   /**
-   * Attempts in total, including the first (default 7). With the defaults
-   * the waits are 1, 2, 4, 8, 8 and 8 s: about 31 s, longer than an API
-   * restart (20-30 s).
+   * Tries in total after network errors and 5xx, including the first
+   * (default 7). With the defaults the waits are up to 1, 2, 4, 8, 8 and 8 s
+   * (jittered): about 31 s, longer than an API restart (20-30 s). 429s do not
+   * count: they wait the server's `Retry-After` until `totalMs`.
    */
   attempts?: number;
   /** First backoff in ms; doubles each retry (default 1000). */
   baseDelayMs?: number;
   /** Backoff cap in ms (default 8000). */
   maxDelayMs?: number;
+  /** The longest the tries go on, from the first (ms, default 300 000: 5 minutes). */
+  totalMs?: number;
 }
 
 /**

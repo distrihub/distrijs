@@ -160,7 +160,7 @@ describe('pending calls after a reload (S4, S28)', () => {
     await controller.recoverPendingCalls({ follow: false });
     await vi.waitFor(() => expect(server.completed).toHaveLength(1));
     expect(agent.listPendingCalls).toHaveBeenCalledWith({ threadId: 'th-1' });
-    expect(agent.claimPendingCall).toHaveBeenCalledWith('c1', store.getState().instanceId);
+    expect(agent.claimPendingCall).toHaveBeenCalledWith('c1', store.getState().instanceId, { signal: expect.any(AbortSignal) });
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith({ party: 2 });
     expect(server.completed[0]).toMatchObject({ tool_call_id: 'c1', tool_name: 'book_table' });
@@ -266,7 +266,7 @@ describe('a live call with input that is not valid JSON (Zippy, 0.5.0 hang)', ()
       data: { tool_calls: [{ tool_call_id: 'bad-1', tool_name: 'book_table', input: '{"party": 2, ' }] },
     }), true);
     await vi.waitFor(() => expect(server.completed).toHaveLength(1));
-    expect(agent.claimPendingCall).toHaveBeenCalledWith('bad-1', store.getState().instanceId);
+    expect(agent.claimPendingCall).toHaveBeenCalledWith('bad-1', store.getState().instanceId, { signal: expect.any(AbortSignal) });
     expect(handler).not.toHaveBeenCalled();
     const result = server.completed[0] as unknown as { tool_call_id: string; parts: Array<{ data: { success: boolean; error: string } }> };
     expect(result.tool_call_id).toBe('bad-1');

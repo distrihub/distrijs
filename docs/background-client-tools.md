@@ -135,6 +135,28 @@ const tools = [
   answer it. The first answer wins. The other cards close and say who answered (`answered_by`).
 - **A 404** (an unknown call, or one the caller may not take) or **a 409 `claimed`** (another tab holds it)
   on completion ends the call quietly, like a lost claim. No other route is tried after a refusal.
+- **Rate limits (429).** The server counts requests per minute per person (per workspace and user,
+  or per end user), never per token, so every tab of one person shares one bucket (100 a minute on
+  the free tier). A claim, a renewal, a release and a `complete` that get a 429 are sent again after
+  the wait the server asks for: the JSON body's `retry_after` first (a page on another origin cannot
+  read `Retry-After`, which distri-cloud's CORS does not expose), then the `Retry-After` header, capped
+  at 120 s, plus jitter; a 429 that names no wait backs off like a network error. Network errors and
+  5xx back off with jitter too. Each write stops after 5 minutes in all (`leaseRetry`, and
+  `completeRetry.totalMs`); then `onError` hears it. A result that still could not go is kept and sent
+  again in the rounds above, and when they run out the call is marked `failed` here: it is never
+  dropped without a word. A **renewal** never retries past its lease (120 s): its tries stop 2 s before
+  the lease ends. The next tick then claims the call again: if no other tab took it meanwhile, this tab
+  keeps running it and sends its result; if one did, this tab's run is aborted and its result never
+  sent, and that tab serves the call. **So a lapsed lease can mean both tabs ran the tool**: the abort
+  comes after whatever the handler already did. The server keeps the result single-writer (only the
+  live claim's holder may `complete`, and the first answer wins), so the call gets one result, but a
+  handler with side effects should be safe to run twice. Only the request failing on the way is
+  retried, never an error before it (a token refresh that failed), and the client adds no retries of
+  its own under these. The 60 s list waits out a 429 (and any 429 this client, or another tab of the
+  same person and workspace, got) before it lists again, and lists never stack.
+- **`DistriClient.dispose()`** closes the client's rate-limit channel to the other tabs. `DistriProvider`
+  does not call it (React's StrictMode would close a client still in use); a host that makes its own
+  clients calls it when it drops one.
 
 Tools without `background: true` are untouched. They serve their own chat, as before.
 

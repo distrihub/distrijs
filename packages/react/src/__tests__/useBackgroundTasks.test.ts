@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import React from 'react'
 import { renderHook, waitFor, cleanup, act } from '@testing-library/react'
-import type { TaskSummary } from '@distri/core'
+import { DistriClient, type TaskSummary } from '@distri/core'
+import { pollIdentity } from '../useBackgroundTasks'
 import { useBackgroundTasks } from '../useBackgroundTasks'
 import { createChatStore, ChatStoreContext, type ChatStore } from '../stores/chatStateStore'
 import { DistriContext } from '../DistriProvider'
@@ -253,4 +254,277 @@ describe('useBackgroundTasks', () => {
     await waitFor(() => expect(result.current.tasks).toHaveLength(1))
     expect(client.listTasks).toHaveBeenCalledTimes(1)
   })
+
+  describe('two tabs of one person on one thread (T8378)', () => {
+    /** Web Locks and BroadcastChannel in memory: one holder per name; posts reach the other channels. */
+    function crossTabEnv() {
+      const held = new Set<string>()
+      const waiting: Array<{ name: string; grant: () => void }> = []
+      const locks = {
+        request(name: string, options: { signal?: AbortSignal }, cb: (l: unknown) => Promise<unknown>) {
+          return new Promise((resolve, reject) => {
+            const grant = () => {
+              held.add(name)
+              void Promise.resolve(cb({})).then((v) => {
+                held.delete(name)
+                resolve(v)
+                const i = waiting.findIndex((w) => w.name === name)
+                if (i >= 0) waiting.splice(i, 1)[0].grant()
+              })
+            }
+            if (!held.has(name)) grant()
+            else {
+              const entry = { name, grant }
+              waiting.push(entry)
+              options.signal?.addEventListener('abort', () => {
+                const i = waiting.indexOf(entry)
+                if (i >= 0) {
+                  waiting.splice(i, 1)
+                  reject(new Error('aborted'))
+                }
+              })
+            }
+          })
+        },
+      }
+      const byName = new Map<string, Set<{ l: Set<(e: { data: unknown }) => void> }>>()
+      const channel = (name: string) => {
+        const peers = byName.get(name) ?? new Set()
+        byName.set(name, peers)
+        const self = { l: new Set<(e: { data: unknown }) => void>() }
+        peers.add(self)
+        return {
+          postMessage: (data: unknown) => {
+            for (const p of peers) if (p !== self) p.l.forEach((f) => queueMicrotask(() => f({ data: structuredClone(data) })))
+          },
+          addEventListener: (_: 'message', f: (e: { data: unknown }) => void) => self.l.add(f),
+          removeEventListener: (_: 'message', f: (e: { data: unknown }) => void) => self.l.delete(f),
+          close: () => peers.delete(self),
+        }
+      }
+      return { locks, channel, visibility: null }
+    }
+
+    /** A client that signs in with a token the test changes in place, as DistriProvider does. */
+    function signedIn(token: string | undefined, rows: TaskSummary[] = [summary({ id: ROOT, status: 'running' })]) {
+      const listeners = new Set<() => void>()
+      let current = token
+      return Object.assign(makeClient(() => rows), {
+        getTokens: () => ({ accessToken: current }),
+        onCredentialsChange: (l: () => void) => {
+          listeners.add(l)
+          return () => listeners.delete(l)
+        },
+        setToken(next: string | undefined) {
+          current = next
+          listeners.forEach((l) => l())
+        },
+      })
+    }
+
+    it('one tab polls for both; the other tab shows the same tasks without a request of its own', async () => {
+      const env = crossTabEnv()
+      const storeA = createChatStore()
+      const storeB = createChatStore()
+      const clientA = signedIn('token-x')
+      const clientB = signedIn('token-x')
+      const a = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeA, clientA) })
+      await waitFor(() => expect(a.result.current.tasks).toHaveLength(1))
+      const b = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeB, clientB) })
+      await waitFor(() => expect(b.result.current.tasks).toHaveLength(1))
+      expect(clientA.listTasks).toHaveBeenCalledTimes(1)
+      expect(clientB.listTasks).not.toHaveBeenCalled()
+      expect(storeB.getState().tasks.get(ROOT)?.status).toBe('running')
+      // Tab A closes: tab B takes over the polling.
+      a.unmount()
+      await waitFor(() => expect(clientB.listTasks).toHaveBeenCalledTimes(1))
+      b.unmount()
+    })
+
+    it('follows the person: another token on the same client leaves the old poller and starts its own', async () => {
+      const env = crossTabEnv()
+      const storeA = createChatStore()
+      const storeB = createChatStore()
+      const clientA = signedIn('token-x', [summary({ id: ROOT, status: 'running' })])
+      const clientB = signedIn('token-x', [summary({ id: ROOT, status: 'running' })])
+      const a = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeA, clientA) })
+      await waitFor(() => expect(a.result.current.tasks).toHaveLength(1))
+      const b = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeB, clientB) })
+      await waitFor(() => expect(b.result.current.tasks).toHaveLength(1))
+      expect(clientB.listTasks).not.toHaveBeenCalled()
+      // Tab A signs in as Y, the same thread mounted: it leads Y's poll; B takes X's over.
+      act(() => clientA.setToken('token-y'))
+      await waitFor(() => expect(clientA.listTasks).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(clientB.listTasks).toHaveBeenCalledTimes(1))
+      // B polling X's again does not reach A (another person now), and A's poll does not reach B.
+      const aCalls = clientA.listTasks.mock.calls.length
+      await act(async () => {
+        await b.result.current.refresh()
+      })
+      await waitFor(() => expect(clientB.listTasks).toHaveBeenCalledTimes(2))
+      expect(clientA.listTasks).toHaveBeenCalledTimes(aCalls)
+      a.unmount()
+      b.unmount()
+    })
+
+    it('a sign-out stops polling and drops the tasks; a follower hears nothing more', async () => {
+      const env = crossTabEnv()
+      const storeA = createChatStore()
+      const storeB = createChatStore()
+      const clientA = signedIn('token-x')
+      const clientB = signedIn('token-x')
+      const a = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeA, clientA) })
+      await waitFor(() => expect(a.result.current.tasks).toHaveLength(1))
+      const b = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeB, clientB) })
+      await waitFor(() => expect(b.result.current.tasks).toHaveLength(1))
+      act(() => clientB.setToken(undefined))
+      await waitFor(() => expect(b.result.current.tasks).toEqual([]))
+      await act(async () => {
+        await a.result.current.refresh()
+      })
+      await waitFor(() => expect(clientA.listTasks).toHaveBeenCalledTimes(2))
+      expect(b.result.current.tasks).toEqual([])
+      expect(clientB.listTasks).not.toHaveBeenCalled()
+      // A refresh while signed out sends nothing.
+      await act(async () => {
+        await b.result.current.refresh()
+      })
+      expect(clientB.listTasks).not.toHaveBeenCalled()
+      a.unmount()
+      b.unmount()
+    })
+
+    it('mounted before the token arrives: polls nothing (no shared empty key), then polls once signed in', async () => {
+      const env = crossTabEnv()
+      const store = createChatStore()
+      const client = signedIn(undefined)
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(store, client) })
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      expect(client.listTasks).not.toHaveBeenCalled()
+      act(() => client.setToken('token-x'))
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      expect(client.listTasks).toHaveBeenCalledTimes(1)
+      h.unmount()
+    })
+
+    const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+    const jwt = (sub: string, expSecondsFromNow: number) =>
+      `${b64url({ alg: 'none' })}.${b64url({ sub, exp: Math.floor(Date.now() / 1000) + expSecondsFromNow })}.sig`
+    /** A real client whose listTasks the test answers. */
+    function realClient(config: ConstructorParameters<typeof DistriClient>[0]) {
+      const client = new DistriClient(config)
+      const listTasks = vi.fn(async () => [summary({ id: ROOT, status: 'running' })])
+      Object.assign(client, { listTasks, cancelTask: vi.fn() })
+      return { client, listTasks }
+    }
+    const solo = { locks: null, visibility: null }
+
+    it('a render during a token refresh (the token cleared for a moment) keeps polling and keeps its tasks', async () => {
+      let land!: (token: string) => void
+      const { client, listTasks } = realClient({
+        baseUrl: 'http://api.test/v1',
+        accessToken: jwt('u1', -10), // expired: the next request refreshes it
+        onTokenRefresh: () => new Promise<string>((r) => (land = r)),
+      })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 30, pollEnv: solo }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      void client.ensureAccessToken() // the refresh starts: the client holds no token now
+      expect(client.getTokens().accessToken).toBeUndefined()
+      h.rerender()
+      expect(h.result.current.tasks).toHaveLength(1)
+      const before = listTasks.mock.calls.length
+      await waitFor(() => expect(listTasks.mock.calls.length).toBeGreaterThan(before + 1))
+      await act(async () => land(jwt('u1', 3600))) // the same person again
+      const after = listTasks.mock.calls.length
+      await waitFor(() => expect(listTasks.mock.calls.length).toBeGreaterThan(after + 1))
+      expect(h.result.current.tasks).toHaveLength(1)
+      h.unmount()
+    })
+
+    it('a client with no auth at all (a local server, cookie auth) polls on its own', async () => {
+      const { client, listTasks } = realClient({ baseUrl: 'http://localhost:3033/v1' })
+      expect(pollIdentity(client)).toEqual({ mode: 'solo' })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000 }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      expect(listTasks).toHaveBeenCalledTimes(1)
+      // One that manages tokens and holds none is signed out: nothing.
+      expect(pollIdentity(new DistriClient({ baseUrl: 'http://x', onTokenRefresh: async () => null }))).toEqual({ mode: 'none' })
+      h.unmount()
+    })
+
+    it('a workspace switch with the same token re-keys the poll; lock and channel names carry no workspace or person', async () => {
+      const env = crossTabEnv()
+      const names: string[] = []
+      const record = {
+        ...env,
+        channel: (name: string) => {
+          names.push(name)
+          return env.channel(name)
+        },
+      }
+      const { client, listTasks } = realClient({ baseUrl: 'http://api.test/v1', accessToken: jwt('u1', 3600), workspaceId: 'w1' })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: record }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      expect(listTasks).toHaveBeenCalledTimes(1)
+      act(() => {
+        client.workspaceId = 'w2'
+      })
+      await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2))
+      const pollNames = names.filter((n) => n.startsWith('distri-poll:'))
+      expect(new Set(pollNames).size).toBe(2)
+      for (const n of pollNames) expect(n).not.toMatch(/w1|w2|u1|thread-1/)
+      h.unmount()
+    })
+
+    it('the one-off refresh (no loop mounted) drops its answer when another person signed in while it was on its way', async () => {
+      const store = createChatStore()
+      const client = signedIn('token-x')
+      let answer!: (rows: TaskSummary[]) => void
+      client.listTasks.mockImplementationOnce(() => new Promise<TaskSummary[]>((r) => (answer = r)))
+      const h = renderHook(() => useBackgroundTasks('thread-1', { enabled: false }), { wrapper: makeWrapper(store, client) })
+      let done!: Promise<void>
+      act(() => {
+        done = h.result.current.refresh()
+      })
+      act(() => client.setToken('token-y'))
+      await act(async () => {
+        answer([summary({ id: ROOT, status: 'running' })])
+        await done
+      })
+      expect(h.result.current.tasks).toEqual([])
+      expect(store.getState().tasks.size).toBe(0)
+      h.unmount()
+    })
+
+    it('a 429 holds the next poll back for its retry_after instead of polling every pollMs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      try {
+        const store = createChatStore()
+        const client = makeClient([summary({ status: 'running' })])
+        client.listTasks
+          .mockRejectedValueOnce(Object.assign(new Error('limited'), { statusCode: 429, details: { retry_after: 30 } }))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        renderHook(() => useBackgroundTasks('thread-1', { pollMs: 4000, pollEnv: { locks: null, visibility: null } }), {
+          wrapper: makeWrapper(store, client),
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(29_000)
+        })
+        expect(client.listTasks).toHaveBeenCalledTimes(1)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1_000)
+        })
+        expect(client.listTasks).toHaveBeenCalledTimes(2)
+        warn.mockRestore()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })
+

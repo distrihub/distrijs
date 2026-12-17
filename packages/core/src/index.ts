@@ -130,3 +130,23 @@ export type {
   LeaseOutcome,
   UnloadTarget,
 } from './background-calls';
+
+// Rate limits: retries of the writes that must not be lost, and polls that wait out a 429 (T8378)
+export {
+  sendWithRetry,
+  retryAfterMs,
+  retryAfterOfError,
+  rateLimitedForMs,
+  backoffMs,
+  isRetryableStatus,
+  isRequestFailure,
+  fingerprint,
+  RateLimitGate,
+  WRITE_RETRY_TOTAL_MS,
+  DEFAULT_RETRY_AFTER_MS,
+  MAX_RETRY_AFTER_MS,
+} from './rate-limit';
+export type { WriteRetryOptions, ChannelLike, ChannelFactory, RateLimited } from './rate-limit';
+// One poller per resource across a person's tabs (T8378)
+export { SharedPoller } from './shared-poller';
+export type { SharedPollerOptions, SharedPollerEnv, SharedPollerRole, LockManagerLike, VisibilityLike } from './shared-poller';
