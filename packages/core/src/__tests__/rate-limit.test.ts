@@ -6,7 +6,7 @@ import {
   sendWithRetry,
 } from '../rate-limit'
 import { claimBackgroundCall, completeBackgroundCall, renewBackgroundCall } from '../background-calls'
-import { CredentialsChangedError, DistriClient } from '../distri-client'
+import { CredentialsChangedError, DistriClient, NoTokenError } from '../distri-client'
 import { ApiError } from '../types'
 import { channelBus } from './helpers/channel-bus'
 
@@ -67,7 +67,7 @@ describe('sendWithRetry', () => {
   it('a 429 naming no wait backs off with jitter', async () => {
     const send = vi.fn().mockResolvedValueOnce(limited(0, { header: false, body: false })).mockResolvedValueOnce(ok())
     const out = sendWithRetry(send, { random: () => 0, baseDelayMs: 1000 })
-    await vi.advanceTimersByTimeAsync(499)
+    await vi.advanceTimersByTimeAsync(749)
     expect(send).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect((await out).status).toBe(200)
@@ -211,6 +211,88 @@ describe('a write waiting to be sent again never goes out under another identity
     await vi.advanceTimersByTimeAsync(60_000)
     await expect(out).resolves.toEqual({ status: 'completed' })
     expect(authOf(fetchImpl.mock.calls[1])).toBe(`Bearer ${fresh}`)
+  })
+
+  function refreshing(fetchImpl: ReturnType<typeof vi.fn>, next: () => Promise<string | null>, token = jwt('person-x')) {
+    globalThis.fetch = fetchImpl as never
+    return new DistriClient({ baseUrl: 'https://api.test/v1', accessToken: token, workspaceId: 'w1', retryAttempts: 0, onTokenRefresh: next })
+  }
+
+  it('a 401 on the pinned token: refreshed, checked again, and sent once more with the new token', async () => {
+    const fresh = jwt('person-x').replace('.sig', '.fresh')
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 401 })).mockResolvedValueOnce(ok({ status: 'completed' }))
+    const c = refreshing(fetchImpl, async () => fresh)
+    await expect(c.completeTool('agent', result)).resolves.toEqual({ status: 'completed' })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(authOf(fetchImpl.mock.calls[0])).not.toBe(`Bearer ${fresh}`)
+    expect(authOf(fetchImpl.mock.calls[1])).toBe(`Bearer ${fresh}`)
+  })
+
+  it('a 401 whose refresh names someone else: nothing more is sent', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 401 }))
+    const c = refreshing(fetchImpl, async () => jwt('person-y'))
+    await expect(c.completeTool('agent', result)).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('a write that started with no token adopts its first identity once: a 401 whose refresh names someone else sends nothing more', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 401 }))
+    const tokens = [jwt('person-x'), jwt('person-y')]
+    globalThis.fetch = fetchImpl as never
+    const c = new DistriClient({ baseUrl: 'https://api.test/v1', workspaceId: 'w1', retryAttempts: 0, onTokenRefresh: async () => tokens.shift() ?? null })
+    await expect(c.completeTool('agent', result)).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(authOf(fetchImpl.mock.calls[0])).toBe(`Bearer ${jwt('person-x')}`)
+  })
+
+  it('a client that manages tokens and has none after the wait sends nothing', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    let refresh: () => Promise<string | null> = async () => jwt('person-x')
+    const c = refreshing(fetchImpl, () => refresh())
+    const caught = c.completeTool('agent', result).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    // The token lapses and its refresh fails while the 429 is waited out; a later refresh
+    // (the one fetchAbsolute would run on its own) would name someone else.
+    let failed = false
+    refresh = async () => {
+      if (!failed) {
+        failed = true
+        throw new Error('refresh failed')
+      }
+      return jwt('person-y')
+    }
+    ;(c as unknown as { accessToken?: string }).accessToken = undefined
+    await vi.advanceTimersByTimeAsync(60_000)
+    const error = await caught
+    expect(error).toBeInstanceOf(NoTokenError)
+    expect(error.code).toBe('NO_TOKEN')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('a 429 is charged to the identity the request left as: a switch while it was on its way does not pause the new one', async () => {
+    vi.useRealTimers()
+    let c!: DistriClient
+    const fetchImpl = vi.fn(async () => {
+      c.setTokens({ accessToken: jwt('person-y') }) // switched while the request is out
+      return limited(60)
+    })
+    c = client(fetchImpl)
+    await c.fetch('/anything')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(c.rateLimitedForMs()).toBe(0)
+  })
+
+  it("complete-tool with asIdentity: a kept answer of X is not sent while Y is signed in; X's own goes", async () => {
+    const fetchImpl = vi.fn(async () => ok({ status: 'completed' }))
+    const c = client(fetchImpl)
+    const x = c.credentialKey()
+    c.setTokens({ accessToken: jwt('person-y') })
+    await expect(c.completeTool('agent', result, { asIdentity: x })).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    c.setTokens({ accessToken: jwt('person-x') })
+    await expect(c.completeTool('agent', result, { asIdentity: x })).resolves.toEqual({ status: 'completed' })
+    expect(authOf(fetchImpl.mock.calls[0])).toBe(`Bearer ${jwt('person-x')}`)
   })
 
   it('complete-tool takes an abort signal: no further try once aborted', async () => {
@@ -359,5 +441,19 @@ describe('RateLimitGate', () => {
     expect(b.remainingMs()).toBeGreaterThan(59_000)
     a.close()
     b.close()
+  })
+})
+
+describe('backoffMs', () => {
+  it('never draws below ¾ of the step, so the default write retries outlast a 20 s restart', async () => {
+    const { backoffMs } = await import('../rate-limit')
+    const low = () => 0
+    const high = () => 1
+    expect(backoffMs(1, 1000, 8000, low)).toBe(750)
+    expect(backoffMs(1, 1000, 8000, high)).toBe(1000)
+    expect(backoffMs(5, 1000, 8000, low)).toBe(6000)
+    let least = 0
+    for (let n = 1; n <= 6; n++) least += backoffMs(n, 1000, 8000, low)
+    expect(least).toBeGreaterThan(20_000)
   })
 })

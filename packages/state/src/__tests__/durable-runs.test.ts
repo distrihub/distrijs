@@ -887,6 +887,318 @@ describe('#112 second review: regressions', () => {
     expect(store.getState().onToolDelivered).toBeTypeOf('function');
   });
 
+  it('(B2) an answer with no token to send it with (NO_TOKEN) is kept and resent after sign-in, not dropped', async () => {
+    vi.useFakeTimers();
+    try {
+      let signedIn = false;
+      const noToken = () => Object.assign(new Error('No token to send this write with'), { code: 'NO_TOKEN' });
+      const agent = fakeServer().agentFor({
+        resubscribe: vi.fn(() => streamOf([])),
+        completeTool: vi.fn(async () => { if (!signedIn) throw noToken(); return { status: 'completed' }; }),
+      });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ undelivered: true, status: 'completed' });
+      signedIn = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(2);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * A kept answer belongs to whom it was first sent as (security review of #136).
+   * The fake agent's completeTool acts as the client does: no token → NO_TOKEN;
+   * an `asIdentity` that is not whom the client sends as now → CREDENTIALS_CHANGED,
+   * nothing sent. `sentAs` lists whom each request that went out carried.
+   */
+  function owned(first: 'sign-out' | 'server-error') {
+    let who = 'w1#sub:x';
+    let calls = 0;
+    const sentAs: string[] = [];
+    const agent = fakeServer().agentFor({
+      resubscribe: vi.fn(() => streamOf([])),
+      completeTool: vi.fn(async (_r: unknown, opts?: { asIdentity?: string }) => {
+        calls += 1;
+        if (calls === 1) {
+          if (first === 'sign-out') {
+            who = 'w1#'; // X signs out while the answer is on its way
+            throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+          }
+          sentAs.push(who);
+          throw Object.assign(new Error('Service unavailable'), { statusCode: 503 });
+        }
+        if (who.endsWith('#')) throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+        if (opts?.asIdentity && opts.asIdentity !== who) throw Object.assign(new Error('changed'), { code: 'CREDENTIALS_CHANGED' });
+        sentAs.push(who);
+        return { status: 'completed' };
+      }),
+    });
+    (agent as unknown as { client: unknown }).client = { credentialKey: () => who, managesTokens: () => true };
+    return { agent, sentAs, signIn: (k: string) => (who = k) };
+  }
+
+  for (const first of ['sign-out', 'server-error'] as const) {
+    it(`(K-${first}) a kept answer of X is never sent as Y: timer and resendUndelivered send nothing, the call says not delivered`, async () => {
+      vi.useFakeTimers();
+      try {
+        const { agent, sentAs, signIn } = owned(first);
+        const { store } = setup(agent, []);
+        store.getState().setDurableRuns(true);
+        store.getState().processMessage(history[1] as DistriChatMessage, false);
+        await store.getState().completeTool(call, answer);
+        expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+        signIn('w1#sub:y');
+        await vi.advanceTimersByTimeAsync(15_000); // the timed resend
+        await store.getState().resendUndelivered();
+        expect(sentAs).not.toContain('w1#sub:y');
+        expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'error', undelivered: undefined });
+        expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+        const tries = (agent.completeTool as ReturnType<typeof vi.fn>).mock.calls.length;
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect((agent.completeTool as ReturnType<typeof vi.fn>).mock.calls.length).toBe(tries);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it('(K-back) X signs out, the answer is kept, X signs back in: it goes through', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, sentAs, signIn } = owned('sign-out');
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+      signIn('w1#sub:x');
+      store.getState().dropResendsOfOthers('w1#sub:x'); // what useChat does on the change: X's own are kept
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sentAs).toEqual(['w1#sub:x']);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-drop) on a change to Y, the resend timers of X are stopped and the call says not delivered', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, signIn } = owned('server-error');
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      signIn('w1#sub:y');
+      store.getState().dropResendsOfOthers('w1#sub:y');
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * The owner is taken when the chat STARTS the call (security review of
+   * 6d6462a2). `as(start)` is a fake client: whom it sends as is `who`; no one
+   * → NO_TOKEN; an `asIdentity` other than `who` → CREDENTIALS_CHANGED; with no
+   * `asIdentity` it sends as whoever is signed in (what an adopting write does).
+   */
+  function as(start: string, opts: { onClaim?: () => void } = {}) {
+    let who = start;
+    const sentAs: string[] = [];
+    const server = fakeServer([pendingCall('c1')]);
+    const claim = server.agentFor().claimPendingCall as unknown as (id: string, i: string) => Promise<unknown>;
+    const agent = server.agentFor({
+      resubscribe: vi.fn(() => streamOf([])),
+      // A token-managing client: signed out, the claim sends nothing (NO_TOKEN).
+      claimPendingCall: vi.fn(async (id: string, instanceId: string) => {
+        opts.onClaim?.();
+        if (who.endsWith('#')) throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+        return claim(id, instanceId);
+      }),
+      completeTool: vi.fn(async (_r: unknown, opts?: { asIdentity?: string }) => {
+        if (who.endsWith('#')) throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+        if (opts?.asIdentity && opts.asIdentity !== who) throw Object.assign(new Error('changed'), { code: 'CREDENTIALS_CHANGED' });
+        sentAs.push(who);
+        return { status: 'completed' };
+      }),
+    });
+    (agent as unknown as { client: unknown }).client = { credentialKey: () => who, managesTokens: () => true };
+    return { agent, sentAs, set: (k: string) => (who = k) };
+  }
+
+  /** Starts c1 from the live stream with a tool that returns when `finish()` is called. */
+  function startSlowTool(agent: Agent, from: 'stream' | 'none' = 'stream') {
+    let finish!: () => void;
+    const done = new Promise<void>((r) => { finish = r; });
+    const { tool, handler } = bookTable(vi.fn(async () => { await done; return { booked: true }; }));
+    const { store, controller } = setup(agent, [tool]);
+    store.getState().setDurableRuns(true);
+    if (from === 'stream') {
+      store.getState().processMessage(ev({
+        type: 'tool_calls', taskId: 'task-1',
+        data: { tool_calls: [{ tool_call_id: 'c1', tool_name: 'book_table', input: { party: 2 } }] },
+      }), true);
+    }
+    return { store, controller, finish, handler };
+  }
+
+  it('(K-start) X starts a tool, signs out before it returns, Y signs in: timer and resendUndelivered send nothing as Y, the call says not delivered', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, sentAs, set } = as('w1#sub:x');
+      const { store, finish } = startSlowTool(agent);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(agent.claimPendingCall).toHaveBeenCalled();
+      set('w1#'); // X signs out while the tool runs
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1); // NO_TOKEN: kept
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+      set('w1#sub:y');
+      await vi.advanceTimersByTimeAsync(15_000); // the timed resend, before any listener
+      await store.getState().resendUndelivered();
+      expect(sentAs).toEqual([]);
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'error', undelivered: undefined });
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(sentAs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-start-drop) the same, with useChat\'s drop on the change to Y: the call is dropped, nothing is sent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, sentAs, set } = as('w1#sub:x');
+      const { store, finish } = startSlowTool(agent);
+      await vi.advanceTimersByTimeAsync(0);
+      set('w1#');
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      set('w1#sub:y');
+      store.getState().dropResendsOfOthers('w1#sub:y');
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+      await vi.advanceTimersByTimeAsync(600_000);
+      await store.getState().resendUndelivered();
+      expect(sentAs).toEqual([]);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-embed) an embed cannot claim before its first token; it runs, and binds, once the token arrives: the answer goes through', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, sentAs, set } = as('w1#');
+      const { store, controller, finish, handler } = startSlowTool(agent, 'none');
+      await controller.recoverPendingCalls({ follow: false }); // no token yet: the claim sends nothing
+      expect(handler).not.toHaveBeenCalled();
+      set('w1#eu:alice'); // the embed's first token
+      store.getState().dropResendsOfOthers('w1#eu:alice');
+      await controller.recoverPendingCalls({ follow: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handler).toHaveBeenCalledTimes(1);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sentAs).toEqual(['w1#eu:alice']);
+      expect((agent.completeTool as ReturnType<typeof vi.fn>).mock.calls[0][1]).toEqual({ asIdentity: 'w1#eu:alice' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-recover) recovered signed out (the claim fails), then as X (it runs as X), then Y signs in: nothing is sent as Y', async () => {
+    vi.useFakeTimers();
+    try {
+      // The fresh review's probe at ee704b54.
+      const { agent, sentAs, set } = as('w1#');
+      const { store, controller, finish, handler } = startSlowTool(agent, 'none');
+      await controller.recoverPendingCalls({ follow: false });
+      expect(handler).not.toHaveBeenCalled();
+      set('w1#sub:x');
+      await controller.recoverPendingCalls({ follow: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handler).toHaveBeenCalledTimes(1);
+      set('w1#sub:y');
+      store.getState().dropResendsOfOthers('w1#sub:y');
+      finish();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await store.getState().resendUndelivered();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(sentAs).toEqual([]);
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-refresh) started signed out, a refresh names Z at the claim, Z signs out and W signs in: nothing is sent as W', async () => {
+    vi.useFakeTimers();
+    try {
+      // The security read's low path at ee704b54: the claim's refresh hands over Z's token.
+      let setWho!: (k: string) => void;
+      const { agent, sentAs, set } = as('w1#', { onClaim: () => setWho('w1#sub:z') });
+      setWho = set;
+      const { store, finish, handler } = startSlowTool(agent);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handler).toHaveBeenCalledTimes(1); // claimed and run as Z
+      set('w1#');
+      set('w1#sub:w');
+      finish();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await store.getState().resendUndelivered();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(sentAs).toEqual([]);
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-none) a client with no auth (it manages no tokens) sends as nobody, which never changes', async () => {
+    const agent = fakeServer().agentFor({ resubscribe: vi.fn(() => streamOf([])) });
+    (agent as unknown as { client: unknown }).client = { credentialKey: () => 'w1#', managesTokens: () => false };
+    const { store } = setup(agent, []);
+    store.getState().setDurableRuns(true);
+    store.getState().processMessage(history[1] as DistriChatMessage, false);
+    await store.getState().completeTool(call, answer);
+    expect((agent.completeTool as ReturnType<typeof vi.fn>).mock.calls[0][1]).toEqual({ asIdentity: 'w1#' });
+    expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+  });
+
+  it('(K-probe) an answer the chat never ran, first sent with nobody signed in, is not delivered and never sent as whoever signs in next', async () => {
+    vi.useFakeTimers();
+    try {
+      // The fresh review's probe: the owned fake, starting signed out, sent it as w1#sub:y.
+      const { agent, sentAs, signIn } = owned('sign-out');
+      signIn('w1#');
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      // No owner to send it as (a token-managing client): not delivered, not kept.
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'error', undelivered: undefined });
+      expect(agent.completeTool).not.toHaveBeenCalled();
+      signIn('w1#sub:y');
+      await vi.advanceTimersByTimeAsync(15_000);
+      await store.getState().resendUndelivered();
+      expect(sentAs).toEqual([]);
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('(B) a kept answer is resent on a timer when no stream reconnects, then follows', async () => {
     vi.useFakeTimers();
     try {

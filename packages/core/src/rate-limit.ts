@@ -114,10 +114,14 @@ export function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status !== 501);
 }
 
-/** Exponential backoff with full jitter: a random wait in [base·2^(n-1)/2, base·2^(n-1)], capped. */
+/**
+ * Exponential backoff with jitter: a random wait in [¾·c, c], c = base·2^(n-1) capped.
+ * The floor stays at ¾ so the default write retries (7 tries, 1 s base, 8 s cap)
+ * always outlast a 20 s API restart (at least 23 s in all), whatever the draw.
+ */
 export function backoffMs(retry: number, baseDelayMs: number, maxDelayMs: number, random: () => number = Math.random): number {
   const ceiling = Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, retry - 1));
-  return Math.round(ceiling / 2 + (random() * ceiling) / 2);
+  return Math.round((ceiling * 3) / 4 + (random() * ceiling) / 4);
 }
 
 export interface WriteRetryOptions {
@@ -165,7 +169,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  *   plus a little jitter (up to a quarter, at most 5 s), so tabs that hit it
  *   together do not come back together; a 429 that names no wait backs off
  *   like a 5xx (uncounted);
- * - a network error or a 5xx: exponential backoff with full jitter;
+ * - a network error or a 5xx: exponential backoff with jitter (see {@link backoffMs});
  * - a wait that would end past the bound is not waited: the last response is
  *   returned (the caller reads its status as before), or the last error thrown.
  *
