@@ -487,66 +487,51 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     forgetOwner(id);
   };
   /**
-   * Whom each answer belongs to: the client's `credentialKey()` when the chat
-   * STARTED the call (claimed or ran it), if it named someone. Every send
-   * passes it as `asIdentity`, so a kept answer goes only as that person and
-   * workspace, never as someone who signed in since.
+   * Whom each answer belongs to: the client's `credentialKey()` when its tool
+   * started RUNNING (after a successful claim, or just before running where
+   * there is no claim). Set again on every run; forgotten when a start is
+   * undone. Every send passes it as `asIdentity`, so an answer goes only as
+   * that person and workspace, never as someone who signed in since. No
+   * identity is ever adopted.
    */
   const answerAs = new Map<string, string>();
-  /**
-   * Calls started with nobody signed in (an embed before its first token): the
-   * key then (`ws#`). Only these adopt an identity: the first one that signs in
-   * in the same workspace.
-   */
-  const startedSignedOut = new Map<string, string>();
-  /** Answers the chat never started whose first send found nobody: never sent as whoever signs in next. */
-  const ownerless = new Set<string>();
   const NOT_DELIVERED_OTHER = 'Not delivered: someone else signed in before this answer could be sent';
-  const keyOf = (agent: unknown): string | undefined =>
-    (agent as { client?: { credentialKey?: () => string } } | undefined)?.client?.credentialKey?.();
+  type IdentityClient = { credentialKey?: () => string; managesTokens?: () => boolean };
+  const clientOf = (agent: unknown) => (agent as { client?: IdentityClient } | undefined)?.client;
   const namesSomeone = (key: string) => key.slice(key.indexOf('#') + 1) !== '';
-  const workspaceOf = (key: string) => key.slice(0, key.indexOf('#'));
+  /** A client that may get a token later (a missing `managesTokens` counts as one: the safe side). */
+  const mayChangeIdentity = (client: IdentityClient | undefined) => client?.managesTokens?.() ?? true;
   function forgetOwner(id: string) {
     answerAs.delete(id);
-    startedSignedOut.delete(id);
-    ownerless.delete(id);
   }
-  /** Takes whom a call belongs to when the chat starts it (once). */
+  /** Binds a call's answer to whom the client sends as now: called as its tool starts running. */
   const recordOwner = (agent: unknown, id: string) => {
-    if (answerAs.has(id) || startedSignedOut.has(id)) return;
-    const key = keyOf(agent);
-    if (key === undefined) return; // a client that announces no identity: nothing to bind
-    ownerless.delete(id);
-    if (namesSomeone(key)) answerAs.set(id, key);
-    else startedSignedOut.set(id, key);
+    const key = clientOf(agent)?.credentialKey?.();
+    if (key === undefined) answerAs.delete(id); // a client that announces no identity: nothing to bind
+    else answerAs.set(id, key);
   };
   /**
-   * Whom to send an answer as now: `{asIdentity}` (its owner), `{}` (no one to
-   * bind yet, sent as is: no token keeps it), or `null`: it belongs to someone
-   * else than who is signed in, and is not sent.
+   * Whom to send an answer as now: `{asIdentity}` (its owner), `{}` (a client
+   * with no notion of identity), or `null`: it has no one it may be sent as.
+   *
+   * - Owner names someone: sent only as them.
+   * - Owner is nobody (`ws#`): a client with no tokens to manage (no auth) sends
+   *   as nobody, which never changes; a token-managing client could not have
+   *   claimed it signed out, so it is not sent.
+   * - No owner (a direct `completeTool` this chat never ran): bound at this
+   *   first send if it names someone, under the same rules otherwise.
    */
   const ownerForSend = (agent: unknown, id: string): { asIdentity?: string } | null => {
-    const owner = answerAs.get(id);
-    if (owner) return { asIdentity: owner };
-    const key = keyOf(agent);
-    if (key === undefined) return {};
-    const started = startedSignedOut.get(id);
-    if (started !== undefined) {
-      if (!namesSomeone(key)) return {};
-      if (workspaceOf(key) !== workspaceOf(started)) return null;
-      // Started with nobody signed in: the first person to sign in adopts it, once.
-      startedSignedOut.delete(id);
+    const client = clientOf(agent);
+    let owner = answerAs.get(id);
+    if (owner === undefined) {
+      const key = client?.credentialKey?.();
+      if (key === undefined) return {};
       answerAs.set(id, key);
-      return { asIdentity: key };
+      owner = key;
     }
-    if (ownerless.has(id)) return namesSomeone(key) ? null : {};
-    // Not started by this chat (a direct completeTool): bound at its first send.
-    if (namesSomeone(key)) {
-      answerAs.set(id, key);
-      return { asIdentity: key };
-    }
-    ownerless.add(id);
-    return {};
+    if (namesSomeone(owner)) return { asIdentity: owner };
+    return mayChangeIdentity(client) ? null : { asIdentity: owner };
   };
 
   // Durable runs: tool calls this store has started (claimed and run). A
@@ -573,7 +558,6 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       return;
     }
     startedToolCallIds.add(id);
-    recordOwner(agent, id);
     if (durable) startedInThisPage.add(id);
     if (durable && agent) {
       const signal = claimsAbort.signal;
@@ -583,6 +567,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         if (!claim.claimed) {
           // Another window runs it. Forget it here so a later sync can take
           // over if that window goes away (its claim lease runs out).
+          forgetOwner(id);
           startedToolCallIds.delete(id);
           startedInThisPage.delete(id);
           get().updateToolCallStatus(id, { status: 'running', remoteStatus: 'running_elsewhere' });
@@ -592,6 +577,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       } catch (err) {
         // The chat unmounted or cleared while the claim was retrying: nothing more here.
         if (signal.aborted) {
+          forgetOwner(id);
           startedToolCallIds.delete(id);
           startedInThisPage.delete(id);
           return;
@@ -599,6 +585,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // A server with durable runs but no claim route (404) cannot
         // arbitrate; run it. Anything else: do not risk a double run.
         if (!(err instanceof ApiError && err.statusCode === 404)) {
+          forgetOwner(id);
           startedToolCallIds.delete(id);
           startedInThisPage.delete(id);
           get().updateToolCallStatus(id, {
@@ -1484,7 +1471,6 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         void claimAndRun(get, toolCall, externalTool);
       } else {
         startedToolCallIds.add(toolCall.tool_call_id);
-        recordOwner(get().agent, toolCall.tool_call_id);
         get().executeTool(toolCall, externalTool);
       }
     } else if (debug) {
@@ -1515,17 +1501,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   dropResendsOfOthers: (identity: string) => {
     for (const call of [...get().toolCalls.values()]) {
       const id = call.tool_call_id;
-      if (!call.undelivered) continue;
       const owner = answerAs.get(id);
-      const started = startedSignedOut.get(id);
-      const others = owner !== undefined
-        ? compareCredentialKeys(owner, identity) === 'different'
-        : started !== undefined
-          // Started with nobody signed in: the first to sign in, in its workspace, takes it.
-          ? workspaceOf(started) !== workspaceOf(identity)
-          // No owner (never started here, first sent with nobody): never given to whoever signs in.
-          : ownerless.has(id) && namesSomeone(identity);
-      if (!others) continue;
+      if (!call.undelivered || owner === undefined) continue;
+      if (compareCredentialKeys(owner, identity) !== 'different') continue;
       stopResend(id);
       get().updateToolCallStatus(id, { status: 'error', undelivered: undefined, error: NOT_DELIVERED_OTHER });
     }
@@ -1649,7 +1627,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       //    by `isStreaming`.
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
-        // Whom this answer belongs to: taken when the call started, kept for every resend.
+        // Whom this answer belongs to: taken when its tool started running, kept for every resend.
         const as = ownerForSend(agent, toolCall.tool_call_id);
         if (as === null) throw Object.assign(new Error(NOT_DELIVERED_OTHER), { code: 'CREDENTIALS_CHANGED' });
         await (as.asIdentity ? agent.completeTool(result, { asIdentity: as.asIdentity }) : agent.completeTool(result));
@@ -1777,7 +1755,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
 
   executeTool: (toolCall: ToolCall, distriTool: DistriAnyTool) => {
-    // Any path that runs a tool takes its owner, if the claim did not already.
+    // The tool starts running here (after its claim, where there is one): its
+    // answer belongs to whom the client sends as now.
     recordOwner(get().agent, toolCall.tool_call_id);
     const completeToolFn = (result: ToolResult) => {
       try {
@@ -2070,8 +2049,6 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   clearAllStates: () => {
     for (const id of [...resends.keys()]) stopResend(id);
     answerAs.clear();
-    startedSignedOut.clear();
-    ownerless.clear();
     get().abortPendingClaims();
     set({
       contextBudgets: new Map(),
