@@ -253,4 +253,97 @@ describe('useBackgroundTasks', () => {
     await waitFor(() => expect(result.current.tasks).toHaveLength(1))
     expect(client.listTasks).toHaveBeenCalledTimes(1)
   })
+
+  describe('two tabs of one person on one thread (T8378)', () => {
+    /** Web Locks and BroadcastChannel in memory: one holder per name; posts reach the other channels. */
+    function crossTabEnv() {
+      let holder: string | null = null
+      const waiting: Array<{ name: string; grant: () => void }> = []
+      const locks = {
+        request(name: string, options: { signal?: AbortSignal }, cb: (l: unknown) => Promise<unknown>) {
+          return new Promise((resolve, reject) => {
+            const grant = () => {
+              holder = name
+              void Promise.resolve(cb({})).then((v) => {
+                holder = null
+                resolve(v)
+                waiting.shift()?.grant()
+              })
+            }
+            if (holder === null) grant()
+            else {
+              const entry = { name, grant }
+              waiting.push(entry)
+              options.signal?.addEventListener('abort', () => {
+                const i = waiting.indexOf(entry)
+                if (i >= 0) {
+                  waiting.splice(i, 1)
+                  reject(new Error('aborted'))
+                }
+              })
+            }
+          })
+        },
+      }
+      const peers = new Set<{ l: Set<(e: { data: unknown }) => void> }>()
+      const channel = () => {
+        const self = { l: new Set<(e: { data: unknown }) => void>() }
+        peers.add(self)
+        return {
+          postMessage: (data: unknown) => {
+            for (const p of peers) if (p !== self) p.l.forEach((f) => queueMicrotask(() => f({ data: structuredClone(data) })))
+          },
+          addEventListener: (_: 'message', f: (e: { data: unknown }) => void) => self.l.add(f),
+          removeEventListener: (_: 'message', f: (e: { data: unknown }) => void) => self.l.delete(f),
+          close: () => peers.delete(self),
+        }
+      }
+      return { locks, channel, visibility: null }
+    }
+
+    it('one tab polls for both; the other tab shows the same tasks without a request of its own', async () => {
+      const env = crossTabEnv()
+      const storeA = createChatStore()
+      const storeB = createChatStore()
+      const clientA = makeClient([summary({ id: ROOT, status: 'running' })])
+      const clientB = makeClient([summary({ id: ROOT, status: 'running' })])
+      const a = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeA, clientA) })
+      await waitFor(() => expect(a.result.current.tasks).toHaveLength(1))
+      const b = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: env }), { wrapper: makeWrapper(storeB, clientB) })
+      await waitFor(() => expect(b.result.current.tasks).toHaveLength(1))
+      expect(clientA.listTasks).toHaveBeenCalledTimes(1)
+      expect(clientB.listTasks).not.toHaveBeenCalled()
+      expect(storeB.getState().tasks.get(ROOT)?.status).toBe('running')
+      // Tab A closes: tab B takes over the polling.
+      a.unmount()
+      await waitFor(() => expect(clientB.listTasks).toHaveBeenCalledTimes(1))
+      b.unmount()
+    })
+
+    it('a 429 holds the next poll back for its retry_after instead of polling every pollMs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      try {
+        const store = createChatStore()
+        const client = makeClient([summary({ status: 'running' })])
+        client.listTasks
+          .mockRejectedValueOnce(Object.assign(new Error('limited'), { statusCode: 429, details: { retry_after: 30 } }))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        renderHook(() => useBackgroundTasks('thread-1', { pollMs: 4000, pollEnv: { locks: null, visibility: null } }), {
+          wrapper: makeWrapper(store, client),
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(29_000)
+        })
+        expect(client.listTasks).toHaveBeenCalledTimes(1)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1_000)
+        })
+        expect(client.listTasks).toHaveBeenCalledTimes(2)
+        warn.mockRestore()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })
+

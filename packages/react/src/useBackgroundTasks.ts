@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TaskSummary, TaskSummaryStatus } from '@distri/core';
+import { SharedPoller, backgroundCredentialKey, rateLimitedForMs, type SharedPollerEnv, type TaskSummary, type TaskSummaryStatus } from '@distri/core';
 import { useDistri } from './DistriProvider';
 import { useChatStoreApi, type ChatStore, type TaskState } from './stores/chatStateStore';
 
@@ -118,6 +118,12 @@ export interface UseBackgroundTasksOptions {
    * until this is provided.
    */
   agentId?: string;
+  /**
+   * Where the poll is shared from (tests). Default: one tab of this person
+   * polls a thread (a Web Lock) and the others get its answers (a
+   * `BroadcastChannel`); without those APIs each tab polls, never while hidden.
+   */
+  pollEnv?: SharedPollerEnv;
 }
 
 export interface UseBackgroundTasksResult {
@@ -143,7 +149,13 @@ export interface UseBackgroundTasksResult {
  *    (`pending` / `running` / `input_required`);
  *  - STOPS entirely once every listed task is terminal — call `refresh()`
  *    (or change `threadId` / `enabled`) to re-arm;
- *  - a failed poll logs a warning and keeps polling (transient errors).
+ *  - a failed poll logs a warning and keeps polling (transient errors); a
+ *    429 waits its `Retry-After` first, and no poll goes while the client is
+ *    rate limited (the server counts all of a person's tabs together);
+ *  - one tab polls for all: the tabs of one person on one thread share a
+ *    {@link SharedPoller} (a Web Lock picks the tab, a `BroadcastChannel`
+ *    carries its answers). Without those APIs every tab polls, and a hidden
+ *    tab does not.
  *
  * Must be mounted inside a `ChatStoreContext` subtree (i.e. under `<Chat>` /
  * `useChat`, or an explicit `ChatStoreContext.Provider`) and a
@@ -162,56 +174,57 @@ export function useBackgroundTasks(
   // a stopped loop. Null when no loop is mounted (disabled / no thread).
   const tickRef = useRef<(() => Promise<void>) | null>(null);
 
-  /** One fetch+merge pass. Returns true when any listed task is non-terminal. */
-  const fetchAndMerge = useCallback(async (): Promise<boolean> => {
-    if (!client || !threadId) return false;
-    const summaries = await client.listTasks({ threadId, parentTaskId });
-    mergeTaskSummaries(store, summaries);
-    const state = store.getState();
-    setTasks(
-      summaries
-        .map((s) => state.tasks.get(s.id))
-        .filter((t): t is TaskState => Boolean(t)),
-    );
-    return summaries.some((s) => !TERMINAL_STATUSES.has(s.status));
-  }, [client, threadId, parentTaskId, store]);
+  /** Merge one answer (this tab's poll, or another tab's) into the store. */
+  const merge = useCallback(
+    (summaries: TaskSummary[]) => {
+      mergeTaskSummaries(store, summaries);
+      const state = store.getState();
+      setTasks(
+        summaries
+          .map((s) => state.tasks.get(s.id))
+          .filter((t): t is TaskState => Boolean(t)),
+      );
+    },
+    [store],
+  );
 
+  /** One fetch+merge pass (no loop mounted). */
+  const fetchAndMerge = useCallback(async (): Promise<void> => {
+    if (!client || !threadId) return;
+    merge(await client.listTasks({ threadId, parentTaskId }));
+  }, [client, threadId, parentTaskId, merge]);
+
+  // Read once per poller: an inline object must not restart polling on every render.
+  const pollEnvRef = useRef(opts.pollEnv);
+  pollEnvRef.current = opts.pollEnv;
   useEffect(() => {
     if (!enabled || !client || !threadId) return;
-
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const tick = async (): Promise<void> => {
-      let active = true;
-      try {
-        active = await fetchAndMerge();
-      } catch (err) {
-        console.warn('[useBackgroundTasks] poll failed:', err);
-        active = true; // transient error — keep polling
-      }
-      if (disposed) return;
-      if (active) {
-        timer = setTimeout(tick, pollMs);
-      }
-      // else: everything terminal — polling stops until refresh()/deps change.
-    };
-
-    tickRef.current = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      return tick();
-    };
-    void tick();
+    const c = client as typeof client & { baseUrl?: string; workspaceId?: string };
+    let who = '';
+    try {
+      who = backgroundCredentialKey(c);
+    } catch {
+      who = '';
+    }
+    const poller = new SharedPoller<TaskSummary[]>({
+      key: `background-tasks|${c.baseUrl ?? ''}|${who}|${threadId}|${parentTaskId ?? ''}`,
+      intervalMs: pollMs,
+      fetch: () => client.listTasks({ threadId, parentTaskId }),
+      onData: merge,
+      onError: (err) => console.warn('[useBackgroundTasks] poll failed:', err),
+      // Everything terminal: polling stops until refresh()/deps change.
+      keepPolling: (summaries) => summaries.some((s) => !TERMINAL_STATUSES.has(s.status)),
+      rateLimitedForMs: () => rateLimitedForMs(client),
+      env: pollEnvRef.current,
+    });
+    tickRef.current = () => poller.refresh();
+    poller.start();
 
     return () => {
-      disposed = true;
       tickRef.current = null;
-      if (timer) clearTimeout(timer);
+      poller.stop();
     };
-  }, [enabled, client, threadId, pollMs, fetchAndMerge]);
+  }, [enabled, client, threadId, parentTaskId, pollMs, merge]);
 
   const refresh = useCallback(async () => {
     if (tickRef.current) {
