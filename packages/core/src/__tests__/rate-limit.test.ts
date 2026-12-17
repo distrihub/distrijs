@@ -67,7 +67,7 @@ describe('sendWithRetry', () => {
   it('a 429 naming no wait backs off with jitter', async () => {
     const send = vi.fn().mockResolvedValueOnce(limited(0, { header: false, body: false })).mockResolvedValueOnce(ok())
     const out = sendWithRetry(send, { random: () => 0, baseDelayMs: 1000 })
-    await vi.advanceTimersByTimeAsync(499)
+    await vi.advanceTimersByTimeAsync(749)
     expect(send).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect((await out).status).toBe(200)
@@ -283,6 +283,18 @@ describe('a write waiting to be sent again never goes out under another identity
     expect(c.rateLimitedForMs()).toBe(0)
   })
 
+  it("complete-tool with asIdentity: a kept answer of X is not sent while Y is signed in; X's own goes", async () => {
+    const fetchImpl = vi.fn(async () => ok({ status: 'completed' }))
+    const c = client(fetchImpl)
+    const x = c.credentialKey()
+    c.setTokens({ accessToken: jwt('person-y') })
+    await expect(c.completeTool('agent', result, { asIdentity: x })).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    c.setTokens({ accessToken: jwt('person-x') })
+    await expect(c.completeTool('agent', result, { asIdentity: x })).resolves.toEqual({ status: 'completed' })
+    expect(authOf(fetchImpl.mock.calls[0])).toBe(`Bearer ${jwt('person-x')}`)
+  })
+
   it('complete-tool takes an abort signal: no further try once aborted', async () => {
     const fetchImpl = vi.fn(async () => limited(30))
     const c = client(fetchImpl)
@@ -429,5 +441,19 @@ describe('RateLimitGate', () => {
     expect(b.remainingMs()).toBeGreaterThan(59_000)
     a.close()
     b.close()
+  })
+})
+
+describe('backoffMs', () => {
+  it('never draws below ¾ of the step, so the default write retries outlast a 20 s restart', async () => {
+    const { backoffMs } = await import('../rate-limit')
+    const low = () => 0
+    const high = () => 1
+    expect(backoffMs(1, 1000, 8000, low)).toBe(750)
+    expect(backoffMs(1, 1000, 8000, high)).toBe(1000)
+    expect(backoffMs(5, 1000, 8000, low)).toBe(6000)
+    let least = 0
+    for (let n = 1; n <= 6; n++) least += backoffMs(n, 1000, 8000, low)
+    expect(least).toBeGreaterThan(20_000)
   })
 })
