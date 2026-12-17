@@ -28,6 +28,18 @@ import type { DistriClient } from './distri-client';
 import { ToolCallClosedError, type QuestionAnswer, type TaskEvent } from './durable-runs';
 import { ApiError, type ToolWaitsOnPerson } from './types';
 import { uuid } from './uuid';
+import {
+  DEFAULT_RETRY_AFTER_MS,
+  WRITE_RETRY_TOTAL_MS,
+  backoffMs,
+  jitterAfter,
+  rateLimitedForMs,
+  retryAfterMs,
+  retryAfterOfError,
+  sendWithRetry,
+  sleep,
+  type WriteRetryOptions,
+} from './rate-limit';
 
 /** A claim's lease: 2 minutes (design #384, A4). */
 export const BACKGROUND_CLAIM_LEASE_SECS = 120;
@@ -256,7 +268,14 @@ async function readJson(response: Response): Promise<Wire | undefined> {
   }
 }
 
-function leaseOutcome(status: number, payload: Wire | undefined, what: string, id: string, instanceId: string): LeaseOutcome {
+function leaseOutcome(
+  status: number,
+  payload: Wire | undefined,
+  what: string,
+  id: string,
+  instanceId: string,
+  headers?: Pick<Headers, 'get'>,
+): LeaseOutcome {
   if (status === 404) return { held: false, reason: 'not_found' };
   if (status === 409) {
     const c = conflictOf(payload, instanceId);
@@ -265,7 +284,14 @@ function leaseOutcome(status: number, payload: Wire | undefined, what: string, i
     return { held: false, reason: 'closed', ...(c.status ? { status: c.status } : {}) };
   }
   if (status >= 200 && status < 300) return { held: true, ...(str(payload?.until) ? { until: str(payload?.until) } : {}) };
-  throw new ApiError(`Failed to ${what} pending call ${id}: ${status}`, status, payload);
+  throw apiError(`Failed to ${what} pending call ${id}: ${status}`, status, payload, headers);
+}
+
+/** An ApiError; a 429's carries the wait the server asked for (`retryAfterMs`). */
+function apiError(message: string, status: number, payload: Wire | undefined, headers?: Pick<Headers, 'get'>): ApiError {
+  const error = new ApiError(message, status, payload);
+  if (status === 429) (error as ApiError & { retryAfterMs?: number }).retryAfterMs = retryAfterMs(headers, payload) ?? DEFAULT_RETRY_AFTER_MS;
+  return error;
 }
 
 /**
@@ -289,7 +315,7 @@ export async function listBackgroundCalls(
     if (before) sp.set('before', before);
     const response = await client.fetch(`/pending-calls?${sp.toString()}`, options.headers ? { headers: options.headers } : undefined);
     if (!response.ok) {
-      throw new ApiError(`Failed to list background calls: ${response.status}`, response.status, await readJson(response));
+      throw apiError(`Failed to list background calls: ${response.status}`, response.status, await readJson(response), response.headers);
     }
     const text = await response.text();
     let payload: unknown;
@@ -310,6 +336,14 @@ export async function listBackgroundCalls(
   return { calls, complete: false };
 }
 
+/**
+ * How a claim, a renewal or a release is sent again on a 429 (after its
+ * `Retry-After`), the network failing or a 5xx: {@link WriteRetryOptions}, for
+ * at most 5 minutes by default (a renewal: until its lease would end), or
+ * `false` for one try.
+ */
+export type LeaseRetry = WriteRetryOptions | false;
+
 function lease(
   client: Pick<DistriClient, 'fetch'>,
   op: 'claim' | 'renew' | 'release',
@@ -317,13 +351,16 @@ function lease(
   body: Wire,
   init: RequestInit = {},
   headers?: RequestHeaders,
+  retry: LeaseRetry = {},
 ): Promise<Response> {
-  return client.fetch(`/pending-calls/${encodeURIComponent(id)}/${op}`, {
-    ...init,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-  });
+  const send = () =>
+    client.fetch(`/pending-calls/${encodeURIComponent(id)}/${op}`, {
+      ...init,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  return retry === false ? send() : sendWithRetry(send, retry);
 }
 
 /** `POST /v1/pending-calls/{id}/claim {instance_id, lease_secs}`. */
@@ -333,36 +370,51 @@ export async function claimBackgroundCall(
   instanceId: string,
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
   headers?: RequestHeaders,
+  retry?: LeaseRetry,
 ): Promise<LeaseOutcome> {
-  const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers);
-  return leaseOutcome(response.status, await readJson(response), 'claim', id, instanceId);
+  const response = await lease(client, 'claim', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers, retry);
+  return leaseOutcome(response.status, await readJson(response), 'claim', id, instanceId, response.headers);
 }
 
-/** `POST /v1/pending-calls/{id}/renew {instance_id, lease_secs}`: the holder only. */
+/**
+ * `POST /v1/pending-calls/{id}/renew {instance_id, lease_secs}`: the holder only.
+ * Give `retry.deadline` the end of the lease it renews: a renewal is worth
+ * nothing once the lease is over (the runner claims the call again instead).
+ */
 export async function renewBackgroundCall(
   client: Pick<DistriClient, 'fetch'>,
   id: string,
   instanceId: string,
   leaseSecs = BACKGROUND_CLAIM_LEASE_SECS,
   headers?: RequestHeaders,
+  retry?: LeaseRetry,
 ): Promise<LeaseOutcome> {
-  const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers);
-  return leaseOutcome(response.status, await readJson(response), 'renew', id, instanceId);
+  const response = await lease(client, 'renew', id, { instance_id: instanceId, lease_secs: leaseSecs }, {}, headers, retry);
+  return leaseOutcome(response.status, await readJson(response), 'renew', id, instanceId, response.headers);
 }
 
 /**
  * `POST /v1/pending-calls/{id}/release {instance_id}`: give a held call back.
  * True when this instance held it. `keepalive` lets it finish as the page
- * unloads (best effort). Never throws.
+ * unloads (best effort, one try). Otherwise sent again on a 429, the network
+ * failing or a 5xx (`retry`). Never throws.
  */
 export async function releaseBackgroundCall(
   client: Pick<DistriClient, 'fetch'>,
   id: string,
   instanceId: string,
-  options: { keepalive?: boolean; headers?: RequestHeaders } = {},
+  options: { keepalive?: boolean; headers?: RequestHeaders; retry?: LeaseRetry } = {},
 ): Promise<boolean> {
   try {
-    const response = await lease(client, 'release', id, { instance_id: instanceId }, options.keepalive ? { keepalive: true } : {}, options.headers);
+    const response = await lease(
+      client,
+      'release',
+      id,
+      { instance_id: instanceId },
+      options.keepalive ? { keepalive: true } : {},
+      options.headers,
+      options.keepalive ? false : options.retry,
+    );
     if (!response.ok) return false;
     return (await readJson(response))?.released === true;
   } catch {
@@ -382,25 +434,19 @@ export async function releaseBackgroundCall(
  */
 export type BackgroundCompleteOutcome = 'completed' | 'duplicate' | 'closed' | 'lost' | 'held_elsewhere' | 'mine';
 
-/** Waits `ms`, or less when `signal` aborts first. */
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const t = setTimeout(done, ms);
-    function done() {
-      clearTimeout(t);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    }
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
+const wait = sleep;
 
-/** Retries of `complete` after a network error or a 5xx (the result is the one write a client must not lose). */
+/**
+ * Retries of `complete` (the result is the one write a client must not lose):
+ * after a network error or a 5xx, `attempts` tries; after a 429, its
+ * `Retry-After` (plus jitter), uncounted. All within `totalMs`.
+ */
 export interface BackgroundCompleteRetry {
-  /** Attempts in total (default 4: waits of 1, 2 and 4 s). */
+  /** Attempts in total after network errors and 5xx (default 4: waits of 1, 2 and 4 s). */
   attempts?: number;
   baseDelayMs?: number;
+  /** The longest the tries go on, 429s included (ms, default 300 000: 5 minutes). */
+  totalMs?: number;
 }
 
 /**
@@ -433,6 +479,8 @@ export async function completeBackgroundCall(
   const signal = options.signal;
   const attempts = options.keepalive ? 1 : Math.max(1, options.retry?.attempts ?? 4);
   const baseDelayMs = options.retry?.baseDelayMs ?? 1000;
+  const bound = Date.now() + (options.retry?.totalMs ?? WRITE_RETRY_TOTAL_MS);
+  let rateLimited = 0;
   const body = JSON.stringify({ result: result === undefined ? null : result, ...(options.instanceId ? { instance_id: options.instanceId } : {}) });
   let lastError: unknown;
   let authRetried = false;
@@ -449,7 +497,7 @@ export async function completeBackgroundCall(
     } catch (e) {
       lastError = e;
       if (attempt < attempts) {
-        await wait(baseDelayMs * 2 ** (attempt - 1), signal);
+        await wait(backoffMs(attempt, baseDelayMs * 2, Number.POSITIVE_INFINITY), signal);
         continue;
       }
       throw e;
@@ -471,7 +519,7 @@ export async function completeBackgroundCall(
     } catch (e) {
       lastError = e;
       if (attempt < attempts) {
-        await wait(baseDelayMs * 2 ** (attempt - 1), signal);
+        await wait(backoffMs(attempt, baseDelayMs * 2, Number.POSITIVE_INFINITY), signal);
         continue;
       }
       throw e;
@@ -488,6 +536,18 @@ export async function completeBackgroundCall(
       continue;
     }
     if (response.status === 404) return 'lost';
+    if (response.status === 429) {
+      // Rate limited (every tab of this person shares the bucket): wait what the
+      // server asks, plus jitter, uncounted, as long as the bound allows.
+      const asked = retryAfterMs(response.headers, payload);
+      rateLimited += 1;
+      const delay = asked !== undefined ? jitterAfter(asked) : backoffMs(rateLimited, baseDelayMs, 30_000);
+      lastError = apiError(`Failed to complete pending call ${id}: 429`, 429, payload, response.headers);
+      if (options.keepalive || Date.now() + delay > bound) throw lastError;
+      await wait(delay, signal);
+      attempt--;
+      continue;
+    }
     if (response.status === 409) {
       const c = conflictOf(payload, options.instanceId);
       if (c.held) return c.mine ? 'mine' : 'held_elsewhere';
@@ -497,8 +557,8 @@ export async function completeBackgroundCall(
       return 'closed';
     }
     lastError = new ApiError(`Failed to complete pending call ${id}: ${response.status}`, response.status, payload);
-    if (response.status >= 500 && attempt < attempts) {
-      await wait(baseDelayMs * 2 ** (attempt - 1), signal);
+    if (response.status >= 500 && attempt < attempts && Date.now() + baseDelayMs * 2 ** (attempt - 1) <= bound) {
+      await wait(backoffMs(attempt, baseDelayMs * 2, Number.POSITIVE_INFINITY), signal);
       continue;
     }
     throw lastError;
@@ -604,6 +664,12 @@ export interface BackgroundCallRunnerOptions {
   resendEveryMs?: number;
   /** A list, claim or completion failed (never a lost claim, which is quiet). */
   onError?: (error: unknown, call?: BackgroundCall) => void;
+  /**
+   * How claims, renewals and releases are sent again on a 429, the network
+   * failing or a 5xx (default: for up to 5 minutes; a renewal only until its
+   * lease would end). `false`: one try each.
+   */
+  leaseRetry?: LeaseRetry;
 }
 
 interface Held {
@@ -620,6 +686,12 @@ interface Held {
   needsReclaim?: boolean;
   /** Re-claims since the lease was last confirmed; bounded (resendRounds). */
   reclaimTries: number;
+  /** When the lease last confirmed ends (epoch ms): a renewal never retries past it. */
+  leaseUntil: number;
+  /** A renewal is on its way (with its retries): the next tick does not stack another. */
+  renewing?: boolean;
+  /** The last renewal failed after its retries. */
+  renewFailed?: boolean;
   /** The result to send once the call is claimed again, and its round. */
   pendingResend?: { result: unknown; round: number };
   lost: boolean;
@@ -637,9 +709,29 @@ export class TokenRefusedError extends Error {
   }
 }
 
-/** A network error or a 5xx: the same result may go through later. */
+/** A network error, a 429 or a 5xx: the same result may go through later. */
 function isTransient(e: unknown): boolean {
-  return !(e instanceof ApiError) || e.statusCode >= 500;
+  return !(e instanceof ApiError) || e.statusCode >= 500 || e.statusCode === 429;
+}
+
+/** When a lease ends: the server's `until`, else `leaseSecs` from now. */
+function leaseEnd(until: string | undefined, leaseSecs: number): number {
+  const at = until ? Date.parse(until) : NaN;
+  return Number.isFinite(at) ? at : Date.now() + leaseSecs * 1000;
+}
+
+/** A renewal stops retrying this long before its lease ends, so it never outlives it. */
+const RENEW_MARGIN_MS = 2_000;
+
+/** Aborts when either does. */
+function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if (a.aborted) return a;
+  if (b.aborted) return b;
+  const c = new AbortController();
+  const stop = () => c.abort();
+  a.addEventListener('abort', stop, { once: true });
+  b.addEventListener('abort', stop, { once: true });
+  return c.signal;
 }
 
 /** At most this many call ids are remembered as done; then the oldest go. */
@@ -676,6 +768,12 @@ export class BackgroundCallRunner {
   private completeRetry?: BackgroundCompleteRetry;
   private resendRounds: number;
   private resendEveryMs: number;
+  private leaseRetry: LeaseRetry;
+  /** Aborted on stop: claims retrying then send nothing more. */
+  private life = new AbortController();
+  /** No list before this (epoch ms): a 429 asked to wait. */
+  private listPausedUntil = 0;
+  private listRetryTimer?: ReturnType<typeof setTimeout>;
   /** The page is going away (pagehide): take nothing new until it shows again. */
   private unloading = false;
   /** The client's workspace and person when serving started (see {@link backgroundCredentialKey}). */
@@ -718,6 +816,7 @@ export class BackgroundCallRunner {
     this.completeRetry = options.completeRetry;
     this.resendRounds = Math.max(1, options.resendRounds ?? 5);
     this.resendEveryMs = options.resendEveryMs ?? 30_000;
+    this.leaseRetry = options.leaseRetry ?? {};
     this.setTools(options.tools);
   }
 
@@ -743,6 +842,7 @@ export class BackgroundCallRunner {
     if (this.started) return;
     this.started = true;
     this.halted = false;
+    this.life = new AbortController();
     this.credentialKey = backgroundCredentialKey(this.client);
     // Started while a refresh had cleared the token: the first token seen is the person's.
     this.keyPending = this.credentialKey.endsWith('#');
@@ -765,10 +865,13 @@ export class BackgroundCallRunner {
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
+    this.life.abort();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = undefined;
+    if (this.listRetryTimer) clearTimeout(this.listRetryTimer);
+    this.listRetryTimer = undefined;
     if (this.ownStream) {
       this.ownStream.abort.abort();
       if (this.ownStream.retry) clearTimeout(this.ownStream.retry);
@@ -787,7 +890,7 @@ export class BackgroundCallRunner {
     if (!mayRelease || held.length === 0) return;
     const auth = await this.authorize().catch(() => null);
     if (!auth) return;
-    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { headers: auth })));
+    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { headers: auth, retry: this.leaseRetry })));
   }
 
   /** The client still sends as the person and workspace serving started with. */
@@ -906,7 +1009,7 @@ export class BackgroundCallRunner {
     }
     void this.authorize()
       .catch(() => null)
-      .then((auth) => auth && releaseBackgroundCall(this.client, callId, this.instanceId, { headers: auth }));
+      .then((auth) => auth && releaseBackgroundCall(this.client, callId, this.instanceId, { headers: auth, retry: this.leaseRetry }));
   }
 
   /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
@@ -948,6 +1051,18 @@ export class BackgroundCallRunner {
   /** Re-reads the open calls; at most one list runs at a time. */
   refresh(): Promise<void> {
     if (!this.started) return Promise.resolve();
+    // Rate limited (a 429 here, or anywhere on this client or its other tabs):
+    // one list when the wait is over, never a stack of them.
+    const limited = Math.max(this.listPausedUntil - Date.now(), rateLimitedForMs(this.client));
+    if (limited > 0) {
+      if (!this.listRetryTimer) {
+        this.listRetryTimer = setTimeout(() => {
+          this.listRetryTimer = undefined;
+          void this.refresh();
+        }, limited);
+      }
+      return Promise.resolve();
+    }
     if (this.listing) {
       this.listAgain = true;
       return this.listing;
@@ -976,6 +1091,8 @@ export class BackgroundCallRunner {
       if (!listed) return;
       result = listed;
     } catch (e) {
+      const asked = retryAfterOfError(e);
+      if (asked !== undefined) this.listPausedUntil = Date.now() + asked;
       this.onError?.(e);
       return;
     }
@@ -1060,7 +1177,9 @@ export class BackgroundCallRunner {
     this.claiming.add(call.callId);
     let outcome: LeaseOutcome;
     try {
-      const claimed = await this.withAuth((auth) => claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs, auth));
+      const claimed = await this.withAuth((auth) =>
+        claimBackgroundCall(this.client, call.callId, this.instanceId, this.leaseSecs, auth, this.claimRetry()),
+      );
       if (!claimed) return;
       outcome = claimed;
     } catch (e) {
@@ -1080,7 +1199,13 @@ export class BackgroundCallRunner {
       this.release(call.callId, this.unloading);
       return;
     }
-    const h: Held = { call, abort: new AbortController(), lost: false, reclaimTries: 0 };
+    const h: Held = {
+      call,
+      abort: new AbortController(),
+      lost: false,
+      reclaimTries: 0,
+      leaseUntil: leaseEnd(outcome.held ? outcome.until : undefined, this.leaseSecs),
+    };
     this.held.set(call.callId, h);
     h.renewTimer = setInterval(() => void this.renew(h), this.renewEveryMs);
     this.emit();
@@ -1191,7 +1316,9 @@ export class BackgroundCallRunner {
     if (!this.guard()) return false;
     let outcome: LeaseOutcome;
     try {
-      const claimed = await this.withAuth((auth) => claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth));
+      const claimed = await this.withAuth((auth) =>
+        claimBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth, this.claimRetry(h.abort.signal)),
+      );
       if (!claimed) return false;
       outcome = claimed;
     } catch (e) {
@@ -1208,6 +1335,8 @@ export class BackgroundCallRunner {
     if (h.lost || this.held.get(h.call.callId) !== h) return false;
     if (outcome.held || outcome.reason === 'mine') {
       h.needsReclaim = false;
+      h.renewFailed = false;
+      if (outcome.held) h.leaseUntil = leaseEnd(outcome.until, this.leaseSecs);
       return true;
     }
     if (outcome.reason !== 'held_elsewhere') this.markDone(h.call.callId);
@@ -1215,8 +1344,33 @@ export class BackgroundCallRunner {
     return false;
   }
 
+  /** A claim's retries: the runner's, stopped when the runner stops (or `signal`: the call is dropped). */
+  private claimRetry(signal?: AbortSignal): LeaseRetry {
+    if (this.leaseRetry === false) return false;
+    return { ...this.leaseRetry, signal: signal ? anySignal(this.life.signal, signal) : this.life.signal };
+  }
+
+  /**
+   * Renews a held claim. Retries (a 429, the network, a 5xx) stop before the
+   * lease ends: a renewal never outlives the 120 s claim. When every try
+   * failed and the lease is over, the call is marked to be claimed again on
+   * the next tick: if no other tab took it meanwhile, this tab keeps running it
+   * and sends its result; if one did, this tab's run is dropped (its result is
+   * never sent) and that tab serves the call.
+   */
   private async renew(h: Held): Promise<void> {
-    if (h.lost || this.held.get(h.call.callId) !== h || h.sending) return;
+    if (h.lost || this.held.get(h.call.callId) !== h || h.sending || h.renewing) return;
+    h.renewing = true;
+    try {
+      await this.renewOnce(h);
+    } finally {
+      h.renewing = false;
+    }
+  }
+
+  private async renewOnce(h: Held): Promise<void> {
+    // The lease is over and its last renewal failed: claim the call again instead of renewing past it.
+    if (!h.needsReclaim && h.renewFailed && Date.now() >= h.leaseUntil - RENEW_MARGIN_MS) h.needsReclaim = true;
     if (h.needsReclaim) {
       if (!(await this.reclaim(h))) return;
       const pending = h.pendingResend;
@@ -1226,18 +1380,26 @@ export class BackgroundCallRunner {
     }
     if (!this.guard()) return;
     let outcome: LeaseOutcome;
+    const retry: LeaseRetry =
+      this.leaseRetry === false ? false : { ...this.leaseRetry, deadline: h.leaseUntil - RENEW_MARGIN_MS, signal: h.abort.signal };
     try {
-      const renewed = await this.withAuth((auth) => renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth));
+      const renewed = await this.withAuth((auth) => renewBackgroundCall(this.client, h.call.callId, this.instanceId, this.leaseSecs, auth, retry));
       if (!renewed) return;
       outcome = renewed;
     } catch (e) {
-      // A network error: the lease may still run; the next renewal tries again.
+      if (h.lost || this.held.get(h.call.callId) !== h) return;
+      // Every try failed (the network, a 429, a 5xx). While the lease runs the
+      // next tick tries again; once it is over, claim the call again instead.
       this.onError?.(e, h.call);
+      h.renewFailed = true;
+      if (Date.now() >= h.leaseUntil - RENEW_MARGIN_MS) h.needsReclaim = true;
       return;
     }
     if (h.lost || this.held.get(h.call.callId) !== h) return;
+    h.renewFailed = false;
     if (outcome.held) {
       h.reclaimTries = 0;
+      h.leaseUntil = leaseEnd(outcome.until, this.leaseSecs);
       return;
     }
     if (outcome.reason === 'mine') {

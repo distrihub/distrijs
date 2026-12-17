@@ -888,6 +888,8 @@ describe('BackgroundCallRunner', () => {
       renewEveryMs: 2_000,
       resendEveryMs: 5_000,
       completeRetry: { attempts: 1 },
+      // One try per claim: this test is about the runner's re-claim rounds, not the transport's retries.
+      leaseRetry: false,
     })
     r.start()
     await vi.advanceTimersByTimeAsync(0)
@@ -918,6 +920,7 @@ describe('BackgroundCallRunner', () => {
       leaseSecs: 1,
       renewEveryMs: 2_000,
       resendRounds: 3,
+      leaseRetry: false,
     })
     r.start()
     await vi.advanceTimersByTimeAsync(0)

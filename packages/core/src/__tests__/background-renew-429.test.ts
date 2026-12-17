@@ -1,0 +1,59 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BackgroundCallRunner } from '../background-calls'
+
+/**
+ * T8378: a renewal that keeps getting 429 never outlives the 120 s claim. Its
+ * retries stop before the lease ends; then the runner claims the call again
+ * (no other tab took it: it keeps running here and sends its result).
+ */
+describe('BackgroundCallRunner: renewals under a rate limit', () => {
+  beforeEach(() => vi.useFakeTimers({ now: Date.parse('2026-12-17T00:00:00Z') }))
+  afterEach(() => vi.useRealTimers())
+
+  it('stops renewing at the lease end, then claims the call again and completes it', async () => {
+    const calls: string[] = []
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    const fetch = vi.fn(async (path: string) => {
+      const op = path.split('?')[0].split('/').pop()!
+      calls.push(op)
+      const until = new Date(Date.now() + 120_000).toISOString()
+      if (path.startsWith('/pending-calls?')) {
+        return json(200, [{ call_id: 'c1', task_id: 't1', tool: 'lookup', input: {}, asked_at: new Date().toISOString() }])
+      }
+      if (op === 'claim') return json(200, { claimed: true, until })
+      if (op === 'renew') return json(429, { error: 'rate_limit_exceeded', retry_after: 60 })
+      if (op === 'complete') return json(200, { status: 'completed' })
+      return json(404, {})
+    })
+    let finish!: (v: unknown) => void
+    const handler = vi.fn(() => new Promise((r) => (finish = r)))
+    const errors: unknown[] = []
+    const runner = new BackgroundCallRunner({
+      client: { fetch, answerQuestion: vi.fn(), subscribeEvents: vi.fn() } as never,
+      tools: [{ name: 'lookup', background: true, handler }],
+      events: { subscribe: () => () => {} },
+      pollMs: 0,
+      unloadTarget: null,
+      instanceId: 'tab-1',
+      onError: (e) => errors.push(e),
+    })
+    runner.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((c) => c === 'claim')).toHaveLength(1)
+    // 40 s: a renewal gets 429, waits 60 s, 100 s: 429 again; the next wait would pass the lease (120 s).
+    await vi.advanceTimersByTimeAsync(110_000)
+    expect(calls.filter((c) => c === 'renew')).toHaveLength(2)
+    expect(errors).toHaveLength(1)
+    // 120 s: the lease is over; no renewal is sent past it: the call is claimed again.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(calls.filter((c) => c === 'renew')).toHaveLength(2)
+    expect(calls.filter((c) => c === 'claim')).toHaveLength(2)
+    finish('found')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((c) => c === 'complete')).toHaveLength(1)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(runner.state.recent[0].outcome).toBe('completed')
+    await runner.stop()
+  })
+})

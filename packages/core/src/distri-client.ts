@@ -1,4 +1,5 @@
 import { uuid } from './uuid';
+import { DEFAULT_RETRY_AFTER_MS, RateLimitGate, WRITE_RETRY_TOTAL_MS, peekJson, retryAfterMs, sendWithRetry } from './rate-limit';
 import {
   endUserListQueryString,
   endUserPath,
@@ -373,6 +374,10 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
 /** Errors thrown by `fetchImpl` itself: the request failed on the way (see completeTool). */
 const requestFailures = new WeakSet<object>();
 
+function isRequestFailure(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && requestFailures.has(error);
+}
+
 export class DistriClient {
   private config: ResolvedConfig;
   private accessToken?: string;
@@ -388,6 +393,12 @@ export class DistriClient {
   /** Per-agent durable-runs answer from the agent card. */
   private durableRunsByAgent = new Map<string, Promise<boolean>>();
   private a2aRequestId = 0;
+  /**
+   * Until when the server rate limits this client (a 429's `Retry-After`),
+   * shared with the other tabs of this origin, which count in the same bucket.
+   * Polls ask {@link rateLimitedForMs} and wait it out.
+   */
+  readonly rateLimit: RateLimitGate;
 
   constructor(config: DistriClientConfig) {
     const headers: Record<string, string> = { ...config.headers };
@@ -416,12 +427,15 @@ export class DistriClient {
         attempts: config.completeToolRetry?.attempts ?? 7,
         baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 1000,
         maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 8000,
+        totalMs: config.completeToolRetry?.totalMs ?? WRITE_RETRY_TOTAL_MS,
       },
       onTokenRefresh: config.onTokenRefresh,
       clientId: config.clientId,
       workspaceId: config.workspaceId,
       a2aExtensions: config.a2aExtensions ?? DEFAULT_CLIENT_EXTENSIONS,
     };
+    // Only a browser page has other tabs to tell.
+    this.rateLimit = new RateLimitGate(typeof window !== 'undefined' ? `distri-rate-limit:${this.config.baseUrl}` : undefined);
 
     // Auto-register distri_request so agents can call the platform API
     this.registerHttpTool('distri_request', {
@@ -2074,61 +2088,85 @@ export class DistriClient {
         parts_metadata: result.parts_metadata
       }
     });
-    const { attempts, baseDelayMs, maxDelayMs } = this.config.completeToolRetry as Required<CompleteToolRetryOptions>;
+    const { attempts, baseDelayMs, maxDelayMs, totalMs } = this.config.completeToolRetry as Required<CompleteToolRetryOptions>;
     const url = `${this.config.baseUrl}/agents/${agentRefPath(agentId)}/complete-tool`;
-    let lastError: unknown;
 
-    for (let attempt = 1; attempt <= Math.max(1, attempts); attempt++) {
-      let response: Response;
-      try {
-        // Send parts in Distri format (part_type/data) - backend expects this format
-        response = await this.fetchAbsolute(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...this.config.headers,
-          },
-          body,
-        }, { retryAttempts: 0 });
-      } catch (error) {
-        // Only the request failing on the way (thrown by fetchImpl, whatever
-        // its class) may work on a retry. An error before the request (an
-        // expired token with no refresh, an interceptor that throws) is the
-        // caller's to see: thrown as it is, never retried or kept.
-        if (!(error !== null && typeof error === 'object' && requestFailures.has(error))) throw error;
-        lastError = new DistriError(
-          `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
-          'COMPLETE_TOOL_ERROR',
-          error,
-        );
-        if (attempt < attempts) {
-          await this.delay(Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)));
-          continue;
-        }
-        throw lastError;
-      }
-
-      if (response.ok) {
-        const payload = await this.readJson(response);
-        const duplicate = payload && typeof payload === 'object' && (payload as { status?: unknown }).status === 'duplicate';
-        this.debug(`Tool ${duplicate ? 'already completed' : 'completed'}: ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`);
-        return { status: duplicate ? 'duplicate' : 'completed' };
-      }
-
-      if (response.status === 409) {
-        const payload = await this.readJson(response);
-        const reason = (payload as { status?: unknown } | undefined)?.status === 'expired' ? 'expired' : 'conflict';
-        throw new ToolCallClosedError(result.tool_call_id, reason, payload);
-      }
-
-      lastError = new ApiError(`Failed to complete tool: ${response.statusText || response.status}`, response.status);
-      if (response.status >= 500 && attempt < attempts) {
-        await this.delay(Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)));
-        continue;
-      }
-      throw lastError;
+    let response: Response;
+    try {
+      response = await this.sendWrite(
+        () =>
+          // Send parts in Distri format (part_type/data) - backend expects this format
+          this.fetchAbsolute(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...this.config.headers,
+            },
+            body,
+          }, { retryAttempts: 0 }),
+        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs },
+      );
+    } catch (error) {
+      // Only the request failing on the way (thrown by fetchImpl, whatever
+      // its class) was tried again. An error before the request (an expired
+      // token with no refresh, an interceptor that throws) is the caller's to
+      // see: thrown as it is, never retried or kept.
+      if (!isRequestFailure(error)) throw error;
+      throw new DistriError(
+        `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
+        'COMPLETE_TOOL_ERROR',
+        error,
+      );
     }
-    throw lastError;
+
+    if (response.ok) {
+      const payload = await this.readJson(response);
+      const duplicate = payload && typeof payload === 'object' && (payload as { status?: unknown }).status === 'duplicate';
+      this.debug(`Tool ${duplicate ? 'already completed' : 'completed'}: ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`);
+      return { status: duplicate ? 'duplicate' : 'completed' };
+    }
+
+    if (response.status === 409) {
+      const payload = await this.readJson(response);
+      const reason = (payload as { status?: unknown } | undefined)?.status === 'expired' ? 'expired' : 'conflict';
+      throw new ToolCallClosedError(result.tool_call_id, reason, payload);
+    }
+
+    throw await this.writeError(response, `Failed to complete tool: ${response.statusText || response.status}`);
+  }
+
+  /**
+   * Sends a write that must not be lost (see `rate-limit.ts`): again on a 429
+   * (after its `Retry-After`), on the request failing on the way and on a 5xx,
+   * with backoff and jitter, for at most `totalMs` (5 minutes). Resolves with
+   * the last response; throws when the last try failed on the way, or at once
+   * for an error raised before the request.
+   */
+  private sendWrite(send: () => Promise<Response>, options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number } = {}): Promise<Response> {
+    return sendWithRetry(send, {
+      ...options,
+      isRetryableError: isRequestFailure,
+      sleep: (ms) => this.delay(ms),
+    });
+  }
+
+  /** The error for a write's last refusal; a 429 says how long the server asked to wait (`retryAfterMs`). */
+  private async writeError(response: Response, message: string): Promise<ApiError> {
+    const payload = await this.readJson(response);
+    const error = new ApiError(
+      response.status === 429 ? `${message} (still rate limited after retrying; try again later)` : message,
+      response.status,
+      payload,
+    );
+    if (response.status === 429) {
+      (error as ApiError & { retryAfterMs?: number }).retryAfterMs = retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS;
+    }
+    return error;
+  }
+
+  /** How long this client is still rate limited for (ms, 0: not). Polls wait this out. */
+  rateLimitedForMs(): number {
+    return this.rateLimit.remainingMs();
   }
 
   /**
@@ -2215,11 +2253,15 @@ export class DistriClient {
    * instance holds the claim (`claimed: false`).
    */
   async claimPendingCall(id: string, instanceId: string): Promise<ClaimPendingCallResult> {
-    const response = await this.fetch(`/pending-calls/${encodeURIComponent(id)}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instance_id: instanceId }),
-    });
+    // Sent again on a 429, the network failing or a 5xx (bounded): a claim refused
+    // by the rate limit would leave the call to run nowhere.
+    const response = await this.sendWrite(() =>
+      this.fetchAbsolute(`${this.config.baseUrl}/pending-calls/${encodeURIComponent(id)}/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instance_id: instanceId }),
+      }, { retryAttempts: 0 }),
+    );
     const payload = (await this.readJson(response)) as Record<string, unknown> | undefined;
     if (response.status === 409) {
       return {
@@ -2229,7 +2271,9 @@ export class DistriClient {
       };
     }
     if (!response.ok) {
-      throw new ApiError(`Failed to claim pending call ${id}: ${response.statusText || response.status}`, response.status, payload);
+      const error = new ApiError(`Failed to claim pending call ${id}: ${response.statusText || response.status}`, response.status, payload);
+      if (response.status === 429) (error as ApiError & { retryAfterMs?: number }).retryAfterMs = retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS;
+      throw error;
     }
     return { claimed: true, ...(typeof payload?.until === 'string' ? { until: payload.until } : {}) };
   }
@@ -2889,6 +2933,11 @@ export class DistriClient {
           throw fetchError;
         } finally {
           clearTimeout(timeoutId);
+        }
+        if (response.status === 429) {
+          // Every tab of this person shares the server's bucket: polls wait this out.
+          // The wait is in the body (`retry_after`): a cross-origin page cannot read Retry-After.
+          void peekJson(response).then((payload) => this.rateLimit.note(retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS));
         }
         if (!skipAuth && retryOnAuth && response.status === 401 && (this.refreshToken || this.onTokenRefresh)) {
           const refreshed = await this.refreshTokens().then(() => true).catch(() => false);
