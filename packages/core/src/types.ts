@@ -1191,6 +1191,15 @@ export interface DistriClientConfig {
    * arrives as artifacts and is decoded as such).
    */
   a2aExtensions?: readonly string[];
+
+  /**
+   * Whether the server serves the run tree `GET /v1/runs/{task_id}`, which
+   * `getTaskDetail` reads for a task's smaller tasks. distri-server does
+   * (default `true`); distri cloud does not, so a cloud client passes `false`
+   * and the smaller tasks come from `GET /v1/tasks?parent_task_id=` alone,
+   * with no request that can only answer 404.
+   */
+  runTree?: boolean;
 }
 
 export interface TokenUsage {

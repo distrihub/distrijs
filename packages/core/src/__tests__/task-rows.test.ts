@@ -107,6 +107,23 @@ describe('other mappers', () => {
     const q = questionFromWire({ id: 'c9', task_id: 't', kind: 'approval', request: { tool_call_id: 'c9', tool_name: 'approval', input: { summary: 'Save 4 drafts', details: 'L1..L4' } }, status: 'pending' })
     expect(q).toMatchObject({ callId: 'c9', taskId: 't', kind: 'approval', summary: 'Save 4 drafts', details: 'L1..L4' })
   })
+  it("questionFromWire reads a person step's buttons as its choices, with its audience and deadline", () => {
+    const q = questionFromWire({
+      call_id: 'w1', task_id: 'run-1', thread_id: 'th', kind: 'workflow_step', step_id: 'approve',
+      question: 'Refund order 42?', buttons: ['Refund', 'Decline'], audience: ['members', 'group:support'],
+      deadline_at: '2026-12-18T10:00:00+00:00', asked_at: '2026-12-17T10:00:00+00:00',
+    })
+    expect(q).toMatchObject({
+      callId: 'w1', taskId: 'run-1', kind: 'ask_user', question: 'Refund order 42?', choices: ['Refund', 'Decline'],
+      audience: ['members', 'group:support'], deadlineAt: '2026-12-18T10:00:00.000Z', source: 'workflow_step',
+    })
+    // rows of buttons and button objects read as labels too; `choices` wins when both come
+    expect(questionFromWire({ call_id: 'w2', task_id: 't', kind: 'workflow_step', buttons: [['Yes', { label: 'No' }], [{ text: 'Later' }]] })?.choices)
+      .toEqual(['Yes', 'No', 'Later'])
+    expect(questionFromWire({ call_id: 'w3', task_id: 't', kind: 'ask_user', choices: ['A'], buttons: ['B'] })?.choices).toEqual(['A'])
+    // an end user's copy has no audience: none is made up
+    expect(questionFromWire({ call_id: 'w4', task_id: 't', kind: 'workflow_step', question: 'Ok?' })).not.toHaveProperty('audience')
+  })
   it('questionFromWire rejects a row without ids', () => {
     expect(questionFromWire({ question: 'x' })).toBeNull()
   })

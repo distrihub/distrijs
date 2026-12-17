@@ -271,6 +271,19 @@ describe('getTaskDetail (GET /v1/tasks/{id})', () => {
     })
   }
 
+  it('asks for the run tree by default, and never with runTree: false (distri cloud has no /v1/runs/{id})', async () => {
+    route(row({ state: 'working', ended_at: null }))
+    await makeClient().getTaskDetail('t1')
+    const paths = () => fetchMock.mock.calls.map((c) => new URL(String(c[0])).pathname.replace(/^\/v1/, ''))
+    expect(paths()).toContain('/runs/t1')
+    fetchMock.mockClear()
+    const cloud = new DistriClient({ baseUrl: BASE_URL, headers: { Authorization: 'Bearer test-token' }, retryAttempts: 0, runTree: false })
+    await cloud.getTaskDetail('t1')
+    expect(paths()).not.toContain('/runs/t1')
+    // the smaller tasks come from the parent_task_id list instead
+    expect(fetchMock.mock.calls.some((c) => new URL(String(c[0])).searchParams.get('parent_task_id') === 't1')).toBe(true)
+  })
+
   it('reads steps and questions, answered ones kept', async () => {
     route(row({
       state: 'done',

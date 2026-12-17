@@ -421,6 +421,7 @@ export class DistriClient {
       clientId: config.clientId,
       workspaceId: config.workspaceId,
       a2aExtensions: config.a2aExtensions ?? DEFAULT_CLIENT_EXTENSIONS,
+      runTree: config.runTree ?? true,
     };
 
     // Auto-register distri_request so agents can call the platform API
@@ -2342,7 +2343,8 @@ export class DistriClient {
    * One task with its smaller tasks: the row from `GET /v1/tasks/{id}`,
    * the children from the run tree `GET /v1/runs/{id}` (falling back to
    * `GET /v1/tasks?parent_task_id=` direct children when the run route is
-   * closed to the caller).
+   * closed to the caller). With `runTree: false` (distri cloud, which has no
+   * run tree route) the run tree is never asked for.
    *
    * @throws ApiError 404 when the task is unknown or not the caller's.
    */
@@ -2351,7 +2353,7 @@ export class DistriClient {
     const strict = !!query.withNoReply;
     const [rowRaw, runRaw, filesRaw] = await Promise.all([
       this.getJson(strict ? `/tasks/${id}?with_no_reply=1` : `/tasks/${id}`, `fetch task ${taskId}`),
-      this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined),
+      this.config.runTree ? this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined) : Promise.resolve(undefined),
       // Signed links (15 min) are made only here, not on list rows.
       this.getJson(`/tasks/${id}/files`, `list files of ${taskId}`).catch(() => undefined),
     ]);
