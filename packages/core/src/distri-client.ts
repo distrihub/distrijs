@@ -408,6 +408,8 @@ export class DistriClient {
   private credentialListeners = new Set<() => void>();
   /** The credential key last announced. */
   private announcedKey?: string;
+  /** The client has been given a token, a refresh token or a refresh callback: it manages tokens. */
+  private tokensManaged = false;
 
   constructor(config: DistriClientConfig) {
     const headers: Record<string, string> = { ...config.headers };
@@ -445,6 +447,7 @@ export class DistriClient {
     };
     // Only a browser page has other tabs to tell.
     this.rateLimit = new RateLimitGate(typeof window !== 'undefined' ? `distri-rate-limit:${this.config.baseUrl}` : undefined);
+    this.tokensManaged = config.accessToken !== undefined || !!config.refreshToken || !!config.onTokenRefresh;
     this.credentialsChanged();
 
     // Auto-register distri_request so agents can call the platform API
@@ -549,7 +552,32 @@ export class DistriClient {
     return this.hasStaticAuthHeader();
   }
 
-  /** Closes what the client holds open (the rate-limit channel to the other tabs). Safe to call twice. */
+  /**
+   * Whom the client sends as, as it last announced it (`workspace#identity`,
+   * {@link backgroundCredentialKey}; the identity is a token's `sub` or a
+   * fingerprint, never the token). Stable while a refresh runs: the token the
+   * client clears meanwhile is not a sign-out. Changes only with
+   * {@link onCredentialsChange}.
+   */
+  credentialKey(): string {
+    return this.announcedKey ?? backgroundCredentialKey(this);
+  }
+
+  /**
+   * Whether the client manages tokens (it was given a token, a refresh token or
+   * a refresh callback). One that does and holds none is signed out, or not
+   * signed in yet; one that does not (a local server, cookie auth) never will.
+   */
+  managesTokens(): boolean {
+    return this.tokensManaged && !this.hasStaticAuthHeader();
+  }
+
+  /**
+   * Closes what the client holds open (the rate-limit channel to the other
+   * tabs). Safe to call twice. `DistriProvider` does not call it (React's
+   * StrictMode would close a client still in use): a host that makes its own
+   * clients calls it when it drops one.
+   */
   dispose(): void {
     this.rateLimit.close();
     this.credentialListeners.clear();
@@ -792,6 +820,7 @@ export class DistriClient {
    * Update the access/refresh tokens in memory.
    */
   setTokens(tokens: { accessToken?: string; refreshToken?: string }): void {
+    if (tokens.accessToken || tokens.refreshToken) this.tokensManaged = true;
     this.accessToken = tokens.accessToken;
     if (tokens.refreshToken) {
       this.refreshToken = tokens.refreshToken;

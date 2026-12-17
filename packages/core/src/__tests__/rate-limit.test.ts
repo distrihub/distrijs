@@ -238,6 +238,18 @@ describe('RateLimitGate', () => {
     c.dispose()
   })
 
+  it('credentialKey is what the client last announced; managesTokens tells a signed-out client from one with no auth', () => {
+    const c = new DistriClient({ baseUrl: 'https://api.test/v1', accessToken: 'a.eyJzdWIiOiJ4In0.s', workspaceId: 'w1' })
+    expect(c.credentialKey()).toBe('w1#sub:x')
+    c.workspaceId = 'w2'
+    expect(c.credentialKey()).toBe('w2#sub:x')
+    expect(c.managesTokens()).toBe(true)
+    c.setTokens({ accessToken: undefined })
+    expect(c.credentialKey()).toBe('w2#')
+    expect(new DistriClient({ baseUrl: 'http://localhost:3033' }).managesTokens()).toBe(false)
+    expect(new DistriClient({ baseUrl: 'http://x', headers: { 'x-api-key': 'k' }, accessToken: 'a.b.c' }).managesTokens()).toBe(false)
+  })
+
   it('a 429 in one tab pauses the polls of the other tabs of the origin', async () => {
     const bus = channelBus()
     const a = new RateLimitGate('distri-rate-limit:x', bus)
