@@ -887,6 +887,29 @@ describe('#112 second review: regressions', () => {
     expect(store.getState().onToolDelivered).toBeTypeOf('function');
   });
 
+  it('(B2) an answer with no token to send it with (NO_TOKEN) is kept and resent after sign-in, not dropped', async () => {
+    vi.useFakeTimers();
+    try {
+      let signedIn = false;
+      const noToken = () => Object.assign(new Error('No token to send this write with'), { code: 'NO_TOKEN' });
+      const agent = fakeServer().agentFor({
+        resubscribe: vi.fn(() => streamOf([])),
+        completeTool: vi.fn(async () => { if (!signedIn) throw noToken(); return { status: 'completed' }; }),
+      });
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      expect(store.getState().toolCalls.get('c1')).toMatchObject({ undelivered: true, status: 'completed' });
+      signedIn = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(2);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('(B) a kept answer is resent on a timer when no stream reconnects, then follows', async () => {
     vi.useFakeTimers();
     try {

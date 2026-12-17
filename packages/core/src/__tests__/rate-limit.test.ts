@@ -6,7 +6,7 @@ import {
   sendWithRetry,
 } from '../rate-limit'
 import { claimBackgroundCall, completeBackgroundCall, renewBackgroundCall } from '../background-calls'
-import { CredentialsChangedError, DistriClient } from '../distri-client'
+import { CredentialsChangedError, DistriClient, NoTokenError } from '../distri-client'
 import { ApiError } from '../types'
 import { channelBus } from './helpers/channel-bus'
 
@@ -265,9 +265,22 @@ describe('a write waiting to be sent again never goes out under another identity
     ;(c as unknown as { accessToken?: string }).accessToken = undefined
     await vi.advanceTimersByTimeAsync(60_000)
     const error = await caught
-    expect(error).toBeInstanceOf(Error)
-    expect(error).not.toBeInstanceOf(CredentialsChangedError)
+    expect(error).toBeInstanceOf(NoTokenError)
+    expect(error.code).toBe('NO_TOKEN')
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('a 429 is charged to the identity the request left as: a switch while it was on its way does not pause the new one', async () => {
+    vi.useRealTimers()
+    let c!: DistriClient
+    const fetchImpl = vi.fn(async () => {
+      c.setTokens({ accessToken: jwt('person-y') }) // switched while the request is out
+      return limited(60)
+    })
+    c = client(fetchImpl)
+    await c.fetch('/anything')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(c.rateLimitedForMs()).toBe(0)
   })
 
   it('complete-tool takes an abort signal: no further try once aborted', async () => {

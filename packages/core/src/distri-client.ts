@@ -396,6 +396,18 @@ export class CredentialsChangedError extends DistriError {
   }
 }
 
+/**
+ * A write that must not be lost found no token to send with: the client
+ * manages tokens and its refresh gave none (signed out, the refresh failed).
+ * Nothing was sent. A passing error: the same write may go after sign-in.
+ */
+export class NoTokenError extends DistriError {
+  constructor(cause: unknown) {
+    super('No token to send this write with: it was not sent', 'NO_TOKEN', cause);
+    this.name = 'NoTokenError';
+  }
+}
+
 export class DistriClient {
   private config: ResolvedConfig;
   private accessToken?: string;
@@ -2208,7 +2220,7 @@ export class DistriClient {
     } catch (error) {
       // Signed in as someone else (or signed out) during a wait: the write
       // is theirs no more, and never goes out under the new identity.
-      if (error instanceof CredentialsChangedError) throw error;
+      if (error instanceof CredentialsChangedError || error instanceof NoTokenError) throw error;
       // Only the request failing on the way (thrown by fetchImpl, whatever
       // its class) was tried again. An error before the request (an expired
       // token with no refresh, an interceptor that throws) is the caller's to
@@ -2261,7 +2273,7 @@ export class DistriClient {
           refusal = e;
         });
         // No token after the wait: send nothing (fetchAbsolute's own refresh would skip the check).
-        if (!this.accessToken) throw refusal ?? new ApiError('No access token available', 401);
+        if (!this.accessToken) throw new NoTokenError(refusal);
       }
       if (attempt === 1 && adopt) {
         from = this.credentialKey();

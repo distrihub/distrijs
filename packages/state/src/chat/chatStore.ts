@@ -576,7 +576,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
    */
   const isTransientSendError = (err: unknown): boolean => {
     const e = err as { code?: string; statusCode?: number } | null;
-    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && (e.statusCode >= 500 || e.statusCode === 429));
+    // NO_TOKEN: signed out or the refresh failed; nothing was sent, and it goes after sign-in.
+    return e?.code === 'COMPLETE_TOOL_ERROR' || e?.code === 'NO_TOKEN' || (typeof e?.statusCode === 'number' && (e.statusCode >= 500 || e.statusCode === 429));
   };
 
   return createStore<ChatStateStore>((set, get) => ({

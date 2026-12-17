@@ -136,5 +136,42 @@ describe('BackgroundCallRunner: renewals under a rate limit', () => {
     expect(calls.filter((c) => c === 'claim')).toHaveLength(1)
     await runner.stop()
   })
+
+  it('a person change halts the runner and stops a release still retrying', async () => {
+    const calls: string[] = []
+    let token = 'a.eyJzdWIiOiJ4In0.s'
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    const fetch = vi.fn(async (path: string) => {
+      const op = path.split('?')[0].split('/').pop()!
+      calls.push(op)
+      if (path.startsWith('/pending-calls?')) return json(200, [])
+      if (op === 'claim') return json(200, { claimed: true, until: new Date(Date.now() + 120_000).toISOString() })
+      if (op === 'complete') return json(400, { error: 'refused' }) // refused: the call is given up and released
+      return json(429, { retry_after: 30 })
+    })
+    const events = new Set<(e: unknown) => void>()
+    const runner = new BackgroundCallRunner({
+      client: { fetch, answerQuestion: vi.fn(), subscribeEvents: vi.fn(), getTokens: () => ({ accessToken: token }) } as never,
+      tools: [{ name: 'lookup', background: true, handler: () => 'found' }],
+      events: { subscribe: (l) => (events.add(l as never), () => events.delete(l as never)) },
+      pollMs: 0,
+      unloadTarget: null,
+      instanceId: 'tab-1',
+      onError: () => {},
+    })
+    runner.start()
+    await vi.advanceTimersByTimeAsync(0)
+    events.forEach((l) =>
+      l({ type: 'client_tool.waiting', callId: 'c1', taskId: 't1', data: { call_id: 'c1', task_id: 't1', tool: 'lookup', input: {} } }),
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(calls.filter((c) => c === 'release')).toHaveLength(1) // got a 429, waiting to retry
+    token = 'a.eyJzdWIiOiJ5In0.s' // another person
+    await runner.refresh() // halts
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls.filter((c) => c === 'release')).toHaveLength(1)
+    await runner.stop()
+  })
 })
 
