@@ -279,10 +279,11 @@ export class RateLimitGate {
 
   private onMessage = (event: { data: unknown }): void => {
     const d = event.data as { type?: unknown; until?: unknown; who?: unknown } | null;
-    if (!d || d.type !== 'rate_limited' || typeof d.until !== 'number') return;
+    if (!d || d.type !== 'rate_limited' || typeof d.until !== 'number' || !Number.isFinite(d.until)) return;
     // Another person's or workspace's bucket is not ours.
     if (d.who !== this.identity) return;
-    this.extend(d.until, false);
+    // Never longer than a server could ask (a forged message cannot pause polling for good).
+    this.extend(Math.min(d.until, this.now() + MAX_RETRY_AFTER_MS + 5_000), false);
   };
 
   /** Whom this client sends as now (a fingerprint). Another one opens the gate: its bucket is not the old one's. */
@@ -292,8 +293,15 @@ export class RateLimitGate {
     this.until = 0;
   }
 
-  /** A 429 asked to wait `waitMs`. */
-  note(waitMs: number): void {
+  /** Whom the gate counts for now (a fingerprint). */
+  get currentIdentity(): string {
+    return this.identity;
+  }
+
+  /** A 429 asked to wait `waitMs`; `sentAs` (the identity when the request went) drops it after a switch. */
+  note(waitMs: number, sentAs?: string): void {
+    if (sentAs !== undefined && sentAs !== this.identity) return;
+    if (!Number.isFinite(waitMs)) return;
     this.extend(this.now() + Math.max(0, waitMs), true);
   }
 

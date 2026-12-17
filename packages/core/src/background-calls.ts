@@ -992,6 +992,8 @@ export class BackgroundCallRunner {
   /** The person or workspace changed in place: forget everything, send nothing (no release either). */
   private halt(): void {
     this.halted = true;
+    // Claims still retrying stop: they would go on with the previous person's token.
+    this.life.abort();
     for (const h of [...this.held.values()]) this.drop(h);
     this.cardsById.clear();
     this.emit();

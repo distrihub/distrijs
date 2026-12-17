@@ -105,5 +105,36 @@ describe('BackgroundCallRunner: renewals under a rate limit', () => {
     expect(calls).not.toContain('complete')
     await runner.stop()
   })
+
+  it('a person change halts the runner and stops a claim still retrying (no more sends with the old token)', async () => {
+    const calls: string[] = []
+    let token = 'a.eyJzdWIiOiJ4In0.s'
+    const fetch = vi.fn(async (path: string) => {
+      calls.push(path.split('?')[0].split('/').pop()!)
+      if (path.startsWith('/pending-calls?')) return new Response('[]', { status: 200 })
+      return new Response(JSON.stringify({ retry_after: 30 }), { status: 429 })
+    })
+    const events = new Set<(e: unknown) => void>()
+    const runner = new BackgroundCallRunner({
+      client: { fetch, answerQuestion: vi.fn(), subscribeEvents: vi.fn(), getTokens: () => ({ accessToken: token }) } as never,
+      tools: [{ name: 'lookup', background: true, handler: vi.fn() }],
+      events: { subscribe: (l) => (events.add(l as never), () => events.delete(l as never)) },
+      pollMs: 0,
+      unloadTarget: null,
+      instanceId: 'tab-1',
+    })
+    runner.start()
+    await vi.advanceTimersByTimeAsync(0)
+    events.forEach((l) =>
+      l({ type: 'client_tool.waiting', callId: 'c1', taskId: 't1', data: { call_id: 'c1', task_id: 't1', tool: 'lookup', input: {} } }),
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(calls.filter((c) => c === 'claim')).toHaveLength(1)
+    token = 'a.eyJzdWIiOiJ5In0.s' // another person
+    await runner.refresh() // the runner sees it: halts
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls.filter((c) => c === 'claim')).toHaveLength(1)
+    await runner.stop()
+  })
 })
 

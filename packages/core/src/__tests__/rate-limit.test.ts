@@ -6,7 +6,7 @@ import {
   sendWithRetry,
 } from '../rate-limit'
 import { claimBackgroundCall, completeBackgroundCall, renewBackgroundCall } from '../background-calls'
-import { DistriClient } from '../distri-client'
+import { CredentialsChangedError, DistriClient } from '../distri-client'
 import { ApiError } from '../types'
 import { channelBus } from './helpers/channel-bus'
 
@@ -149,6 +149,83 @@ describe('DistriClient.completeTool on 429', () => {
   })
 })
 
+describe('a write waiting to be sent again never goes out under another identity (security review #135)', () => {
+  const result = { tool_call_id: 'c1', tool_name: 't', parts: [] } as never
+  const originalFetch = globalThis.fetch
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, '')
+  const jwt = (sub: string) => `${b64({ alg: 'none' })}.${b64({ sub, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    globalThis.fetch = originalFetch
+  })
+
+  function client(fetchImpl: ReturnType<typeof vi.fn>) {
+    globalThis.fetch = fetchImpl as never
+    return new DistriClient({ baseUrl: 'https://api.test/v1', accessToken: jwt('person-x'), workspaceId: 'w1', retryAttempts: 0 })
+  }
+  const authOf = (call: unknown[]) => new Headers((call[1] as RequestInit).headers).get('Authorization')
+
+  it('complete-tool: a 429, then another person signs in during the wait: no second request, a CredentialsChangedError', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    const c = client(fetchImpl)
+    const caught = c.completeTool('agent', result).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    c.setTokens({ accessToken: jwt('person-y') })
+    await vi.advanceTimersByTimeAsync(60_000)
+    const error = await caught
+    expect(error).toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('complete-tool: a workspace switch during the wait stops it too', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    const c = client(fetchImpl)
+    const caught = c.completeTool('agent', result).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    c.workspaceId = 'w2'
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await caught).toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('claimPendingCall: another person during the wait: no claim goes out with their token', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    const c = client(fetchImpl)
+    const caught = c.claimPendingCall('c1', 'tab-1').catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    c.setTokens({ accessToken: jwt('person-y') })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await caught).toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it("the same person's refreshed token: the retry goes, pinned to that token", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(limited(30)).mockResolvedValueOnce(ok({ status: 'completed' }))
+    const c = client(fetchImpl)
+    const out = c.completeTool('agent', result)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const fresh = jwt('person-x').replace('.sig', '.sig2')
+    c.setTokens({ accessToken: fresh })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await expect(out).resolves.toEqual({ status: 'completed' })
+    expect(authOf(fetchImpl.mock.calls[1])).toBe(`Bearer ${fresh}`)
+  })
+
+  it('complete-tool takes an abort signal: no further try once aborted', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    const c = client(fetchImpl)
+    const abort = new AbortController()
+    const caught = c.completeTool('agent', result, { signal: abort.signal }).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    abort.abort()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await caught).statusCode).toBe(429)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('background client-tool writes on 429', () => {
   it('a lease write is not retried after an error before the request (a token refresh that failed)', async () => {
     const refusal = new Error('No token yet')
@@ -206,6 +283,27 @@ describe('background client-tool writes on 429', () => {
 })
 
 describe('RateLimitGate', () => {
+  it('a received until is capped and a non-finite one ignored; a 429 noted for a previous identity is dropped', async () => {
+    const bus = channelBus()
+    const g = new RateLimitGate('distri-rate-limit:z', bus)
+    g.setIdentity('who')
+    const forge = bus('distri-rate-limit:z')
+    forge.postMessage({ type: 'rate_limited', until: Infinity, who: 'who' })
+    await Promise.resolve()
+    expect(g.remainingMs()).toBe(0)
+    forge.postMessage({ type: 'rate_limited', until: Date.now() + 10 * 3600_000, who: 'who' })
+    await Promise.resolve()
+    expect(g.remainingMs()).toBeLessThanOrEqual(125_000)
+    const h = new RateLimitGate()
+    h.setIdentity('x')
+    const sentAs = h.currentIdentity
+    h.setIdentity('y')
+    h.note(60_000, sentAs)
+    expect(h.remainingMs()).toBe(0)
+    g.close()
+    forge.close()
+  })
+
   it('a 429 of another person or workspace does not pause this tab; a change of identity opens the gate', async () => {
     const bus = channelBus()
     const x = new RateLimitGate('distri-rate-limit:y', bus)

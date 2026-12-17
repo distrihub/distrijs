@@ -495,8 +495,8 @@ export class Agent {
   /**
    * Complete an external tool call by sending the result back to the server
    */
-  async completeTool(result: ToolResult): Promise<CompleteToolOutcome> {
-    return this.client.completeTool(this.ref, result);
+  async completeTool(result: ToolResult, options: { signal?: AbortSignal } = {}): Promise<CompleteToolOutcome> {
+    return this.client.completeTool(this.ref, result, options);
   }
 
   /** Whether the server runs this agent durably (`durable_runs`, see DistriClient). */

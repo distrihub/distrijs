@@ -9,8 +9,9 @@ import {
   peekJson,
   retryAfterMs,
   sendWithRetry,
+  sleep,
 } from './rate-limit';
-import { backgroundCredentialKey } from './background-calls';
+import { backgroundCredentialKey, compareCredentialKeys } from './background-calls';
 import {
   endUserListQueryString,
   endUserPath,
@@ -382,6 +383,18 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   return out;
 }
 
+
+/**
+ * A write that must not be lost was waiting to be sent again when the client
+ * was signed in as someone else, switched workspace, or signed out: it is not
+ * sent under the new identity. The caller decides (the chat shows it on the call).
+ */
+export class CredentialsChangedError extends DistriError {
+  constructor(message: string) {
+    super(message, 'CREDENTIALS_CHANGED');
+    this.name = 'CredentialsChangedError';
+  }
+}
 
 export class DistriClient {
   private config: ResolvedConfig;
@@ -2161,7 +2174,7 @@ export class DistriClient {
    *  - throws {@link ApiError} 404 when the server knows no such pending call (400 from a
    *    server before distri-cloud#393).
    */
-  async completeTool(agentId: string, result: ToolResult): Promise<CompleteToolOutcome> {
+  async completeTool(agentId: string, result: ToolResult, options: { signal?: AbortSignal } = {}): Promise<CompleteToolOutcome> {
     const body = JSON.stringify({
       tool_call_id: result.tool_call_id,
       tool_response: {
@@ -2177,19 +2190,24 @@ export class DistriClient {
     let response: Response;
     try {
       response = await this.sendWrite(
-        () =>
+        (pinned) =>
           // Send parts in Distri format (part_type/data) - backend expects this format
           this.fetchAbsolute(url, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               ...this.config.headers,
+              ...pinned,
             },
             body,
-          }, { retryAttempts: 0 }),
-        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs },
+            ...(options.signal ? { signal: options.signal } : {}),
+          }, { retryAttempts: 0, signal: options.signal }),
+        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs, signal: options.signal },
       );
     } catch (error) {
+      // Signed in as someone else (or signed out) during a wait: the write
+      // is theirs no more, and never goes out under the new identity.
+      if (error instanceof CredentialsChangedError) throw error;
       // Only the request failing on the way (thrown by fetchImpl, whatever
       // its class) was tried again. An error before the request (an expired
       // token with no refresh, an interceptor that throws) is the caller's to
@@ -2226,13 +2244,30 @@ export class DistriClient {
    * for an error raised before the request.
    */
   private sendWrite(
-    send: () => Promise<Response>,
+    send: (pinned: Record<string, string>) => Promise<Response>,
     options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number; signal?: AbortSignal } = {},
   ): Promise<Response> {
-    return sendWithRetry(send, {
+    // Whom the write is from: every try goes as exactly that person and workspace, or not at all.
+    let from = this.credentialKey();
+    return sendWithRetry(async (attempt) => {
+      // A refresh in progress is waited for (fetchAbsolute's own wait would come too late to check).
+      if (!this.hasStaticAuthHeader() && (this.accessToken || this.refreshToken || this.onTokenRefresh)) {
+        await this.ensureAccessToken().catch(() => undefined);
+      }
+      // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
+      if (attempt === 1) from = this.credentialKey();
+      if (compareCredentialKeys(from, this.credentialKey()) !== 'same') {
+        throw new CredentialsChangedError('Signed in as someone else, or signed out, while this write waited: it was not sent');
+      }
+      // The token and workspace checked, pinned on the request (a set header is never replaced).
+      const pinned: Record<string, string> = {};
+      if (this.accessToken && !this.hasStaticAuthHeader()) pinned.Authorization = `Bearer ${this.accessToken}`;
+      if (this.config.workspaceId) pinned['X-Workspace-Id'] = this.config.workspaceId;
+      return send(pinned);
+    }, {
       ...options,
       isRetryableError: isRequestFailure,
-      sleep: (ms) => this.delay(ms),
+      sleep: (ms, signal) => sleep(ms, signal),
     });
   }
 
@@ -2343,10 +2378,10 @@ export class DistriClient {
     // by the rate limit would leave the call to run nowhere. `signal` stops the
     // tries (a chat that unmounts): the last answer, or an abort, is thrown.
     const response = await this.sendWrite(
-      () =>
+      (pinned) =>
         this.fetchAbsolute(`${this.config.baseUrl}/pending-calls/${encodeURIComponent(id)}/claim`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...pinned },
           body: JSON.stringify({ instance_id: instanceId }),
         }, { retryAttempts: 0, signal: options.signal }),
       { signal: options.signal },
@@ -3028,7 +3063,11 @@ export class DistriClient {
         if (response.status === 429) {
           // Every tab of this person shares the server's bucket: polls wait this out.
           // The wait is in the body (`retry_after`): a cross-origin page cannot read Retry-After.
-          void peekJson(response).then((payload) => this.rateLimit.note(retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS));
+          // Noted against whom the request was sent as: a switch meanwhile drops it.
+          const sentAs = this.rateLimit.currentIdentity;
+          void peekJson(response).then((payload) =>
+            this.rateLimit.note(retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS, sentAs),
+          );
         }
         if (!skipAuth && retryOnAuth && response.status === 401 && (this.refreshToken || this.onTokenRefresh)) {
           const refreshed = await this.refreshTokens().then(() => true).catch(() => false);
