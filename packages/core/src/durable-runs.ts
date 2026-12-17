@@ -251,6 +251,14 @@ export interface Question {
   deadlineAt?: string;
   /** What asks: a workflow's person step or waiting client tool, when the server says. */
   source?: 'workflow_step' | 'client_tool';
+  /** A waiting client tool's name (`source: 'client_tool'`). */
+  tool?: string;
+  /** A waiting client tool that needs a person at the app (`'approval'`, or `true`). */
+  waitsOnPerson?: string | boolean;
+  /** Who holds a waiting client tool's claim (the browser running it); members only. */
+  claimedBy?: string;
+  /** Until when that claim holds (RFC 3339). */
+  claimedUntil?: string;
 }
 
 /** One answer: free text, one of the choices, or an approval verdict. */
@@ -679,6 +687,16 @@ export function questionFromWire(raw: unknown, taskIdFallback?: string): Questio
   const deadlineAt = wireTimeToIso(pick(src, 'deadline_at', 'deadlineAt'));
   if (deadlineAt) q.deadlineAt = deadlineAt;
   if (rawKind === 'workflow_step' || rawKind === 'client_tool') q.source = rawKind;
+  if (rawKind === 'client_tool') {
+    const tool = str(o.tool);
+    if (tool) q.tool = tool;
+    const waits = o.waits_on_person ?? o.waitsOnPerson;
+    if (typeof waits === 'string' || typeof waits === 'boolean') q.waitsOnPerson = waits;
+    const by = str(pick(o, 'claimed_by', 'claimedBy'));
+    if (by) q.claimedBy = by;
+    const until = wireTimeToIso(pick(o, 'claimed_until', 'claimedUntil'));
+    if (until) q.claimedUntil = until;
+  }
   return q;
 }
 

@@ -124,6 +124,14 @@ describe('other mappers', () => {
     // an end user's copy has no audience: none is made up
     expect(questionFromWire({ call_id: 'w4', task_id: 't', kind: 'workflow_step', question: 'Ok?' })).not.toHaveProperty('audience')
   })
+  it("questionFromWire keeps a waiting client tool's name, whether it waits on a person, and who holds it", () => {
+    const q = questionFromWire({
+      call_id: 'ct1', task_id: 'run-1', kind: 'client_tool', tool: 'lookup_customer', input: { email: 'p@x.test' },
+      waits_on_person: 'approval', audience: ['members'], claimed_by: 'user-7', claimed_until: '2026-12-17T10:05:00Z',
+      asked_at: '2026-12-17T10:00:00Z',
+    })
+    expect(q).toMatchObject({ source: 'client_tool', tool: 'lookup_customer', waitsOnPerson: 'approval', claimedBy: 'user-7', claimedUntil: '2026-12-17T10:05:00.000Z' })
+  })
   it('questionFromWire rejects a row without ids', () => {
     expect(questionFromWire({ question: 'x' })).toBeNull()
   })
