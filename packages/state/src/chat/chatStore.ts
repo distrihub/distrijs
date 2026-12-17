@@ -420,6 +420,42 @@ export function resetStartedInThisPage(): void {
   startedInThisPage.clear();
 }
 
+/**
+ * Adds a `tool_calls` event to the transcript, deduped by call id: the same
+ * call arriving again (a resubscribe replay, a poll, another tab's run) is one
+ * step, kept as its newest copy. An event that repeats an earlier one replaces
+ * it where it stands; calls an earlier event also carried are taken out of it
+ * (an event left with none goes) and the new event is appended.
+ */
+export function mergeToolCallsEvent(messages: DistriChatMessage[], event: DistriEvent): DistriChatMessage[] {
+  const incoming = (event as Extract<DistriEvent, { type: 'tool_calls' }>).data?.tool_calls ?? [];
+  const ids = new Set(incoming.map((c) => c.tool_call_id).filter(Boolean));
+  if (ids.size === 0) return [...messages, event];
+  const isToolCalls = (m: DistriChatMessage): m is Extract<DistriEvent, { type: 'tool_calls' }> =>
+    isDistriEvent(m) && (m as DistriEvent).type === 'tool_calls';
+  const sameSet = (calls: ToolCall[]) => calls.length === ids.size && calls.every((c) => ids.has(c.tool_call_id));
+  const at = messages.findIndex((m) => isToolCalls(m) && sameSet(m.data?.tool_calls ?? []));
+  let replaced = false;
+  const out: DistriChatMessage[] = [];
+  messages.forEach((m, i) => {
+    if (!isToolCalls(m)) {
+      out.push(m);
+      return;
+    }
+    if (i === at) {
+      out.push(event);
+      replaced = true;
+      return;
+    }
+    const calls = m.data?.tool_calls ?? [];
+    const kept = calls.filter((c) => !ids.has(c.tool_call_id));
+    if (kept.length === calls.length) out.push(m);
+    else if (kept.length > 0) out.push({ ...m, data: { ...m.data, tool_calls: kept } } as DistriChatMessage);
+  });
+  if (!replaced) out.push(event);
+  return out;
+}
+
 export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore {
   const { renderTool } = options;
 
@@ -521,12 +557,13 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     err instanceof ToolCallClosedError || (err as { name?: string } | null)?.name === 'ToolCallClosedError';
 
   /**
-   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`)
-   * or the server answered 5xx. Any other error (a 4xx) will not.
+   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`),
+   * the server answered 5xx, or it still rate limited us (429) after the
+   * client's own retries (about 5 minutes). Any other error (a 4xx) will not.
    */
   const isTransientSendError = (err: unknown): boolean => {
     const e = err as { code?: string; statusCode?: number } | null;
-    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && e.statusCode >= 500);
+    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && (e.statusCode >= 500 || e.statusCode === 429));
   };
 
   return createStore<ChatStateStore>((set, get) => ({
@@ -766,6 +803,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
             'tool_results'
           ];
 
+          if (event.type === 'tool_calls') {
+            return { ...state, messages: mergeToolCallsEvent(state.messages, event) };
+          }
           if (!stateOnlyEvents.includes(event.type)) {
             // For other event types, just append
             const messages = [...state.messages, message];

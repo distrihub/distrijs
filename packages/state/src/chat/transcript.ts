@@ -358,13 +358,35 @@ export function buildTranscript(
   // delivers them only as `tool_call` parts of stored messages. Calls that no
   // event covers become steps blocks too, or a reload loses every step.
   const eventCallIds = new Set<string>();
+  // The same call can arrive in more than one `tool_calls` event (a replay, a
+  // poll, a second tab's resubscribe): it is one step, drawn where it first
+  // showed, with its newest copy. Two rows with one key would also make React
+  // warn on every render.
+  const newestCall = new Map<string, ToolCall>();
   for (const entry of resolved) {
     if (isDistriEvent(entry.message) && (entry.message as DistriEvent).type === 'tool_calls') {
       for (const call of (entry.message as Extract<DistriEvent, { type: 'tool_calls' }>).data.tool_calls) {
         eventCallIds.add(call.tool_call_id);
+        if (call.tool_call_id) newestCall.set(call.tool_call_id, call);
       }
     }
   }
+  const drawnCallIds = new Set<string>();
+  /** The calls not drawn yet, each as its newest copy; marks them drawn. */
+  const firstSightings = (calls: ToolCall[]): ToolCall[] => {
+    const out: ToolCall[] = [];
+    for (const call of calls) {
+      const id = call.tool_call_id;
+      if (!id) {
+        out.push(call);
+        continue;
+      }
+      if (drawnCallIds.has(id)) continue;
+      drawnCallIds.add(id);
+      out.push(newestCall.get(id) ?? call);
+    }
+    return out;
+  };
 
   const pushSteps = (blocks: TranscriptBlock[], toolCalls: ToolCall[], event: DistriEvent, index: number) => {
     const previous = blocks[blocks.length - 1];
@@ -403,6 +425,9 @@ export function buildTranscript(
             .filter((part): part is Extract<DistriPart, { part_type: 'tool_call' }> => part.part_type === 'tool_call')
             .map(part => part.data)
             .filter(call => call.tool_call_id && !eventCallIds.has(call.tool_call_id) && !HIDDEN_TOOL_NAMES.has(call.tool_name));
+          for (const call of stored) newestCall.set(call.tool_call_id, call);
+          const fresh = firstSightings(stored);
+          stored.splice(0, stored.length, ...fresh);
           if (stored.length > 0) {
             pushSteps(blocks, stored, {
               type: 'tool_calls',
@@ -421,7 +446,7 @@ export function buildTranscript(
     if (!isDistriEvent(message)) continue;
     const event = message as DistriEvent;
     if (event.type === 'tool_calls') {
-      const toolCalls = event.data.tool_calls.filter(call => !HIDDEN_TOOL_NAMES.has(call.tool_name));
+      const toolCalls = firstSightings(event.data.tool_calls.filter(call => !HIDDEN_TOOL_NAMES.has(call.tool_name)));
       if (toolCalls.length === 0) continue;
       pushSteps(blocks, toolCalls, event, index);
       continue;
