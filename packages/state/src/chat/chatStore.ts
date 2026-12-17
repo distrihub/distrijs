@@ -32,6 +32,7 @@ import {
   ApiError,
   uuid,
 } from '@distri/core';
+import { compareCredentialKeys } from '@distri/core';
 import { DistriAnyTool, DistriUiToolLike, ToolCallStatus, RenderingMode, ChatSessionSettings, StreamingIndicator } from './types';
 import { AttemptFilter, windowInstanceId } from './durable';
 
@@ -336,6 +337,12 @@ export interface ChatStateStore extends ChatState {
   setOnToolDelivered: (fn: ((taskId: string | undefined, toolCallId: string) => void) | undefined) => void;
   /** Durable runs: send again every answer kept as `undelivered`. */
   resendUndelivered: () => Promise<void>;
+  /**
+   * The client now sends as `identity` (`credentialKey()`): kept answers of
+   * anyone else stop being resent and show as not delivered. A sign-out (no
+   * identity) keeps them; the same person signing back in sends them.
+   */
+  dropResendsOfOthers: (identity: string) => void;
   /** Durable runs: set whether the server parks runs (see `durableRuns`). */
   setDurableRuns: (durable: boolean) => void;
   /** `durableRuns`: the agent card declares the durable-runs extension. */
@@ -477,7 +484,15 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     const r = resends.get(id);
     if (r?.timer) clearTimeout(r.timer);
     resends.delete(id);
+    answerAs.delete(id);
   };
+  /**
+   * Whom each answer belongs to (the client's `credentialKey()` when it was
+   * first sent). A kept answer is sent again only as that person and
+   * workspace, never as someone who signed in since.
+   */
+  const answerAs = new Map<string, string>();
+  const NOT_DELIVERED_OTHER = 'Not delivered: someone else signed in before this answer could be sent';
 
   // Durable runs: tool calls this store has started (claimed and run). A
   // client tool runs at most once here, whichever path brought it — the live
@@ -1440,6 +1455,15 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   onToolDelivered: undefined,
   setOnToolDelivered: (fn) => set({ onToolDelivered: fn }),
 
+  dropResendsOfOthers: (identity: string) => {
+    for (const [id, owner] of [...answerAs.entries()]) {
+      if (compareCredentialKeys(owner, identity) !== 'different') continue;
+      if (!get().toolCalls.get(id)?.undelivered) continue;
+      stopResend(id);
+      get().updateToolCallStatus(id, { status: 'error', undelivered: undefined, error: NOT_DELIVERED_OTHER });
+    }
+  },
+
   resendUndelivered: async () => {
     const sends: Promise<void>[] = [];
     for (const call of get().toolCalls.values()) {
@@ -1558,7 +1582,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       //    by `isStreaming`.
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
-        await agent.completeTool(result);
+        // Whom this answer belongs to: taken at its first send, kept for every resend.
+        const id = toolCall.tool_call_id;
+        let asIdentity = answerAs.get(id);
+        if (asIdentity === undefined) {
+          const key = (agent as { client?: { credentialKey?: () => string } }).client?.credentialKey?.();
+          if (key && key.slice(key.indexOf('#') + 1)) {
+            asIdentity = key;
+            answerAs.set(id, key);
+          }
+        }
+        await (asIdentity ? agent.completeTool(result, { asIdentity }) : agent.completeTool(result));
         // The send can take up to ~31 s: the chat may have been cleared or
         // switched agent meanwhile. Only a call still shown here, on the same
         // agent, updates the chat or follows its task.
@@ -1584,6 +1618,19 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       console.log(`✅ Tool completion sent to agent`);
 
     } catch (error) {
+      if ((error as { code?: string } | null)?.code === 'CREDENTIALS_CHANGED') {
+        // Someone else signed in (or another workspace) before it could go: it is
+        // never sent as them. Shown as not delivered; no more resends.
+        stopResend(toolCall.tool_call_id);
+        startedToolCallIds.delete(toolCall.tool_call_id);
+        get().updateToolCallStatus(toolCall.tool_call_id, {
+          status: 'error',
+          undelivered: undefined,
+          error: NOT_DELIVERED_OTHER,
+          endTime: Date.now(),
+        });
+        return;
+      }
       if (isClosedCallError(error)) {
         stopResend(toolCall.tool_call_id);
         // 409: the call is closed. Expired → the agent got a timed-out
@@ -1960,6 +2007,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
   clearAllStates: () => {
     for (const id of [...resends.keys()]) stopResend(id);
+    answerAs.clear();
     get().abortPendingClaims();
     set({
       contextBudgets: new Map(),

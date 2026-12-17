@@ -211,8 +211,13 @@ export function useChat({
   // Signed in as someone else, switched workspace or signed out: claims still retrying
   // stop (they were the previous person's).
   useEffect(() => {
-    const c = (agent as { client?: { onCredentialsChange?: (l: () => void) => () => void } } | null)?.client;
-    return c?.onCredentialsChange?.(() => store.getState().abortPendingClaims?.());
+    const c = (agent as { client?: { onCredentialsChange?: (l: () => void) => () => void; credentialKey?: () => string } } | null)?.client;
+    return c?.onCredentialsChange?.(() => {
+      store.getState().abortPendingClaims?.();
+      // Kept answers of someone else are never sent as the new person.
+      const key = c.credentialKey?.();
+      if (key !== undefined) store.getState().dropResendsOfOthers?.(key);
+    });
   }, [agent, store]);
 
   // Reset state when agent changes

@@ -910,6 +910,100 @@ describe('#112 second review: regressions', () => {
     }
   });
 
+  /**
+   * A kept answer belongs to whom it was first sent as (security review of #136).
+   * The fake agent's completeTool acts as the client does: no token → NO_TOKEN;
+   * an `asIdentity` that is not whom the client sends as now → CREDENTIALS_CHANGED,
+   * nothing sent. `sentAs` lists whom each request that went out carried.
+   */
+  function owned(first: 'sign-out' | 'server-error') {
+    let who = 'w1#sub:x';
+    let calls = 0;
+    const sentAs: string[] = [];
+    const agent = fakeServer().agentFor({
+      resubscribe: vi.fn(() => streamOf([])),
+      completeTool: vi.fn(async (_r: unknown, opts?: { asIdentity?: string }) => {
+        calls += 1;
+        if (calls === 1) {
+          if (first === 'sign-out') {
+            who = 'w1#'; // X signs out while the answer is on its way
+            throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+          }
+          sentAs.push(who);
+          throw Object.assign(new Error('Service unavailable'), { statusCode: 503 });
+        }
+        if (who.endsWith('#')) throw Object.assign(new Error('No token'), { code: 'NO_TOKEN' });
+        if (opts?.asIdentity && opts.asIdentity !== who) throw Object.assign(new Error('changed'), { code: 'CREDENTIALS_CHANGED' });
+        sentAs.push(who);
+        return { status: 'completed' };
+      }),
+    });
+    (agent as unknown as { client: unknown }).client = { credentialKey: () => who };
+    return { agent, sentAs, signIn: (k: string) => (who = k) };
+  }
+
+  for (const first of ['sign-out', 'server-error'] as const) {
+    it(`(K-${first}) a kept answer of X is never sent as Y: timer and resendUndelivered send nothing, the call says not delivered`, async () => {
+      vi.useFakeTimers();
+      try {
+        const { agent, sentAs, signIn } = owned(first);
+        const { store } = setup(agent, []);
+        store.getState().setDurableRuns(true);
+        store.getState().processMessage(history[1] as DistriChatMessage, false);
+        await store.getState().completeTool(call, answer);
+        expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+        signIn('w1#sub:y');
+        await vi.advanceTimersByTimeAsync(15_000); // the timed resend
+        await store.getState().resendUndelivered();
+        expect(sentAs).not.toContain('w1#sub:y');
+        expect(store.getState().toolCalls.get('c1')).toMatchObject({ status: 'error', undelivered: undefined });
+        expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+        const tries = (agent.completeTool as ReturnType<typeof vi.fn>).mock.calls.length;
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect((agent.completeTool as ReturnType<typeof vi.fn>).mock.calls.length).toBe(tries);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it('(K-back) X signs out, the answer is kept, X signs back in: it goes through', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, sentAs, signIn } = owned('sign-out');
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBe(true);
+      signIn('w1#sub:x');
+      store.getState().dropResendsOfOthers('w1#sub:x'); // what useChat does on the change: X's own are kept
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sentAs).toEqual(['w1#sub:x']);
+      expect(store.getState().toolCalls.get('c1')?.undelivered).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('(K-drop) on a change to Y, the resend timers of X are stopped and the call says not delivered', async () => {
+    vi.useFakeTimers();
+    try {
+      const { agent, signIn } = owned('server-error');
+      const { store } = setup(agent, []);
+      store.getState().setDurableRuns(true);
+      store.getState().processMessage(history[1] as DistriChatMessage, false);
+      await store.getState().completeTool(call, answer);
+      signIn('w1#sub:y');
+      store.getState().dropResendsOfOthers('w1#sub:y');
+      expect(store.getState().toolCalls.get('c1')?.error).toMatch(/Not delivered/);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(agent.completeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('(B) a kept answer is resent on a timer when no stream reconnects, then follows', async () => {
     vi.useFakeTimers();
     try {
