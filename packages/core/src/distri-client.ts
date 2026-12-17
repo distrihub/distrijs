@@ -1,5 +1,16 @@
 import { uuid } from './uuid';
-import { DEFAULT_RETRY_AFTER_MS, RateLimitGate, WRITE_RETRY_TOTAL_MS, peekJson, retryAfterMs, sendWithRetry } from './rate-limit';
+import {
+  DEFAULT_RETRY_AFTER_MS,
+  RateLimitGate,
+  WRITE_RETRY_TOTAL_MS,
+  fingerprint,
+  isRequestFailure,
+  markRequestFailure,
+  peekJson,
+  retryAfterMs,
+  sendWithRetry,
+} from './rate-limit';
+import { backgroundCredentialKey } from './background-calls';
 import {
   endUserListQueryString,
   endUserPath,
@@ -371,12 +382,6 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   return out;
 }
 
-/** Errors thrown by `fetchImpl` itself: the request failed on the way (see completeTool). */
-const requestFailures = new WeakSet<object>();
-
-function isRequestFailure(error: unknown): boolean {
-  return error !== null && typeof error === 'object' && requestFailures.has(error);
-}
 
 export class DistriClient {
   private config: ResolvedConfig;
@@ -399,6 +404,10 @@ export class DistriClient {
    * Polls ask {@link rateLimitedForMs} and wait it out.
    */
   readonly rateLimit: RateLimitGate;
+  /** Told when whom the client sends as changes (see {@link onCredentialsChange}). */
+  private credentialListeners = new Set<() => void>();
+  /** The credential key last announced. */
+  private announcedKey?: string;
 
   constructor(config: DistriClientConfig) {
     const headers: Record<string, string> = { ...config.headers };
@@ -436,6 +445,7 @@ export class DistriClient {
     };
     // Only a browser page has other tabs to tell.
     this.rateLimit = new RateLimitGate(typeof window !== 'undefined' ? `distri-rate-limit:${this.config.baseUrl}` : undefined);
+    this.credentialsChanged();
 
     // Auto-register distri_request so agents can call the platform API
     this.registerHttpTool('distri_request', {
@@ -516,6 +526,48 @@ export class DistriClient {
     } else {
       delete this.config.headers['X-Workspace-Id'];
     }
+    this.credentialsChanged();
+  }
+
+  /**
+   * Told whenever whom the client sends as changes: another person's token
+   * (`setTokens`, a refresh that names someone else), a sign-out, another
+   * workspace. A refresh of the same person's token is not a change. Returns
+   * the unsubscribe.
+   */
+  onCredentialsChange(listener: () => void): () => void {
+    this.credentialListeners.add(listener);
+    return () => this.credentialListeners.delete(listener);
+  }
+
+  /**
+   * Whether requests carry a fixed auth header from `config.headers` (an API
+   * key, a non-Bearer `Authorization`) rather than a token the client manages:
+   * then the client cannot say whom it signs in as.
+   */
+  hasStaticAuth(): boolean {
+    return this.hasStaticAuthHeader();
+  }
+
+  /** Closes what the client holds open (the rate-limit channel to the other tabs). Safe to call twice. */
+  dispose(): void {
+    this.rateLimit.close();
+    this.credentialListeners.clear();
+  }
+
+  /** Re-keys the rate-limit gate and tells the listeners when whom the client sends as changed. */
+  private credentialsChanged(): void {
+    const key = backgroundCredentialKey(this);
+    if (key === this.announcedKey) return;
+    this.announcedKey = key;
+    this.rateLimit?.setIdentity(fingerprint(key));
+    this.credentialListeners?.forEach((l) => {
+      try {
+        l();
+      } catch {
+        // one listener's failure never stops the others
+      }
+    });
   }
 
   /**
@@ -744,6 +796,7 @@ export class DistriClient {
     if (tokens.refreshToken) {
       this.refreshToken = tokens.refreshToken;
     }
+    this.credentialsChanged();
   }
 
   /**
@@ -752,6 +805,7 @@ export class DistriClient {
   resetTokens(): void {
     this.accessToken = undefined;
     this.refreshToken = undefined;
+    this.credentialsChanged();
   }
 
   /**
@@ -2142,7 +2196,10 @@ export class DistriClient {
    * the last response; throws when the last try failed on the way, or at once
    * for an error raised before the request.
    */
-  private sendWrite(send: () => Promise<Response>, options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number } = {}): Promise<Response> {
+  private sendWrite(
+    send: () => Promise<Response>,
+    options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number; signal?: AbortSignal } = {},
+  ): Promise<Response> {
     return sendWithRetry(send, {
       ...options,
       isRetryableError: isRequestFailure,
@@ -2252,15 +2309,18 @@ export class DistriClient {
    * tool: `POST /pending-calls/{id}/claim {instance_id}`. A 409 means another
    * instance holds the claim (`claimed: false`).
    */
-  async claimPendingCall(id: string, instanceId: string): Promise<ClaimPendingCallResult> {
+  async claimPendingCall(id: string, instanceId: string, options: { signal?: AbortSignal } = {}): Promise<ClaimPendingCallResult> {
     // Sent again on a 429, the network failing or a 5xx (bounded): a claim refused
-    // by the rate limit would leave the call to run nowhere.
-    const response = await this.sendWrite(() =>
-      this.fetchAbsolute(`${this.config.baseUrl}/pending-calls/${encodeURIComponent(id)}/claim`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instance_id: instanceId }),
-      }, { retryAttempts: 0 }),
+    // by the rate limit would leave the call to run nowhere. `signal` stops the
+    // tries (a chat that unmounts): the last answer, or an abort, is thrown.
+    const response = await this.sendWrite(
+      () =>
+        this.fetchAbsolute(`${this.config.baseUrl}/pending-calls/${encodeURIComponent(id)}/claim`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ instance_id: instanceId }),
+        }, { retryAttempts: 0, signal: options.signal }),
+      { signal: options.signal },
     );
     const payload = (await this.readJson(response)) as Record<string, unknown> | undefined;
     if (response.status === 409) {
@@ -2713,6 +2773,8 @@ export class DistriClient {
     if (refreshToken) {
       this.refreshToken = refreshToken;
     }
+    // The token cleared while a refresh runs is not announced: only whom the new one names.
+    this.credentialsChanged();
   }
 
   /**
@@ -2929,7 +2991,7 @@ export class DistriClient {
         } catch (fetchError) {
           // The request itself failed (any fetch: the platform's TypeError,
           // expo/fetch's FetchError, a timeout's abort): a retry may work.
-          if (fetchError !== null && typeof fetchError === 'object') requestFailures.add(fetchError);
+          markRequestFailure(fetchError);
           throw fetchError;
         } finally {
           clearTimeout(timeoutId);
@@ -3029,10 +3091,15 @@ export class DistriClient {
     return resp.json()
   }
 
-  public async fetch(input: RequestInfo | URL, initialInit?: RequestInit): Promise<Response> {
+  /**
+   * `fetch` against the base URL, with the client's auth. `retryAttempts`
+   * overrides how often a request that failed on the way is sent again (a
+   * caller with its own retries passes 0).
+   */
+  public async fetch(input: RequestInfo | URL, initialInit?: RequestInit, options?: { retryAttempts?: number }): Promise<Response> {
     // Construct the full URL using baseUrl
     const url = `${this.config.baseUrl}${input}`;
-    return this.fetchAbsolute(url, initialInit);
+    return this.fetchAbsolute(url, initialInit, options?.retryAttempts !== undefined ? { retryAttempts: options.retryAttempts } : undefined);
   }
 
   /**

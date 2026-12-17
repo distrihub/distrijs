@@ -16,6 +16,41 @@
  *   adding to the bucket.
  */
 
+/**
+ * A short fingerprint of a string (two 32-bit lanes, 64 bits: cyrb53's
+ * mixing). Not reversible: a token or an identity is never sent as it is.
+ */
+export function fingerprint(value: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Errors a client's `fetchImpl` itself threw: the request failed on the way
+ * (the platform's TypeError, expo/fetch's FetchError, a timeout's abort). Only
+ * these are worth sending a write again for; an error before the request (a
+ * token refresh that failed, an interceptor that threw) is not.
+ */
+const requestFailures = new WeakSet<object>();
+
+/** Marks an error as the request failing on the way (see {@link isRequestFailure}). */
+export function markRequestFailure(error: unknown): void {
+  if (error !== null && typeof error === 'object') requestFailures.add(error);
+}
+
+/** The request failed on the way (a network error): the same write may go through later. */
+export function isRequestFailure(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && requestFailures.has(error);
+}
+
 /** How long the writes that must not be lost keep trying, in all (ms). */
 export const WRITE_RETRY_TOTAL_MS = 5 * 60_000;
 /** Assumed when a 429 names no wait: the server's window is a minute. */
@@ -220,11 +255,15 @@ export const defaultChannelFactory: ChannelFactory = (name) => {
 /**
  * Until when a client is rate limited. A 429 anywhere closes it for the wait
  * the server asked; polls ask {@link remainingMs} before they go and wait it
- * out. With a channel name, the tabs of one origin tell each other (they
- * share the server's bucket): a 429 in one pauses the polls of all.
+ * out. With a channel name, the tabs of one origin tell each other: a 429 in
+ * one pauses the polls of the others signed in as the same person and
+ * workspace (the server's bucket), named by {@link setIdentity} (a
+ * fingerprint, never a token). A tab signed in as someone else ignores it,
+ * and a change of identity opens the gate.
  */
 export class RateLimitGate {
   private until = 0;
+  private identity = '';
   private channel: ChannelLike | null = null;
   private listeners = new Set<(untilMs: number) => void>();
 
@@ -239,9 +278,19 @@ export class RateLimitGate {
   }
 
   private onMessage = (event: { data: unknown }): void => {
-    const d = event.data as { type?: unknown; until?: unknown } | null;
-    if (d && d.type === 'rate_limited' && typeof d.until === 'number') this.extend(d.until, false);
+    const d = event.data as { type?: unknown; until?: unknown; who?: unknown } | null;
+    if (!d || d.type !== 'rate_limited' || typeof d.until !== 'number') return;
+    // Another person's or workspace's bucket is not ours.
+    if (d.who !== this.identity) return;
+    this.extend(d.until, false);
   };
+
+  /** Whom this client sends as now (a fingerprint). Another one opens the gate: its bucket is not the old one's. */
+  setIdentity(identity: string): void {
+    if (identity === this.identity) return;
+    this.identity = identity;
+    this.until = 0;
+  }
 
   /** A 429 asked to wait `waitMs`. */
   note(waitMs: number): void {
@@ -253,7 +302,7 @@ export class RateLimitGate {
     this.until = until;
     if (tell) {
       try {
-        this.channel?.postMessage({ type: 'rate_limited', until });
+        this.channel?.postMessage({ type: 'rate_limited', until, who: this.identity });
       } catch {
         // a closed channel: this tab still waits
       }

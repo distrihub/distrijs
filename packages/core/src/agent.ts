@@ -510,8 +510,8 @@ export class Agent {
   }
 
   /** Claim a pending call before running it; `claimed: false` means another window has it. */
-  async claimPendingCall(id: string, instanceId: string): Promise<ClaimPendingCallResult> {
-    return this.client.claimPendingCall(id, instanceId);
+  async claimPendingCall(id: string, instanceId: string, options: { signal?: AbortSignal } = {}): Promise<ClaimPendingCallResult> {
+    return this.client.claimPendingCall(id, instanceId, options);
   }
 
   /**

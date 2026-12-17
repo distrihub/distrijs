@@ -32,6 +32,8 @@ import {
   DEFAULT_RETRY_AFTER_MS,
   WRITE_RETRY_TOTAL_MS,
   backoffMs,
+  fingerprint,
+  isRequestFailure,
   jitterAfter,
   rateLimitedForMs,
   retryAfterMs,
@@ -162,18 +164,7 @@ export function tokenSubject(token: string | null | undefined): string | null {
  * token with no readable subject still names one person, and two such tokens
  * all but never collide. Not reversible; the token itself is never kept.
  */
-function tokenFingerprint(token: string): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < token.length; i++) {
-    const c = token.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
-}
+const tokenFingerprint = fingerprint;
 
 /**
  * Who a token signs in, for background serving: its `sub`, else (no readable
@@ -354,13 +345,20 @@ function lease(
   retry: LeaseRetry = {},
 ): Promise<Response> {
   const send = () =>
-    client.fetch(`/pending-calls/${encodeURIComponent(id)}/${op}`, {
-      ...init,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    });
-  return retry === false ? send() : sendWithRetry(send, retry);
+    client.fetch(
+      `/pending-calls/${encodeURIComponent(id)}/${op}`,
+      {
+        ...init,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      },
+      // The retries are here: the client's own would stack on them.
+      retry === false ? undefined : { retryAttempts: 0 },
+    );
+  // Only the request failing on the way is tried again, never an error before it
+  // (a token refresh that failed): that one is the caller's to see.
+  return retry === false ? send() : sendWithRetry(send, { isRetryableError: isRequestFailure, ...retry });
 }
 
 /** `POST /v1/pending-calls/{id}/claim {instance_id, lease_secs}`. */

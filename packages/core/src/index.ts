@@ -139,6 +139,8 @@ export {
   rateLimitedForMs,
   backoffMs,
   isRetryableStatus,
+  isRequestFailure,
+  fingerprint,
   RateLimitGate,
   WRITE_RETRY_TOTAL_MS,
   DEFAULT_RETRY_AFTER_MS,

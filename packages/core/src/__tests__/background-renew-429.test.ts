@@ -56,4 +56,54 @@ describe('BackgroundCallRunner: renewals under a rate limit', () => {
     expect(runner.state.recent[0].outcome).toBe('completed')
     await runner.stop()
   })
+
+  it('another tab took the call while the lease lapsed: this run is aborted and its result never sent', async () => {
+    const calls: string[] = []
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    let claims = 0
+    const fetch = vi.fn(async (path: string) => {
+      const op = path.split('?')[0].split('/').pop()!
+      calls.push(op)
+      const until = new Date(Date.now() + 120_000).toISOString()
+      if (op === 'claim') {
+        claims += 1
+        // The first claim is ours; by the re-claim, tab-2 holds it.
+        return claims === 1 ? json(200, { claimed: true, until }) : json(409, { claimed: false, status: 'claimed', mine: false, claimed_by: 'tab-2', until })
+      }
+      if (op === 'renew') return json(429, { error: 'rate_limit_exceeded', retry_after: 60 })
+      return json(200, { status: 'completed' })
+    })
+    let signal: AbortSignal | undefined
+    let finish!: (v: unknown) => void
+    const handler = vi.fn((_input: unknown, ctx?: { signal: AbortSignal }) => {
+      signal = ctx?.signal
+      return new Promise((r) => (finish = r))
+    })
+    const events = new Set<(e: unknown) => void>()
+    const runner = new BackgroundCallRunner({
+      client: { fetch, answerQuestion: vi.fn(), subscribeEvents: vi.fn() } as never,
+      tools: [{ name: 'lookup', background: true, handler }],
+      events: { subscribe: (l) => (events.add(l as never), () => events.delete(l as never)) },
+      pollMs: 0,
+      unloadTarget: null,
+      instanceId: 'tab-1',
+    })
+    runner.start()
+    events.forEach((l) =>
+      l({ type: 'client_tool.waiting', callId: 'c1', taskId: 't1', data: { call_id: 'c1', task_id: 't1', tool: 'lookup', input: {} } }),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(handler).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(120_000) // renewals fail through the lease; the re-claim finds tab-2
+    expect(calls.filter((c) => c === 'claim')).toHaveLength(2)
+    expect(signal?.aborted).toBe(true)
+    expect(runner.state.running).toEqual([])
+    expect(runner.state.recent[0].outcome).toBe('claim_lost')
+    finish('late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).not.toContain('complete')
+    await runner.stop()
+  })
 })
+
