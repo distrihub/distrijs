@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import React from 'react'
 import { renderHook, waitFor, cleanup, act } from '@testing-library/react'
-import type { TaskSummary } from '@distri/core'
+import { DistriClient, type TaskSummary } from '@distri/core'
+import { pollIdentity } from '../useBackgroundTasks'
 import { useBackgroundTasks } from '../useBackgroundTasks'
 import { createChatStore, ChatStoreContext, type ChatStore } from '../stores/chatStateStore'
 import { DistriContext } from '../DistriProvider'
@@ -405,6 +406,78 @@ describe('useBackgroundTasks', () => {
       act(() => client.setToken('token-x'))
       await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
       expect(client.listTasks).toHaveBeenCalledTimes(1)
+      h.unmount()
+    })
+
+    const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+    const jwt = (sub: string, expSecondsFromNow: number) =>
+      `${b64url({ alg: 'none' })}.${b64url({ sub, exp: Math.floor(Date.now() / 1000) + expSecondsFromNow })}.sig`
+    /** A real client whose listTasks the test answers. */
+    function realClient(config: ConstructorParameters<typeof DistriClient>[0]) {
+      const client = new DistriClient(config)
+      const listTasks = vi.fn(async () => [summary({ id: ROOT, status: 'running' })])
+      Object.assign(client, { listTasks, cancelTask: vi.fn() })
+      return { client, listTasks }
+    }
+    const solo = { locks: null, visibility: null }
+
+    it('a render during a token refresh (the token cleared for a moment) keeps polling and keeps its tasks', async () => {
+      let land!: (token: string) => void
+      const { client, listTasks } = realClient({
+        baseUrl: 'http://api.test/v1',
+        accessToken: jwt('u1', -10), // expired: the next request refreshes it
+        onTokenRefresh: () => new Promise<string>((r) => (land = r)),
+      })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 30, pollEnv: solo }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      void client.ensureAccessToken() // the refresh starts: the client holds no token now
+      expect(client.getTokens().accessToken).toBeUndefined()
+      h.rerender()
+      expect(h.result.current.tasks).toHaveLength(1)
+      const before = listTasks.mock.calls.length
+      await waitFor(() => expect(listTasks.mock.calls.length).toBeGreaterThan(before + 1))
+      await act(async () => land(jwt('u1', 3600))) // the same person again
+      const after = listTasks.mock.calls.length
+      await waitFor(() => expect(listTasks.mock.calls.length).toBeGreaterThan(after + 1))
+      expect(h.result.current.tasks).toHaveLength(1)
+      h.unmount()
+    })
+
+    it('a client with no auth at all (a local server, cookie auth) polls on its own', async () => {
+      const { client, listTasks } = realClient({ baseUrl: 'http://localhost:3033/v1' })
+      expect(pollIdentity(client)).toEqual({ mode: 'solo' })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000 }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      expect(listTasks).toHaveBeenCalledTimes(1)
+      // One that manages tokens and holds none is signed out: nothing.
+      expect(pollIdentity(new DistriClient({ baseUrl: 'http://x', onTokenRefresh: async () => null }))).toEqual({ mode: 'none' })
+      h.unmount()
+    })
+
+    it('a workspace switch with the same token re-keys the poll; lock and channel names carry no workspace or person', async () => {
+      const env = crossTabEnv()
+      const names: string[] = []
+      const record = {
+        ...env,
+        channel: (name: string) => {
+          names.push(name)
+          return env.channel(name)
+        },
+      }
+      const { client, listTasks } = realClient({ baseUrl: 'http://api.test/v1', accessToken: jwt('u1', 3600), workspaceId: 'w1' })
+      const store = createChatStore()
+      const h = renderHook(() => useBackgroundTasks('thread-1', { pollMs: 60_000, pollEnv: record }), { wrapper: makeWrapper(store, client as never) })
+      await waitFor(() => expect(h.result.current.tasks).toHaveLength(1))
+      expect(listTasks).toHaveBeenCalledTimes(1)
+      act(() => {
+        client.workspaceId = 'w2'
+      })
+      await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2))
+      const pollNames = names.filter((n) => n.startsWith('distri-poll:'))
+      expect(new Set(pollNames).size).toBe(2)
+      for (const n of pollNames) expect(n).not.toMatch(/w1|w2|u1|thread-1/)
       h.unmount()
     })
 

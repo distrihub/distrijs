@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { SharedPoller, backgroundCredentialKey, rateLimitedForMs, type SharedPollerEnv, type TaskSummary, type TaskSummaryStatus } from '@distri/core';
+import { SharedPoller, backgroundCredentialKey, fingerprint, rateLimitedForMs, type SharedPollerEnv, type TaskSummary, type TaskSummaryStatus } from '@distri/core';
 import { useDistri } from './DistriProvider';
 import { useChatStoreApi, type ChatStore, type TaskState } from './stores/chatStateStore';
 
@@ -114,24 +114,47 @@ export function mergeTaskSummaries(store: ChatStore, summaries: TaskSummary[]): 
 export type PollIdentity = { mode: 'shared'; key: string } | { mode: 'solo' } | { mode: 'none' };
 
 type IdentityClient = {
+  credentialKey?: () => string;
+  managesTokens?: () => boolean;
   getTokens?: () => { accessToken?: string };
   hasStaticAuth?: () => boolean;
   workspaceId?: string;
 };
 
+/**
+ * Whom `client` polls as. Read from what the client last announced
+ * (`credentialKey()`), never from the token it holds right now: a refresh
+ * clears that token for a moment, and that is no sign-out. A client with no
+ * auth at all (a local server, cookie auth) polls on its own.
+ */
 export function pollIdentity(client: unknown): PollIdentity {
   if (!client) return { mode: 'none' };
   const c = client as IdentityClient;
-  if (typeof c.getTokens !== 'function') return { mode: 'solo' };
-  let token: string | undefined;
-  try {
-    token = c.getTokens().accessToken || undefined;
-  } catch {
-    token = undefined;
+  let key: string;
+  if (typeof c.credentialKey === 'function') {
+    key = c.credentialKey();
+  } else if (typeof c.getTokens === 'function') {
+    let token: string | undefined;
+    try {
+      token = c.getTokens().accessToken || undefined;
+    } catch {
+      token = undefined;
+    }
+    key = token ? backgroundCredentialKey(c as Parameters<typeof backgroundCredentialKey>[0], token) : `${c.workspaceId ?? ''}#`;
+  } else {
+    return { mode: 'solo' };
   }
-  if (token) return { mode: 'shared', key: backgroundCredentialKey(c as Parameters<typeof backgroundCredentialKey>[0], token) };
+  const who = key.slice(key.indexOf('#') + 1);
+  if (who) return { mode: 'shared', key };
   if (c.hasStaticAuth?.()) return { mode: 'solo' };
+  // Manages tokens and holds none: signed out, or not signed in yet. No auth at all: alone.
+  if (typeof c.managesTokens === 'function') return c.managesTokens() ? { mode: 'none' } : { mode: 'solo' };
   return { mode: 'none' };
+}
+
+function identityKeyOf(client: unknown): string {
+  const identity = pollIdentity(client);
+  return identity.mode === 'shared' ? `shared:${identity.key}` : identity.mode;
 }
 
 export interface UseBackgroundTasksOptions {
@@ -233,13 +256,23 @@ export function useBackgroundTasks(
   // Whom the client sends as: the provider changes the token and the workspace in
   // place, and the client says so (onCredentialsChange).
   const [credentialTick, credentialsChanged] = useReducer((n: number) => n + 1, 0);
+  /** The poller running now, and whom it polls as. */
+  const running = useRef<{ poller: SharedPoller<TaskSummary[]>; identityKey: string } | null>(null);
   useEffect(() => {
     const c = client as (typeof client & { onCredentialsChange?: (l: () => void) => () => void }) | null;
-    return c?.onCredentialsChange?.(credentialsChanged);
+    return c?.onCredentialsChange?.(() => {
+      // Stop at once, before React renders: no answer for the old person is merged meanwhile.
+      const now = running.current;
+      if (now && now.identityKey !== identityKeyOf(client)) {
+        now.poller.stop();
+        running.current = null;
+        setTasks([]);
+      }
+      credentialsChanged();
+    });
   }, [client]);
   void credentialTick;
-  const identity = pollIdentity(client);
-  const identityKey = identity.mode === 'shared' ? `shared:${identity.key}` : identity.mode;
+  const identityKey = identityKeyOf(client);
   const identityKeyRef = useRef(identityKey);
   identityKeyRef.current = identityKey;
 
@@ -255,11 +288,16 @@ export function useBackgroundTasks(
     }
     const c = client as typeof client & { baseUrl?: string };
     const shared = identityKey.startsWith('shared:');
-    const poller = new SharedPoller<TaskSummary[]>({
-      key: `background-tasks|${c.baseUrl ?? ''}|${identityKey}|${threadId}|${parentTaskId ?? ''}`,
+    // The lock and channel names carry a fingerprint, never the workspace or the person.
+    const poller: SharedPoller<TaskSummary[]> = new SharedPoller<TaskSummary[]>({
+      key: `background-tasks|${fingerprint(`${c.baseUrl ?? ''}|${identityKey}|${threadId}|${parentTaskId ?? ''}`)}`,
       intervalMs: pollMs,
       fetch: () => client.listTasks({ threadId, parentTaskId }),
-      onData: merge,
+      onData: (summaries) => {
+        // Signed in as someone else since: not theirs.
+        if (identityKeyOf(client) !== identityKey) return;
+        merge(summaries);
+      },
       onError: (err) => console.warn('[useBackgroundTasks] poll failed:', err),
       // Everything terminal: polling stops until refresh()/deps change.
       keepPolling: (summaries) => summaries.some((s) => !TERMINAL_STATUSES.has(s.status)),
@@ -268,11 +306,13 @@ export function useBackgroundTasks(
       env: shared ? pollEnvRef.current : { ...pollEnvRef.current, locks: null },
     });
     tickRef.current = () => poller.refresh();
+    running.current = { poller, identityKey };
     poller.start();
 
     return () => {
       tickRef.current = null;
       poller.stop();
+      if (running.current?.poller === poller) running.current = null;
       // The next person (or nobody) sees none of these tasks.
       setTasks([]);
     };
