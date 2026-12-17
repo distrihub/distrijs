@@ -481,6 +481,26 @@ describe('useBackgroundTasks', () => {
       h.unmount()
     })
 
+    it('the one-off refresh (no loop mounted) drops its answer when another person signed in while it was on its way', async () => {
+      const store = createChatStore()
+      const client = signedIn('token-x')
+      let answer!: (rows: TaskSummary[]) => void
+      client.listTasks.mockImplementationOnce(() => new Promise<TaskSummary[]>((r) => (answer = r)))
+      const h = renderHook(() => useBackgroundTasks('thread-1', { enabled: false }), { wrapper: makeWrapper(store, client) })
+      let done!: Promise<void>
+      act(() => {
+        done = h.result.current.refresh()
+      })
+      act(() => client.setToken('token-y'))
+      await act(async () => {
+        answer([summary({ id: ROOT, status: 'running' })])
+        await done
+      })
+      expect(h.result.current.tasks).toEqual([])
+      expect(store.getState().tasks.size).toBe(0)
+      h.unmount()
+    })
+
     it('a 429 holds the next poll back for its retry_after instead of polling every pollMs', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
       try {

@@ -208,6 +208,13 @@ export function useChat({
     };
   }, [controller]); // controller is stable for the lifetime of this hook instance
 
+  // Signed in as someone else, switched workspace or signed out: claims still retrying
+  // stop (they were the previous person's).
+  useEffect(() => {
+    const c = (agent as { client?: { onCredentialsChange?: (l: () => void) => () => void } } | null)?.client;
+    return c?.onCredentialsChange?.(() => store.getState().abortPendingClaims?.());
+  }, [agent, store]);
+
   // Reset state when agent changes
   const agentNameRef = useRef<string | undefined>(undefined);
 

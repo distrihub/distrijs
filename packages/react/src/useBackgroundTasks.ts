@@ -250,7 +250,12 @@ export function useBackgroundTasks(
   /** One fetch+merge pass (no loop mounted). */
   const fetchAndMerge = useCallback(async (): Promise<void> => {
     if (!client || !threadId) return;
-    merge(await client.listTasks({ threadId, parentTaskId }));
+    const asked = identityKeyOf(client);
+    if (asked === 'none') return;
+    const summaries = await client.listTasks({ threadId, parentTaskId });
+    // Signed in as someone else (or out) while it was on its way: not theirs.
+    if (identityKeyOf(client) !== asked) return;
+    merge(summaries);
   }, [client, threadId, parentTaskId, merge]);
 
   // Whom the client sends as: the provider changes the token and the workspace in
