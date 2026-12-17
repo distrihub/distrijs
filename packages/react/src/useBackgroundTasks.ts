@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { SharedPoller, backgroundCredentialKey, rateLimitedForMs, type SharedPollerEnv, type TaskSummary, type TaskSummaryStatus } from '@distri/core';
 import { useDistri } from './DistriProvider';
 import { useChatStoreApi, type ChatStore, type TaskState } from './stores/chatStateStore';
@@ -102,6 +102,38 @@ export function mergeTaskSummaries(store: ChatStore, summaries: TaskSummary[]): 
   }
 }
 
+/**
+ * Whom a client polls as, for sharing a poll across tabs:
+ * - `shared`: it holds a token; `key` names the person and workspace (a token's
+ *   `sub`, else a fingerprint: never the token itself);
+ * - `solo`: it signs in with a fixed header (or cannot say), so whom it signs in
+ *   as is unknown: it polls on its own, never shared;
+ * - `none`: it manages tokens and holds none (signed out, or not signed in
+ *   yet): nothing is polled.
+ */
+export type PollIdentity = { mode: 'shared'; key: string } | { mode: 'solo' } | { mode: 'none' };
+
+type IdentityClient = {
+  getTokens?: () => { accessToken?: string };
+  hasStaticAuth?: () => boolean;
+  workspaceId?: string;
+};
+
+export function pollIdentity(client: unknown): PollIdentity {
+  if (!client) return { mode: 'none' };
+  const c = client as IdentityClient;
+  if (typeof c.getTokens !== 'function') return { mode: 'solo' };
+  let token: string | undefined;
+  try {
+    token = c.getTokens().accessToken || undefined;
+  } catch {
+    token = undefined;
+  }
+  if (token) return { mode: 'shared', key: backgroundCredentialKey(c as Parameters<typeof backgroundCredentialKey>[0], token) };
+  if (c.hasStaticAuth?.()) return { mode: 'solo' };
+  return { mode: 'none' };
+}
+
 export interface UseBackgroundTasksOptions {
   /**
    * Scope the listing to the sub-tree under this task (the task itself is
@@ -152,10 +184,14 @@ export interface UseBackgroundTasksResult {
  *  - a failed poll logs a warning and keeps polling (transient errors); a
  *    429 waits its `Retry-After` first, and no poll goes while the client is
  *    rate limited (the server counts all of a person's tabs together);
- *  - one tab polls for all: the tabs of one person on one thread share a
- *    {@link SharedPoller} (a Web Lock picks the tab, a `BroadcastChannel`
- *    carries its answers). Without those APIs every tab polls, and a hidden
- *    tab does not.
+ *  - one tab polls for all: the tabs of one person and workspace on one
+ *    thread share a {@link SharedPoller} (a Web Lock picks the tab, a
+ *    `BroadcastChannel` carries its answers). Without those APIs every tab
+ *    polls, and a hidden tab does not;
+ *  - it follows whom the client sends as ({@link pollIdentity}): another
+ *    person or workspace stops the old poller (its tasks are dropped) and
+ *    starts one under the new key; a sign-out stops it; before a token arrives
+ *    nothing polls. A client with a fixed auth header polls on its own.
  *
  * Must be mounted inside a `ChatStoreContext` subtree (i.e. under `<Chat>` /
  * `useChat`, or an explicit `ChatStoreContext.Provider`) and a
@@ -194,20 +230,33 @@ export function useBackgroundTasks(
     merge(await client.listTasks({ threadId, parentTaskId }));
   }, [client, threadId, parentTaskId, merge]);
 
+  // Whom the client sends as: the provider changes the token and the workspace in
+  // place, and the client says so (onCredentialsChange).
+  const [credentialTick, credentialsChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const c = client as (typeof client & { onCredentialsChange?: (l: () => void) => () => void }) | null;
+    return c?.onCredentialsChange?.(credentialsChanged);
+  }, [client]);
+  void credentialTick;
+  const identity = pollIdentity(client);
+  const identityKey = identity.mode === 'shared' ? `shared:${identity.key}` : identity.mode;
+  const identityKeyRef = useRef(identityKey);
+  identityKeyRef.current = identityKey;
+
   // Read once per poller: an inline object must not restart polling on every render.
   const pollEnvRef = useRef(opts.pollEnv);
   pollEnvRef.current = opts.pollEnv;
   useEffect(() => {
     if (!enabled || !client || !threadId) return;
-    const c = client as typeof client & { baseUrl?: string; workspaceId?: string };
-    let who = '';
-    try {
-      who = backgroundCredentialKey(c);
-    } catch {
-      who = '';
+    // Signed out, or no token yet: poll nothing, show nothing of anyone.
+    if (identityKey === 'none') {
+      setTasks([]);
+      return;
     }
+    const c = client as typeof client & { baseUrl?: string };
+    const shared = identityKey.startsWith('shared:');
     const poller = new SharedPoller<TaskSummary[]>({
-      key: `background-tasks|${c.baseUrl ?? ''}|${who}|${threadId}|${parentTaskId ?? ''}`,
+      key: `background-tasks|${c.baseUrl ?? ''}|${identityKey}|${threadId}|${parentTaskId ?? ''}`,
       intervalMs: pollMs,
       fetch: () => client.listTasks({ threadId, parentTaskId }),
       onData: merge,
@@ -215,7 +264,8 @@ export function useBackgroundTasks(
       // Everything terminal: polling stops until refresh()/deps change.
       keepPolling: (summaries) => summaries.some((s) => !TERMINAL_STATUSES.has(s.status)),
       rateLimitedForMs: () => rateLimitedForMs(client),
-      env: pollEnvRef.current,
+      // Whom a fixed header signs in as is unknown: never shared with other tabs.
+      env: shared ? pollEnvRef.current : { ...pollEnvRef.current, locks: null },
     });
     tickRef.current = () => poller.refresh();
     poller.start();
@@ -223,14 +273,16 @@ export function useBackgroundTasks(
     return () => {
       tickRef.current = null;
       poller.stop();
+      // The next person (or nobody) sees none of these tasks.
+      setTasks([]);
     };
-  }, [enabled, client, threadId, parentTaskId, pollMs, merge]);
+  }, [enabled, client, threadId, parentTaskId, pollMs, merge, identityKey]);
 
   const refresh = useCallback(async () => {
     if (tickRef.current) {
       await tickRef.current();
-    } else {
-      // No active loop (disabled or unmounted deps) — one-shot fetch.
+    } else if (identityKeyRef.current !== 'none') {
+      // No active loop (disabled or unmounted deps) — one-shot fetch; never signed out.
       await fetchAndMerge();
     }
   }, [fetchAndMerge]);

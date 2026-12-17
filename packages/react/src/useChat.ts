@@ -200,6 +200,8 @@ export function useChat({
       pendingDisposeRef.current = setTimeout(() => {
         pendingDisposeRef.current = undefined;
         controller.detach();
+        // Claims still retrying (a 429) stop with the chat.
+        store.getState().abortPendingClaims?.();
         // Clear any lingering streaming states on unmount
         cleanupRef.current?.();
       }, 0);
