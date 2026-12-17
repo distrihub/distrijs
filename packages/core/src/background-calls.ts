@@ -769,6 +769,8 @@ export class BackgroundCallRunner {
   private leaseRetry: LeaseRetry;
   /** Aborted on stop: claims retrying then send nothing more. */
   private life = new AbortController();
+  /** Aborted on halt (another person, a sign-out): releases still retrying stop too. */
+  private haltAbort = new AbortController();
   /** No list before this (epoch ms): a 429 asked to wait. */
   private listPausedUntil = 0;
   private listRetryTimer?: ReturnType<typeof setTimeout>;
@@ -841,6 +843,7 @@ export class BackgroundCallRunner {
     this.started = true;
     this.halted = false;
     this.life = new AbortController();
+    this.haltAbort = new AbortController();
     this.credentialKey = backgroundCredentialKey(this.client);
     // Started while a refresh had cleared the token: the first token seen is the person's.
     this.keyPending = this.credentialKey.endsWith('#');
@@ -888,7 +891,7 @@ export class BackgroundCallRunner {
     if (!mayRelease || held.length === 0) return;
     const auth = await this.authorize().catch(() => null);
     if (!auth) return;
-    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { headers: auth, retry: this.leaseRetry })));
+    await Promise.all(held.map((h) => releaseBackgroundCall(this.client, h.call.callId, this.instanceId, { headers: auth, retry: this.releaseRetry() })));
   }
 
   /** The client still sends as the person and workspace serving started with. */
@@ -992,8 +995,9 @@ export class BackgroundCallRunner {
   /** The person or workspace changed in place: forget everything, send nothing (no release either). */
   private halt(): void {
     this.halted = true;
-    // Claims still retrying stop: they would go on with the previous person's token.
+    // Claims and releases still retrying stop: they would go on with the previous person's token.
     this.life.abort();
+    this.haltAbort.abort();
     for (const h of [...this.held.values()]) this.drop(h);
     this.cardsById.clear();
     this.emit();
@@ -1009,7 +1013,7 @@ export class BackgroundCallRunner {
     }
     void this.authorize()
       .catch(() => null)
-      .then((auth) => auth && releaseBackgroundCall(this.client, callId, this.instanceId, { headers: auth, retry: this.leaseRetry }));
+      .then((auth) => auth && releaseBackgroundCall(this.client, callId, this.instanceId, { headers: auth, retry: this.releaseRetry() }));
   }
 
   /** The tab is closing: give back what it holds, with `keepalive` (best effort). */
@@ -1342,6 +1346,11 @@ export class BackgroundCallRunner {
     if (outcome.reason !== 'held_elsewhere') this.markDone(h.call.callId);
     this.lose(h);
     return false;
+  }
+
+  /** A release's retries: stopped by a halt (never by stop, which gives calls back). */
+  private releaseRetry(): LeaseRetry {
+    return this.leaseRetry === false ? false : { ...this.leaseRetry, signal: this.haltAbort.signal };
   }
 
   /** A claim's retries: the runner's, stopped when the runner stops (or `signal`: the call is dropped). */
