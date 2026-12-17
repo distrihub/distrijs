@@ -147,8 +147,13 @@ const tools = [
   dropped without a word. A **renewal** never retries past its lease (120 s): its tries stop 2 s before
   the lease ends. The next tick then claims the call again: if no other tab took it meanwhile, this tab
   keeps running it and sends its result; if one did, this tab's run is aborted and its result never
-  sent, and that tab serves the call. The 60 s list waits out a 429 (and any 429 this client, or
-  another tab of it, got) before it lists again, and lists never stack.
+  sent, and that tab serves the call. **So a lapsed lease can mean both tabs ran the tool**: the abort
+  comes after whatever the handler already did. The server keeps the result single-writer (only the
+  live claim's holder may `complete`, and the first answer wins), so the call gets one result, but a
+  handler with side effects should be safe to run twice. Only the request failing on the way is
+  retried, never an error before it (a token refresh that failed), and the client adds no retries of
+  its own under these. The 60 s list waits out a 429 (and any 429 this client, or another tab of the
+  same person and workspace, got) before it lists again, and lists never stack.
 
 Tools without `background: true` are untouched. They serve their own chat, as before.
 
