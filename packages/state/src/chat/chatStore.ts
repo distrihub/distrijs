@@ -299,6 +299,8 @@ export interface ChatStateStore extends ChatState {
   addMessage: (message: DistriChatMessage) => void;
   processMessage: (message: DistriChatMessage, isFromStream?: boolean) => void;
   clearAllStates: () => void;
+  /** Stop the claims still retrying (a 429, the network): the chat unmounts or starts afresh. */
+  abortPendingClaims: () => void;
   clearTask: (taskId: string) => void;
   getToolByName: (toolName: string) => ChatStateTool | undefined;
   completeRunningSteps: () => void;
@@ -484,6 +486,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   // Drops events of a superseded segment attempt (crash re-run).
   const attemptFilter = new AttemptFilter();
 
+  /** Aborted when the chat unmounts or clears: claims still retrying stop. */
+  let claimsAbort = new AbortController();
+
   // Claim a client tool call, then run it once.
   const claimAndRun = async (get: () => ChatStateStore, toolCall: ToolCall, tool: DistriAnyTool): Promise<void> => {
     const id = toolCall.tool_call_id;
@@ -500,8 +505,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     startedToolCallIds.add(id);
     if (durable) startedInThisPage.add(id);
     if (durable && agent) {
+      const signal = claimsAbort.signal;
       try {
-        const claim = await agent.claimPendingCall(id, get().instanceId);
+        const claim = await agent.claimPendingCall(id, get().instanceId, { signal });
+        if (signal.aborted) return;
         if (!claim.claimed) {
           // Another window runs it. Forget it here so a later sync can take
           // over if that window goes away (its claim lease runs out).
@@ -512,6 +519,12 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           return;
         }
       } catch (err) {
+        // The chat unmounted or cleared while the claim was retrying: nothing more here.
+        if (signal.aborted) {
+          startedToolCallIds.delete(id);
+          startedInThisPage.delete(id);
+          return;
+        }
         // A server with durable runs but no claim route (404) cannot
         // arbitrate; run it. Anything else: do not risk a double run.
         if (!(err instanceof ApiError && err.statusCode === 404)) {
@@ -1939,8 +1952,14 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     );
   },
 
+  abortPendingClaims: () => {
+    claimsAbort.abort();
+    claimsAbort = new AbortController();
+  },
+
   clearAllStates: () => {
     for (const id of [...resends.keys()]) stopResend(id);
+    get().abortPendingClaims();
     set({
       contextBudgets: new Map(),
       tasks: new Map(),

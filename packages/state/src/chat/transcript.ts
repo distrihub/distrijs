@@ -369,6 +369,11 @@ export function buildTranscript(
         eventCallIds.add(call.tool_call_id);
         if (call.tool_call_id) newestCall.set(call.tool_call_id, call);
       }
+    } else if (isDistriMessage(entry.message) && (entry.message as DistriMessage).role === 'assistant') {
+      // A reloaded thread's calls live in stored messages: the newest copy wins there too.
+      for (const part of (entry.message as DistriMessage).parts) {
+        if (part.part_type === 'tool_call' && part.data.tool_call_id) newestCall.set(part.data.tool_call_id, part.data);
+      }
     }
   }
   const drawnCallIds = new Set<string>();
@@ -425,7 +430,6 @@ export function buildTranscript(
             .filter((part): part is Extract<DistriPart, { part_type: 'tool_call' }> => part.part_type === 'tool_call')
             .map(part => part.data)
             .filter(call => call.tool_call_id && !eventCallIds.has(call.tool_call_id) && !HIDDEN_TOOL_NAMES.has(call.tool_name));
-          for (const call of stored) newestCall.set(call.tool_call_id, call);
           const fresh = firstSightings(stored);
           stored.splice(0, stored.length, ...fresh);
           if (stored.length > 0) {

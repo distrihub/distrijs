@@ -49,4 +49,17 @@ describe('steps deduped by call id', () => {
     expect(toolEvents).toHaveLength(1)
     expect(steps(store.getState().messages).map((b) => b.key)).toEqual(['steps-call_sq0X'])
   })
+
+  it('a reloaded thread (calls in stored messages) also draws the newest copy of a repeated call', () => {
+    const stored = (v: number) =>
+      ({
+        id: `m${v}`,
+        role: 'assistant',
+        parts: [{ part_type: 'tool_call', data: { tool_call_id: 'a', tool_name: 'lookup', input: { v } } }],
+      }) as DistriChatMessage
+    const blocks = steps([stored(1), stored(2)])
+    expect(blocks.map((b) => b.key)).toEqual(['steps-a'])
+    expect(blocks[0].toolCalls[0].input).toEqual({ v: 2 })
+  })
 })
+
