@@ -154,6 +154,9 @@ const tools = [
   retried, never an error before it (a token refresh that failed), and the client adds no retries of
   its own under these. The 60 s list waits out a 429 (and any 429 this client, or another tab of the
   same person and workspace, got) before it lists again, and lists never stack.
+- **`DistriClient.dispose()`** closes the client's rate-limit channel to the other tabs. `DistriProvider`
+  does not call it (React's StrictMode would close a client still in use); a host that makes its own
+  clients calls it when it drops one.
 
 Tools without `background: true` are untouched. They serve their own chat, as before.
 
