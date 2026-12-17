@@ -2202,7 +2202,7 @@ export class DistriClient {
             },
             body,
             ...(options.signal ? { signal: options.signal } : {}),
-          }, { retryAttempts: 0, signal: options.signal }),
+          }, { retryAttempts: 0, retryOnAuth: false, signal: options.signal }),
         { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs, signal: options.signal },
       );
     } catch (error) {
@@ -2250,13 +2250,19 @@ export class DistriClient {
   ): Promise<Response> {
     // Whom the write is from: every try goes as exactly that person and workspace, or not at all.
     let from = this.credentialKey();
-    return sendWithRetry(async (attempt) => {
-      // A refresh in progress is waited for (fetchAbsolute's own wait would come too late to check).
-      if (!this.hasStaticAuthHeader() && (this.accessToken || this.refreshToken || this.onTokenRefresh)) {
-        await this.ensureAccessToken().catch(() => undefined);
+    // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
+    const adoptFirst = from.slice(from.indexOf('#') + 1) === '';
+    /** Waits for the token (a refresh in progress), checks whom it names, and pins it with the workspace. */
+    const checked = async (attempt: number): Promise<Record<string, string>> => {
+      if (this.managesTokens()) {
+        let refusal: unknown;
+        await this.ensureAccessToken().catch((e) => {
+          refusal = e;
+        });
+        // No token after the wait: send nothing (fetchAbsolute's own refresh would skip the check).
+        if (!this.accessToken) throw refusal ?? new ApiError('No access token available', 401);
       }
-      // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
-      if (attempt === 1) from = this.credentialKey();
+      if (attempt === 1 && adoptFirst) from = this.credentialKey();
       if (compareCredentialKeys(from, this.credentialKey()) !== 'same') {
         throw new CredentialsChangedError('Signed in as someone else, or signed out, while this write waited: it was not sent');
       }
@@ -2264,7 +2270,19 @@ export class DistriClient {
       const pinned: Record<string, string> = {};
       if (this.accessToken && !this.hasStaticAuthHeader()) pinned.Authorization = `Bearer ${this.accessToken}`;
       if (this.config.workspaceId) pinned['X-Workspace-Id'] = this.config.workspaceId;
-      return send(pinned);
+      return pinned;
+    };
+    return sendWithRetry(async (attempt) => {
+      const pinned = await checked(attempt);
+      const response = await send(pinned);
+      // The server refused the pinned token (revoked, clock skew): one more try with a
+      // refreshed token, checked again; never the refused one again.
+      if (response.status !== 401 || !pinned.Authorization || !(this.refreshToken || this.onTokenRefresh)) return response;
+      const refreshed = await this.refreshTokens().then(() => true, () => false);
+      if (!refreshed || !this.accessToken) return response;
+      const again = await checked(attempt);
+      if (again.Authorization === pinned.Authorization) return response;
+      return send(again);
     }, {
       ...options,
       isRetryableError: isRequestFailure,
@@ -2384,7 +2402,7 @@ export class DistriClient {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...pinned },
           body: JSON.stringify({ instance_id: instanceId }),
-        }, { retryAttempts: 0, signal: options.signal }),
+        }, { retryAttempts: 0, retryOnAuth: false, signal: options.signal }),
       { signal: options.signal },
     );
     const payload = (await this.readJson(response)) as Record<string, unknown> | undefined;
@@ -3048,6 +3066,8 @@ export class DistriClient {
         const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
         let response: Response;
+        // Whom the request leaves as (a 429 is charged to that identity, not to one that came since).
+        const sentAs = this.rateLimit.currentIdentity;
         try {
           response = await this.config.fetchImpl(url, {
             ...init,
@@ -3066,7 +3086,6 @@ export class DistriClient {
           // Every tab of this person shares the server's bucket: polls wait this out.
           // The wait is in the body (`retry_after`): a cross-origin page cannot read Retry-After.
           // Noted against whom the request was sent as: a switch meanwhile drops it.
-          const sentAs = this.rateLimit.currentIdentity;
           void peekJson(response).then((payload) =>
             this.rateLimit.note(retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS, sentAs),
           );

@@ -213,6 +213,53 @@ describe('a write waiting to be sent again never goes out under another identity
     expect(authOf(fetchImpl.mock.calls[1])).toBe(`Bearer ${fresh}`)
   })
 
+  function refreshing(fetchImpl: ReturnType<typeof vi.fn>, next: () => Promise<string | null>, token = jwt('person-x')) {
+    globalThis.fetch = fetchImpl as never
+    return new DistriClient({ baseUrl: 'https://api.test/v1', accessToken: token, workspaceId: 'w1', retryAttempts: 0, onTokenRefresh: next })
+  }
+
+  it('a 401 on the pinned token: refreshed, checked again, and sent once more with the new token', async () => {
+    const fresh = jwt('person-x').replace('.sig', '.fresh')
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 401 })).mockResolvedValueOnce(ok({ status: 'completed' }))
+    const c = refreshing(fetchImpl, async () => fresh)
+    await expect(c.completeTool('agent', result)).resolves.toEqual({ status: 'completed' })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(authOf(fetchImpl.mock.calls[0])).not.toBe(`Bearer ${fresh}`)
+    expect(authOf(fetchImpl.mock.calls[1])).toBe(`Bearer ${fresh}`)
+  })
+
+  it('a 401 whose refresh names someone else: nothing more is sent', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 401 }))
+    const c = refreshing(fetchImpl, async () => jwt('person-y'))
+    await expect(c.completeTool('agent', result)).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('a client that manages tokens and has none after the wait sends nothing', async () => {
+    const fetchImpl = vi.fn(async () => limited(30))
+    let refresh: () => Promise<string | null> = async () => jwt('person-x')
+    const c = refreshing(fetchImpl, () => refresh())
+    const caught = c.completeTool('agent', result).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    // The token lapses and its refresh fails while the 429 is waited out; a later refresh
+    // (the one fetchAbsolute would run on its own) would name someone else.
+    let failed = false
+    refresh = async () => {
+      if (!failed) {
+        failed = true
+        throw new Error('refresh failed')
+      }
+      return jwt('person-y')
+    }
+    ;(c as unknown as { accessToken?: string }).accessToken = undefined
+    await vi.advanceTimersByTimeAsync(60_000)
+    const error = await caught
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('complete-tool takes an abort signal: no further try once aborted', async () => {
     const fetchImpl = vi.fn(async () => limited(30))
     const c = client(fetchImpl)
