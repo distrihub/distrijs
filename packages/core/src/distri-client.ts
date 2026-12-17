@@ -2251,7 +2251,8 @@ export class DistriClient {
     // Whom the write is from: every try goes as exactly that person and workspace, or not at all.
     let from = this.credentialKey();
     // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
-    const adoptFirst = from.slice(from.indexOf('#') + 1) === '';
+    // Adopted once only: a 401's refresh that names someone else is compared, never adopted.
+    let adopt = from.slice(from.indexOf('#') + 1) === '';
     /** Waits for the token (a refresh in progress), checks whom it names, and pins it with the workspace. */
     const checked = async (attempt: number): Promise<Record<string, string>> => {
       if (this.managesTokens()) {
@@ -2262,7 +2263,10 @@ export class DistriClient {
         // No token after the wait: send nothing (fetchAbsolute's own refresh would skip the check).
         if (!this.accessToken) throw refusal ?? new ApiError('No access token available', 401);
       }
-      if (attempt === 1 && adoptFirst) from = this.credentialKey();
+      if (attempt === 1 && adopt) {
+        from = this.credentialKey();
+        adopt = false;
+      }
       if (compareCredentialKeys(from, this.credentialKey()) !== 'same') {
         throw new CredentialsChangedError('Signed in as someone else, or signed out, while this write waited: it was not sent');
       }

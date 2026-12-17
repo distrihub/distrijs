@@ -235,6 +235,16 @@ describe('a write waiting to be sent again never goes out under another identity
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
+  it('a write that started with no token adopts its first identity once: a 401 whose refresh names someone else sends nothing more', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 401 }))
+    const tokens = [jwt('person-x'), jwt('person-y')]
+    globalThis.fetch = fetchImpl as never
+    const c = new DistriClient({ baseUrl: 'https://api.test/v1', workspaceId: 'w1', retryAttempts: 0, onTokenRefresh: async () => tokens.shift() ?? null })
+    await expect(c.completeTool('agent', result)).rejects.toBeInstanceOf(CredentialsChangedError)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(authOf(fetchImpl.mock.calls[0])).toBe(`Bearer ${jwt('person-x')}`)
+  })
+
   it('a client that manages tokens and has none after the wait sends nothing', async () => {
     const fetchImpl = vi.fn(async () => limited(30))
     let refresh: () => Promise<string | null> = async () => jwt('person-x')
