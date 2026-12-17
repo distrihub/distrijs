@@ -2187,7 +2187,13 @@ export class DistriClient {
    *  - throws {@link ApiError} 404 when the server knows no such pending call (400 from a
    *    server before distri-cloud#393).
    */
-  async completeTool(agentId: string, result: ToolResult, options: { signal?: AbortSignal } = {}): Promise<CompleteToolOutcome> {
+  /**
+   * `options.asIdentity`: whom the result belongs to (a `credentialKey()` taken
+   * when it was first sent). A result kept and sent again later goes only as
+   * that person and workspace: anyone else (signed in since) gets a
+   * {@link CredentialsChangedError} and nothing is sent.
+   */
+  async completeTool(agentId: string, result: ToolResult, options: { signal?: AbortSignal; asIdentity?: string } = {}): Promise<CompleteToolOutcome> {
     const body = JSON.stringify({
       tool_call_id: result.tool_call_id,
       tool_response: {
@@ -2215,7 +2221,7 @@ export class DistriClient {
             body,
             ...(options.signal ? { signal: options.signal } : {}),
           }, { retryAttempts: 0, retryOnAuth: false, signal: options.signal }),
-        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs, signal: options.signal },
+        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs, signal: options.signal, asIdentity: options.asIdentity },
       );
     } catch (error) {
       // Signed in as someone else (or signed out) during a wait: the write
@@ -2258,13 +2264,15 @@ export class DistriClient {
    */
   private sendWrite(
     send: (pinned: Record<string, string>) => Promise<Response>,
-    options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number; signal?: AbortSignal } = {},
+    options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number; signal?: AbortSignal; asIdentity?: string } = {},
   ): Promise<Response> {
+    const { asIdentity, ...retry } = options;
     // Whom the write is from: every try goes as exactly that person and workspace, or not at all.
-    let from = this.credentialKey();
+    // A given identity (a kept answer's owner) is never replaced.
+    let from = asIdentity ?? this.credentialKey();
     // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
     // Adopted once only: a 401's refresh that names someone else is compared, never adopted.
-    let adopt = from.slice(from.indexOf('#') + 1) === '';
+    let adopt = asIdentity === undefined && from.slice(from.indexOf('#') + 1) === '';
     /** Waits for the token (a refresh in progress), checks whom it names, and pins it with the workspace. */
     const checked = async (attempt: number): Promise<Record<string, string>> => {
       if (this.managesTokens()) {
@@ -2300,7 +2308,7 @@ export class DistriClient {
       if (again.Authorization === pinned.Authorization) return response;
       return send(again);
     }, {
-      ...options,
+      ...retry,
       isRetryableError: isRequestFailure,
       sleep: (ms, signal) => sleep(ms, signal),
     });
