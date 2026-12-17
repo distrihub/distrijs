@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { backgroundCredentialKey, compareCredentialKeys, type DistriClient, type TaskEvent } from '@distri/core';
+import { backgroundCredentialKey, compareCredentialKeys, rateLimitedForMs, type DistriClient, type TaskEvent } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
 
 /** How the lists stay current: the live stream, or polling while it is down. */
@@ -49,6 +49,8 @@ export class TaskEventHub {
   /** When the last polling tick (or the start of polling) was. */
   private lastTickAt = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
+  /** The one tick held back by a rate limit, sent when it ends. */
+  private limitTimer?: ReturnType<typeof setTimeout>;
   /** Wait before reopening a stream the server closed; doubles while it keeps closing. */
   private reopenMs = 1000;
   mode: TaskLiveMode = 'connecting';
@@ -251,6 +253,8 @@ export class TaskEventHub {
   private clearPollTimer() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = undefined;
+    if (this.limitTimer) clearTimeout(this.limitTimer);
+    this.limitTimer = undefined;
   }
 
   /** The poll interval for the page as it is now (0: none). */
@@ -266,7 +270,24 @@ export class TaskEventHub {
     this.pollTimer = setInterval(() => this.tick(), every);
   }
 
+  /**
+   * A polling tick: every listener refetches. While the API is rate limited (a
+   * 429's wait, from any request of this client or another tab of it) the
+   * ticks are held back, and one goes when the wait ends: they never stack.
+   */
   private tick() {
+    const limited = rateLimitedForMs(this.api);
+    if (limited > 0) {
+      // Pause the interval; one tick when the wait ends, then the interval again.
+      this.clearPollTimer();
+      this.limitTimer = setTimeout(() => {
+        this.limitTimer = undefined;
+        if (!this.polling) return;
+        this.tick();
+        if (!this.limitTimer) this.schedulePoll();
+      }, limited);
+      return;
+    }
     this.lastTickAt = Date.now();
     this.emit(null);
   }

@@ -15,7 +15,7 @@ import type {
   TaskThread,
   TaskThreadQuery,
 } from '@distri/core';
-import { TaskRetryConflictError, ToolCallClosedError, uuid } from '@distri/core';
+import { TaskRetryConflictError, ToolCallClosedError, rateLimitedForMs, retryAfterOfError, uuid } from '@distri/core';
 import { useTaskApi, type TaskApi } from './TaskApiContext';
 import { useTaskLive, type TaskLiveMode, type TaskLiveOptions, type TaskLiveVerdict } from './taskEvents';
 
@@ -87,6 +87,10 @@ function missing(name: string): Error {
  * Load `fetcher(api)` when the API is ready and `key` changes; keep the last
  * value on refetch so lists never blink. A stale response (an older key) is
  * dropped.
+ *
+ * Refetches never stack: one asked for while one runs (a poll tick, a live
+ * event) runs once after it. While the API is rate limited (a 429's wait) a
+ * refetch is held back and runs once when the wait ends.
  */
 function useLoad<T>(
   fetcher: ((api: TaskApi) => Promise<T>) | null,
@@ -101,23 +105,54 @@ function useLoad<T>(
   const seq = useRef(0);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  /** The refetch on its way for the current key, and whether another was asked for meanwhile. */
+  const inFlight = useRef<{ seq: number; promise: Promise<void>; again: boolean } | null>(null);
+  const heldBack = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** No request before this (epoch ms): a 429 this hook got asked to wait. */
+  const pausedUntil = useRef(0);
 
-  const refetch = useCallback(async () => {
+  const refetch = useCallback(async (): Promise<void> => {
     const f = fetcherRef.current;
     if (!api || !f) return;
-    const mine = ++seq.current;
-    try {
-      const value = await f(api);
-      if (mine !== seq.current) return;
-      setData(value);
-      setError(null);
-    } catch (e) {
-      if (mine !== seq.current) return;
-      setError(toError(e, 'Request failed'));
-    } finally {
-      if (mine === seq.current) setLoading(false);
+    const limited = Math.max(rateLimitedForMs(api), pausedUntil.current - Date.now());
+    if (limited > 0) {
+      if (!heldBack.current) {
+        heldBack.current = setTimeout(() => {
+          heldBack.current = undefined;
+          void refetchRef.current();
+        }, limited);
+      }
+      return;
     }
+    const running = inFlight.current;
+    if (running && running.seq === seq.current) {
+      running.again = true;
+      return running.promise;
+    }
+    const mine = ++seq.current;
+    const entry: { seq: number; promise: Promise<void>; again: boolean } = { seq: mine, promise: Promise.resolve(), again: false };
+    entry.promise = (async () => {
+      try {
+        const value = await f(api);
+        if (mine !== seq.current) return;
+        setData(value);
+        setError(null);
+      } catch (e) {
+        const asked = retryAfterOfError(e);
+        if (asked !== undefined) pausedUntil.current = Date.now() + asked;
+        if (mine !== seq.current) return;
+        setError(toError(e, 'Request failed'));
+      } finally {
+        if (mine === seq.current) setLoading(false);
+        if (inFlight.current === entry) inFlight.current = null;
+      }
+      if (entry.again && mine === seq.current) await refetchRef.current();
+    })();
+    inFlight.current = entry;
+    return entry.promise;
   }, [api]);
+  const refetchRef = useRef(refetch);
+  refetchRef.current = refetch;
 
   const enabled = !!fetcher;
   const initialRef = useRef(initial);
@@ -125,11 +160,19 @@ function useLoad<T>(
   useEffect(() => {
     // Any response still in flight belongs to the old key: drop it.
     seq.current++;
+    inFlight.current = null;
     if (resetOnKey) setData(initialRef.current);
     if (!api || !enabled) return;
     setLoading(true);
     void refetch();
   }, [api, key, enabled, resetOnKey, refetch]);
+  useEffect(
+    () => () => {
+      if (heldBack.current) clearTimeout(heldBack.current);
+      heldBack.current = undefined;
+    },
+    [],
+  );
 
   return { data, setData, loading: loading && !!fetcher, error, refetch, api };
 }
