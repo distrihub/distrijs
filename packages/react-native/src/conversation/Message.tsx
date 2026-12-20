@@ -40,7 +40,11 @@ export function deliveryWords(
   if (!trail) return null;
   const step = deliveryStep(trail.state);
   if (step === 'failed') return w.rejected(trail.reason ?? '');
-  if (step === 'accepted') return w.accepted;
+  if (step === 'accepted') {
+    // Handed over once and taken back, since nobody confirmed it: it waits again, and the hub says why.
+    const again = trail.steps.some((s) => deliveryStep(s) === 'handed');
+    return again ? w.acceptedAgain(trail.receivers.find((r) => r.state === 'queued' && r.reason)?.reason ?? '') : w.accepted;
+  }
   // The last one of them to get there says when all had it.
   const at = trail.receivers
     .filter((r) => r.state !== 'rejected')
@@ -164,6 +168,21 @@ export function AskHere({ ask }: { ask: OpenAsk }) {
   const { onAnswer, onPutAside } = useContext(ActsContext);
   if (!onAnswer) return null;
   return <Question ask={ask} onAnswer={(x) => onAnswer(ask, x)} onPutAside={onPutAside ? () => onPutAside(ask) : undefined} />;
+}
+
+/** A question that stands at no message here: what is asked, and its answer. */
+export function AskCard({ ask }: { ask: OpenAsk }) {
+  const { c, sans } = useLook();
+  const { testID: id } = useHost();
+  return (
+    <View
+      style={[card, { paddingVertical: 10, paddingHorizontal: 12, gap: 8, borderColor: c.amberLine, backgroundColor: c.amberBg }]}
+      testID={id('ask-card')}
+    >
+      <Text style={{ ...sans('700'), fontSize: 13, color: c.amber }}>{`◆ ${ask.ask.prompt ?? ''}`}</Text>
+      <AskHere ask={ask} />
+    </View>
+  );
 }
 
 /** A message's words and all that belongs to them, under its writer's name. `time`: its own, when it was not said at the time beside the

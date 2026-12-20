@@ -4,12 +4,12 @@ import type { AskView, DeliveryTrail, MessageView } from '@distri/protocol';
 import { contentOf, fieldsOf, readAsk } from '../asks';
 import { callDiff, callStat, describeCall, inputLine, tail, tally, took, type RawCall } from '../calls';
 import type { Who } from '../host';
-import { arrivals, conversationRows, messageOf, sentAt, stillQueued, turnsOf, withLines, type MessageRow, type Row } from '../rows';
+import { arrivals, conversationRows, messageOf, sentAt, stillQueued, threadRows, turnsOf, withLines, type MessageRow, type Row } from '../rows';
 import { clock, day, duration, exact, sameDay, toMs } from '../time';
 
 const ANA: Who = { id: 'm_ana', kind: 'person', name: 'Ana' }, RAVI: Who = { id: 'm_ravi', kind: 'person', name: 'Ravi' }, SCOUT: Who = { id: 'm_scout', kind: 'agent', name: 'Scout' };
 const AT = new Date(2026, 11, 18, 12, 0, 0).getTime() / 1000;
-const msg = (id: string, from: Who, o: Partial<Parameters<typeof messageOf>[0]> = {}) => messageOf({ id, from, at: AT + Number(id), text: `Words ${id}`, mine: from === ANA, seq: Number(id), ...o });
+const msg = (id: string, from: Who, o: Partial<Parameters<typeof messageOf>[0]> = {}) => messageOf({ id, from, thread: 'th', at: AT + Number(id), text: `Words ${id}`, mine: from === ANA, seq: Number(id), ...o });
 const said = (id: string, from: Who = SCOUT, o: Partial<MessageRow> = {}, m: Partial<Parameters<typeof messageOf>[0]> = {}): MessageRow => { const message = msg(id, from, m); return { kind: 'message', key: id, at: sentAt(message), message, ...o }; };
 const raw = (o: Partial<RawCall> = {}): RawCall => ({ key: 'k', at: AT, name: 'Bash', input: { command: 'make' }, result: { text: 'one\ntwo\n' }, ...o });
 const calls = (key: string, at = AT): Row => ({ kind: 'calls', key, at, calls: [describeCall(raw())] });
@@ -29,6 +29,8 @@ describe('turns', () => {
     // What was done before a word was said is the agent's all the same; and with no word of it, whoever did it is said so.
     expect(turnsOf(talk.slice(0, 2), { self: SCOUT }).map((x) => x.name)).toEqual(['Ana', 'Scout']);
     expect(turnsOf(talk).map((x) => x.name)).toEqual(['Ana', 'Scout']);
+    // Never a person's, though one spoke first.
+    expect(turnsOf([said('0', RAVI), ...talk]).map((x) => x.name)).toEqual(['Ravi', 'Ana', 'Scout']);
     expect(turnsOf(talk.slice(0, 2), { doing: 'someone at work' }).map((x) => x.name)).toEqual(['Ana', 'someone at work']);
   });
   it('a note is under the turn it is about in a talk of one agent\'s, and stands alone elsewhere', () => {
@@ -48,27 +50,51 @@ describe('turns', () => {
 });
 
 describe('rows from the protocol', () => {
-  const ask = (o: Partial<AskView> = {}): AskView => ({ key: 't:e', elicitationId: 'e', taskId: 't', messageId: '2', state: 'ELICITATION_STATE_BLOCKED', open: true, blocking: true, prompt: 'Ship?', choices: ['Ship', 'Hold'], mayAnswer: [], peopleOnly: true, mine: true, answeredByMe: false, elicitation: { elicitationId: 'e', state: 'ELICITATION_STATE_BLOCKED' }, ...o });
+  const ask = (o: Partial<AskView> = {}): AskView => ({ key: 't:e', elicitationId: 'e', taskId: 't', messageId: '2', contextId: 'th', state: 'ELICITATION_STATE_BLOCKED', open: true, blocking: true, prompt: 'Ship?', choices: ['Ship', 'Hold'], mayAnswer: [], peopleOnly: true, mine: true, answeredByMe: false, elicitation: { elicitationId: 'e', state: 'ELICITATION_STATE_BLOCKED' }, ...o });
   it('a reply stands under its message, a reply to a reply too; one whose message is not here says so', () => {
     const rows = conversationRows([msg('1', RAVI), msg('2', SCOUT, { replyTo: '1' }), msg('3', ANA, { replyTo: '2' }), msg('4', RAVI, { replyTo: '0' })]);
-    expect(rows.map((r) => [r.key, r.replies?.map((m) => m.id), r.under])).toEqual([['1', ['2', '3'], undefined], ['4', [], '0']]);
+    expect(rows.map((r) => r.kind === 'message' && [r.key, r.replies?.map((m) => m.id), r.under])).toEqual([['1', ['2', '3'], undefined], ['4', [], '0']]);
     expect(conversationRows([msg('1', RAVI), msg('2', SCOUT, { replyTo: '1' })], { threads: false })).toHaveLength(2);
   });
   it('replies in a ring lose nothing and end', () => {
     const rows = conversationRows([msg('1', RAVI, { replyTo: '2' }), msg('2', SCOUT, { replyTo: '1' })]);
-    expect(rows.flatMap((r) => [r.key, ...(r.replies ?? []).map((m) => m.id)]).sort()).toEqual(['1', '2']);
+    expect(rows.flatMap((r) => (r.kind === 'message' ? [r.key, ...(r.replies ?? []).map((m) => m.id)] : [])).sort()).toEqual(['1', '2']);
   });
   it('an ask is answerable where the hub says it is mine and it is still open; answered, it says by whom and what', () => {
-    const at = (a: AskView, nowMs?: number) => conversationRows([msg('2', SCOUT)], { asks: [a], name: () => 'Ravi', nowMs })[0];
+    const at = (a: AskView, nowMs?: number) => conversationRows([msg('2', SCOUT)], { asks: [a], name: () => 'Ravi', nowMs })[0] as MessageRow;
     expect(at(ask()).ask?.ask.key).toBe('t:e');
     expect(at(ask({ mine: false })).ask).toBeNull();
     expect(at(ask({ expiresAt: '2026-12-18T10:00:00Z' }), Date.parse('2026-12-18T10:00:00Z')).ask).toBeNull();
     const done = at(ask({ open: false, outcome: { outcome: 'accept', by: 'm_ravi', choice: 'Ship', at: '2026-12-18T10:00:00Z' } }));
     expect([done.ask, done.answered]).toEqual([null, 'Ravi: Ship']);
   });
+  it('an ask that stands at no message is a row after them all, moves to its message once that is known, and one of another conversation is not shown', () => {
+    const keys = (a: AskView, messages = [msg('1', RAVI), msg('2', SCOUT)]) => conversationRows(messages, { asks: [a] }).map((r) => (r.kind === 'ask' || r.ask ? `${r.key}!` : r.key));
+    expect(keys(ask({ messageId: undefined }))).toEqual(['1', '2', 'ask-t:e!']);
+    expect(keys(ask())).toEqual(['1', '2!']);
+    expect(keys(ask({ messageId: '0' }))).toEqual(['1', '2', 'ask-t:e!']);
+    expect(keys(ask({ messageId: undefined, contextId: 'other' }))).toEqual(['1', '2']);
+    expect(keys(ask({ messageId: undefined, mine: false }))).toEqual(['1', '2']);
+    expect(conversationRows([], { asks: [ask({ messageId: undefined })], thread: 'th' })).toHaveLength(1);
+    // Under nobody's name, whoever spoke last.
+    expect(turnsOf(conversationRows([msg('2', SCOUT)], { asks: [ask({ messageId: undefined })] })).map((t) => t.by)).toEqual(['member', 'own']);
+  });
+  it('an ask whose message was deleted has no words and takes no answer, at its message or alone', () => {
+    const gone = { prompt: '', choices: undefined };
+    expect((conversationRows([msg('2', SCOUT, { deleted: true })], { asks: [ask(gone)] })[0] as MessageRow).ask).toBeNull();
+    expect((conversationRows([msg('2', SCOUT, { deleted: true })], { asks: [ask()] })[0] as MessageRow).ask).toBeNull();
+    expect(conversationRows([msg('1', RAVI)], { asks: [ask({ ...gone, messageId: undefined })] })).toHaveLength(1);
+  });
+  it('a thread has its message and every reply, each with its own ask; an ask in a thread is not said again in the conversation', () => {
+    const messages = [msg('1', RAVI), msg('2', SCOUT, { replyTo: '1' }), msg('3', ANA, { replyTo: '2' }), msg('4', RAVI)], parts = { asks: [ask()] };
+    const t = threadRows(messages, '1', parts);
+    expect([t.root?.key, t.replies.map((r) => [r.key, !!r.ask])]).toEqual(['1', [['2', true], ['3', false]]]);
+    expect(conversationRows(messages, parts).map((r) => r.key)).toEqual(['1', '4']);
+    expect(threadRows(messages, '9', parts)).toEqual({ root: null, replies: [] });
+  });
   it('a trail is drawn on mine alone', () => {
     const trail: DeliveryTrail = { messageId: '1', state: 'queued', steps: ['queued'], receivers: [] };
-    expect(conversationRows([msg('1', ANA), msg('2', RAVI)], { trails: { 1: trail, 2: trail } }).map((r) => !!r.trail)).toEqual([true, false]);
+    expect(conversationRows([msg('1', ANA), msg('2', RAVI)], { trails: { 1: trail, 2: trail } }).map((r) => r.kind === 'message' && !!r.trail)).toEqual([true, false]);
   });
   it('lines stand before each new day, and once before the first message after the last one read that is not mine', () => {
     const rows = [said('1', RAVI, { at: AT - 86400 }), said('2', RAVI), said('3', ANA), said('4', RAVI), said('5', RAVI)];

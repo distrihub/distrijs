@@ -1,7 +1,7 @@
 // One message's thread: the message, every reply in order, and a box whose words go to this thread alone. At the right of its conversation
 // where there is room, the whole screen where there is not, and there Back closes it.
 import { useEffect, type ReactNode } from 'react';
-import { BackHandler, Text, View } from 'react-native';
+import { BackHandler, Platform, Text, View } from 'react-native';
 import { IconButton, Rule } from './bits';
 import { Conversation, type ConversationProps } from './Conversation';
 import { useHost, useLook, Words } from './host';
@@ -43,12 +43,16 @@ export function ThreadPane({
   onClose,
   onEarlier,
   children,
-  ...acts
+  onCopyLink,
+  onAnswer,
+  onPutAside,
+  onSendAgain,
 }: ThreadPaneProps) {
   const { c, sans } = useLook();
   const { words: w, testID: id } = useHost();
   useEffect(() => {
-    if (!full) return;
+    // A browser's Back is the app's own: it goes by its addresses.
+    if (!full || Platform.OS === 'web') return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       onClose();
       return true;
@@ -56,7 +60,9 @@ export function ThreadPane({
     return () => back.remove();
   }, [full, onClose]);
   const n = replies.length ? w.replies(replies.length) : null,
-    link = acts.onCopyLink;
+    link = onCopyLink;
+  // Never a way to open a thread from inside it, also when an app hands over all it has.
+  const acts = { onCopyLink, onAnswer, onPutAside, onSendAgain };
   return (
     <View
       style={

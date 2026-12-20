@@ -1,6 +1,7 @@
 // What a question put to me is answered with, wherever it stands: yes or no with a word why, one of its options, its fields, or words.
 // The app sends the answer; answered, the question leaves the rows by itself.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { askTakesAnswer, type AskView } from '@distri/protocol';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { contentOf, readAsk, type AskAnswer } from './asks';
 import { Button } from './bits';
@@ -32,7 +33,8 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
   const { kind, options, fields } = readAsk(a),
     key = a.ask.key;
   const input = useInput();
-  const t = (name: string) => id(`ask-${name}-${key}`);
+  const over = useOver(a.ask);
+  const t = (name: string, part?: string) => id(`ask-${name}-${key}${part === undefined ? '' : `-${part}`}`);
   if (a.aside) {
     const { words: said, back } = a.aside;
     return (
@@ -43,6 +45,13 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
         <Words style={{ flexShrink: 1, fontSize: 12.5, lineHeight: 17, color: c.muted }}>{said}</Words>
         {back ? <Button label={w.bringBack} onPress={back} testID={t('back')} /> : null}
       </View>
+    );
+  }
+  if (over) {
+    return (
+      <Words style={{ fontSize: 12.5, color: c.muted }} testID={t('expired')}>
+        {w.expired}
+      </Words>
     );
   }
   const send = async (x: AskAnswer) => {
@@ -124,7 +133,7 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
               value={filled[f.key]}
               busy={busy}
               onChange={(v) => setValues((was) => ({ ...was, [f.key]: v }))}
-              testID={t(`field-${f.key}`)}
+              testID={t('field', f.key)}
             />
           ))}
           <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -164,7 +173,7 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
                 primary={i === 0}
                 disabled={busy}
                 onPress={() => void send({ kind: 'option', id: o.id, label: o.label })}
-                testID={t(`option-${o.id}`)}
+                testID={t('option', o.id)}
               />
             ))
           ) : (
@@ -186,6 +195,22 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
       ) : null}
     </View>
   );
+}
+
+/** The longest a timer waits (a larger number fires at once). */
+const LONGEST_WAIT_MS = 2 ** 31 - 1;
+
+/** Whether the time to answer is over, also when it ends while the question is on screen: the hub refuses a later answer. */
+function useOver(ask: AskView): boolean {
+  const { expiresAt } = ask;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const left = expiresAt === undefined ? NaN : Date.parse(expiresAt) - Date.now();
+    if (!(left > 0)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left, LONGEST_WAIT_MS));
+    return () => clearTimeout(timer);
+  }, [expiresAt, now]);
+  return !askTakesAnswer({ open: true, expiresAt }, Math.max(now, 0));
 }
 
 function useInput() {
@@ -227,7 +252,7 @@ function Field({
   const input = useInput();
   return (
     <View style={{ flexDirection: 'row', alignItems: f.kind === 'long' ? 'flex-start' : 'center', gap: 10 }}>
-      <Words style={{ width: 120, fontSize: 12.5, color: c.muted }}>
+      <Words style={{ width: 120, flexShrink: 0, fontSize: 12.5, color: c.muted }}>
         {f.label}
         {f.required ? <Text style={{ color: c.amber }}> *</Text> : null}
       </Words>

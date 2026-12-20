@@ -9,7 +9,7 @@ import { textOf } from '@distri/protocol';
 import { Face, Rule, Time } from './bits';
 import { useHost, useLook, Words } from './host';
 import { MarkdownView } from './markdown/MarkdownView';
-import { ActsContext, ArrivedTogether, AskHere, Message, Mine, type ConversationActs } from './Message';
+import { ActsContext, ArrivedTogether, AskCard, AskHere, Message, Mine, type ConversationActs } from './Message';
 import { arrivals, turnsOf, withLines, type Arrived, type LineRow, type Row, type Turn } from './rows';
 import { Marked } from './Scroll';
 import { Activity, SubAgentLine, ToolCalls } from './steps';
@@ -25,6 +25,8 @@ export interface ConversationProps extends ConversationActs {
   error?: string | null;
   /** A part of them could not be read, in words; the rest is shown. */
   partly?: string | null;
+  /** The stream fell behind and what is here is being read again (`StreamState.lagged` or `.stale`): said at the foot until it is over. */
+  behind?: boolean;
   /** There are older ones, read as one scrolls up. */
   more?: boolean;
   /** The agent whose talk it is, as it is called here. */
@@ -51,6 +53,7 @@ export function Conversation({
   empty,
   error,
   partly,
+  behind,
   more,
   self,
   typing = [],
@@ -113,7 +116,7 @@ export function Conversation({
             {w.earlier}
           </Words>
         ) : null}
-        {rows && !rows.length && !partly && !queued.length && empty ? (
+        {rows && !rows.length && !partly && !behind && !queued.length && empty ? (
           <Words style={faint} testID={id('empty')}>
             {empty}
           </Words>
@@ -141,6 +144,11 @@ export function Conversation({
             </View>
           ),
         )}
+        {behind ? (
+          <Words accessibilityRole="alert" style={{ fontSize: 12, color: c.amber }} testID={id('behind')}>
+            {w.behind}
+          </Words>
+        ) : null}
         {typing.length ? (
           <Words style={{ fontSize: 12, color: c.muted, paddingLeft: 38 }} testID={id('typing')}>
             {w.typing(typing)}
@@ -183,7 +191,11 @@ function TurnOf({ turn: t }: { turn: Turn }) {
     return (
       <>
         {t.rows.map((r) =>
-          r.kind === 'own' ? (
+          r.kind === 'ask' ? (
+            <View key={r.key} style={{ paddingLeft: 38, maxWidth: 598 }}>
+              <AskCard ask={r.ask} />
+            </View>
+          ) : r.kind === 'own' ? (
             <Marked key={r.key} id={r.key}>
               {r.render()}
             </Marked>
@@ -238,6 +250,8 @@ function TurnRow({ row: r, turn: t, name }: { row: Row | Arrived; turn: Turn; na
       );
     case 'own':
       return <Fragment>{r.render()}</Fragment>;
+    case 'ask':
+      return <AskCard ask={r.ask} />;
     case 'line':
       return null;
   }
@@ -263,6 +277,8 @@ function TranscriptRow({ row: r }: { row: Row | Arrived }) {
       );
     case 'own':
       return <Fragment>{r.render()}</Fragment>;
+    case 'ask':
+      return <AskCard ask={r.ask} />;
     case 'line':
       return <Line row={r} />;
     case 'message': {

@@ -20,12 +20,12 @@ const words = (n: ReactTestInstance | string): string => (typeof n === 'string' 
 
 export async function run() {
   let answered = '', closed = 0;
-  const rows: Row[] = [said('1', ANA, 'Go'), { kind: 'calls', key: 'c', at: AT, calls: [call, call] }, { kind: 'agent', key: 'g', at: AT, agent }, { kind: 'activity', key: 's', at: AT, text: 'read it' }, said('2', SCOUT, MD, { ask, replies: [messageOf({ id: '3', from: ANA, at: AT, text: 'Yes' })] }), { kind: 'note', key: 'n', at: AT, text: 'Interrupted' }];
+  const rows: Row[] = [said('1', ANA, 'Go'), { kind: 'calls', key: 'c', at: AT, calls: [call, { ...call, key: 'k2' }] }, { kind: 'agent', key: 'g', at: AT, agent }, { kind: 'activity', key: 's', at: AT, text: 'read it' }, said('2', SCOUT, MD, { ask, replies: [messageOf({ id: '3', from: ANA, at: AT, text: 'Yes' })] }), { kind: 'note', key: 'n', at: AT, text: 'Interrupted' }];
   const talk = await draw(<ConversationScroll mark="2" onEarlier={async () => undefined}><Conversation rows={rows} self={SCOUT} typing={['Ana']} queued={['more']} onOpenThread={() => undefined} onCopyLink={() => undefined} onAnswer={async (_a, x) => { answered = JSON.stringify(x); }} /></ConversationScroll>);
   await press(at(talk, 'tools')[0]);
   const calls = at(talk, 'call').length, turns = at(talk, 'turn').length;
   await press(at(talk, 'call')[0].findAll((n) => n.type === 'Pressable')[0]);
-  await act(async () => { at(talk, 'ask-field-region-a1')[0].props.onChangeText('eu'); });
+  await act(async () => { at(talk, 'ask-field-a1-region')[0].props.onChangeText('eu'); });
   await press(at(talk, 'ask-fields-send-a1')[0]);
   await press(talk.root.findAll((n) => n.type === 'Text' && n.props.accessibilityRole === 'link' && words(n) === 'out')[0]);
   // A right click is a browser's; its handler asks nothing of the page either.

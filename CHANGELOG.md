@@ -2,6 +2,11 @@
 
 ## Unreleased (branch `feat/3.0`)
 
+### `@distri/react-native/conversation`: a conversation and an agent's transcript, drawn (new, not published)
+- Plain components over `@distri/protocol`'s types, for React Native and react-native-web: messages with their delivery, replies and edits; an agent's calls folded, with results and diffs, and the agents it started; asks with options, yes or no, forms from a JSON Schema, or words; the thread pane; the working bar; lines for a new day and for what is new; older pages that keep the reader's place; Markdown with tables, nested lists and coloured code. Moved from canopy's app, with the tests of the Markdown reader and of the rows.
+- `conversationRows` and `threadRows` make the rows from the store. An ask whose message is not known or not loaded is a card of its own; an expired or deleted one takes no answer; a delivery that was taken back says so and why; `behind` says what is shown is being read again.
+- An entry of its own beside the chat: `@distri/protocol` and `react-native-svg` are optional peers, needed for it alone. The theme gains `conversation` and `fonts.weight`, both optional; nothing else of the package changes.
+
 ### `@distri/protocol`: the shared conversation protocol (new, not published)
 Built to `docs/designs/core-3.0/CONTRACT.md` revision 2 of distrihub/canopy and to `a2a.proto` at A2A v1.0.1. See `packages/protocol/README.md`.
 - Types, each with a runtime schema: A2A 1.0.1 (`Message`, `Part`, `Task`, `TaskState`, `Artifact`, the stream events), the six extensions (`sender`, `thread`, `addressing`, `delivery`, `revisions`, `labels`) and the adopted Elicitation and A2UI ones, with URI constants and views that read and write under the URI key in `metadata`; `Member`, `Thread`, `Participant`, `ThreadMember`, `Delivery`, `Ask`, `ThreadEvent` and its `Change`, in one vocabulary, the wire's (camelCase; `guest`, `none`, `queued`, `delivered`, `rejected`); the one error shape `{word, reason, try}`, read from `google.rpc.ErrorInfo` (the word in `reason`, the sentence in `metadata.reason`).

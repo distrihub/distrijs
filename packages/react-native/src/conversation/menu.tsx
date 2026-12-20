@@ -162,6 +162,8 @@ export function Menu({
             maxHeight: Math.round(win.height * 0.7),
             backgroundColor: c.raised,
             borderRadius: 10,
+            borderTopLeftRadius: 16,
+            borderTopRightRadius: 16,
             borderWidth: 1,
             borderBottomWidth: 0,
             borderColor: c.border,

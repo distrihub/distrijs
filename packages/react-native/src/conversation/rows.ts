@@ -1,6 +1,14 @@
 // A conversation as the rows it is drawn from, oldest first. A row of words is the protocol's own message (`MessageView`, its ask, its
 // trail, its replies); what else stands between words is a row of its own. Pure: an app makes the rows from its store and the pieces draw.
-import { sender as senderOf, SENDER_URI, textOf, type AskView, type DeliveryTrail, type MessageView } from '@distri/protocol';
+import {
+  askTakesAnswer,
+  sender as senderOf,
+  SENDER_URI,
+  textOf,
+  type AskView,
+  type DeliveryTrail,
+  type MessageView,
+} from '@distri/protocol';
 import type { ReactNode } from 'react';
 import type { SubAgent, ToolCall } from './calls';
 import type { Who } from './host';
@@ -114,6 +122,13 @@ export interface OwnRow {
   at: At;
   render(): ReactNode;
 }
+/** A question that stands at no message among the rows. */
+export interface AskRow {
+  kind: 'ask';
+  key: string;
+  at: At;
+  ask: OpenAsk;
+}
 /** The line before a new day, and the one before what is new to the reader. */
 export interface LineRow {
   kind: 'line';
@@ -121,7 +136,7 @@ export interface LineRow {
   at: At;
   line: 'day' | 'unread';
 }
-export type Row = MessageRow | CallsRow | SubAgentRow | ActivityRow | NoteRow | OwnRow | LineRow;
+export type Row = MessageRow | CallsRow | SubAgentRow | ActivityRow | NoteRow | OwnRow | AskRow | LineRow;
 
 /** The messages of elsewhere handed to an agent together. */
 export interface Arrived {
@@ -210,53 +225,88 @@ export interface ConversationParts {
   name?(id: string): string | undefined;
   /** Replies stand under the message they reply to, as a channel has them. False: every message is a row, as between two. Default true. */
   threads?: boolean;
+  /** The conversation's id, so that an ask of another is not taken for one of this. Default: the messages' own. */
+  thread?: string;
   /** What an app knows of an open ask beside the protocol. */
   open?(ask: AskView): OpenAsk | null;
   nowMs?: number;
 }
 
-/** The rows of a conversation from the protocol's store: each message with its ask, its trail and its thread. */
-export function conversationRows(
-  messages: readonly MessageView[],
-  { asks = [], trails = {}, name, threads = true, open = (ask) => ({ ask }), nowMs = Date.now() }: ConversationParts = {},
-): MessageRow[] {
-  const here = new Map(messages.map((m) => [m.id, m])),
-    askOf = new Map(asks.flatMap((a) => (a.messageId ? [[a.messageId, a] as const] : [])));
-  // The message a reply's thread is under: the first one up the chain that replies to nothing. A ring of replies ends where it began.
-  const root = (m: MessageView): string | null => {
+/** Makes the row of a message, with what the store has of it: its ask while it takes an answer, how that ended, its trail. */
+function rowMaker({ asks = [], trails = {}, name, open = (ask) => ({ ask }), nowMs = Date.now() }: ConversationParts) {
+  const askOf = new Map(asks.flatMap((a) => (a.messageId ? [[a.messageId, a] as const] : [])));
+  // A question whose message was deleted has no words left: there is nothing to answer.
+  const takes = (ask: AskView | undefined): OpenAsk | null =>
+    ask && ask.mine && ask.prompt !== '' && askTakesAnswer(ask, nowMs) ? open(ask) : null;
+  const rowOf = (m: MessageView): MessageRow => {
+    const ask = askOf.get(m.id),
+      by = ask?.outcome?.by;
+    const answered =
+      ask?.outcome?.outcome === 'accept' && by ? `${name?.(by) ?? by}${ask.outcome.choice ? `: ${ask.outcome.choice}` : ''}` : null;
+    return {
+      kind: 'message',
+      key: m.id,
+      at: sentAt(m, nowMs),
+      message: m,
+      ask: m.deleted ? null : takes(ask),
+      answered,
+      trail: m.mine ? (trails[m.id] ?? null) : null,
+    };
+  };
+  return { rowOf, takes };
+}
+
+/** Each reply under the message its thread is under: the first one up the chain that replies to nothing. A ring of replies ends where it
+ *  began. */
+function rootsOf(messages: readonly MessageView[]): (m: MessageView) => string | null {
+  const here = new Map(messages.map((m) => [m.id, m]));
+  return (m) => {
     const been = new Set([m.id]);
     let at = m.replyTo ?? null;
     for (let up = at ? here.get(at) : undefined; up?.replyTo && !been.has(up.id); up = here.get(up.replyTo)) {
       been.add(up.id);
       at = up.replyTo;
     }
-    return at;
+    return at === m.id ? null : at;
   };
+}
+
+/** The rows of a conversation from the protocol's store: each message with its ask, its trail and its thread. An ask that waits on me and
+ *  stands at no message here (the store cannot always tell which one asked, or it is further back) comes after them all as a row of its own:
+ *  it is never left out. Make them again when `useOpenAsks` changes: one leaves it as its time ends. */
+export function conversationRows(messages: readonly MessageView[], parts: ConversationParts = {}): (MessageRow | AskRow)[] {
+  const { asks = [], threads = true, thread = messages[0]?.contextId, nowMs = Date.now() } = parts;
+  const { rowOf, takes } = rowMaker({ ...parts, nowMs });
+  const here = new Set(messages.map((m) => m.id)),
+    root = rootsOf(messages);
   const replies = new Map<string, MessageView[]>(),
     rows: MessageRow[] = [];
   for (const m of messages) {
-    const to = m.replyTo != null ? root(m) : null;
-    if (threads && to != null && to !== m.id && here.has(to)) {
-      replies.set(to, [...(replies.get(to) ?? []), m]);
-      continue;
-    }
-    const ask = askOf.get(m.id),
-      by = ask?.outcome?.by;
-    const takes = ask && ask.mine && ask.open && (ask.expiresAt === undefined || nowMs < Date.parse(ask.expiresAt)) ? open(ask) : null;
-    const said =
-      ask?.outcome?.outcome === 'accept' && by ? `${name?.(by) ?? by}${ask.outcome.choice ? `: ${ask.outcome.choice}` : ''}` : null;
-    rows.push({
-      kind: 'message',
-      key: m.id,
-      at: sentAt(m, nowMs),
-      message: m,
-      ask: takes,
-      answered: said,
-      trail: m.mine ? (trails[m.id] ?? null) : null,
-      ...(threads && to != null && to !== m.id ? { under: to } : null),
-    });
+    const to = threads ? root(m) : null;
+    if (to != null && here.has(to)) replies.set(to, [...(replies.get(to) ?? []), m]);
+    else rows.push({ ...rowOf(m), ...(to != null ? { under: to } : null) });
   }
-  return rows.map((r) => ({ ...r, replies: replies.get(r.key) ?? [] }));
+  const foot = rows[rows.length - 1]?.at ?? nowMs;
+  const loose = asks.filter((a) => thread !== undefined && a.contextId === thread && (a.messageId === undefined || !here.has(a.messageId)));
+  return [
+    ...rows.map((r) => ({ ...r, replies: replies.get(r.key) ?? [] })),
+    ...loose.flatMap((a): AskRow[] => {
+      const ask = a.prompt ? takes(a) : null;
+      return ask ? [{ kind: 'ask', key: `ask-${a.key}`, at: foot, ask }] : [];
+    }),
+  ];
+}
+
+/** One message's thread from the same messages: the message and its replies, each with its own ask and trail, for `ThreadPane`. */
+export function threadRows(
+  messages: readonly MessageView[],
+  message: string,
+  parts: ConversationParts = {},
+): { root: MessageRow | null; replies: MessageRow[] } {
+  const { rowOf } = rowMaker(parts),
+    root = rootsOf(messages),
+    top = messages.find((m) => m.id === message);
+  return { root: top ? rowOf(top) : null, replies: messages.filter((m) => m.id !== message && root(m) === message).map(rowOf) };
 }
 
 /** The rows with a line before each new day, and one before the first message that is new to the reader. `unreadAfter`: the place of the last
@@ -307,9 +357,9 @@ export function turnsOf(
   }: { self?: { id: string; name: string }; doing?: string; me?: Who; nameOf?(who: Who): string | undefined; gap?: number } = {},
 ): Turn[] {
   const called = (r: MessageRow, who: Who): string => (who.id && who.id === self?.id ? self.name : (r.name ?? nameOf?.(who) ?? who.name));
-  // Whose the doing is: the agent whose words are in this talk and come from nowhere else.
+  // Whose the doing is: the agent whose words are in this talk and come from nowhere else. Never a person.
   const own = rows.find(
-    (r): r is MessageRow => r.kind === 'message' && r.place == null && !r.message.mine && !r.brief && !!r.message.sender?.id,
+    (r): r is MessageRow => r.kind === 'message' && r.place == null && !r.message.mine && !r.brief && r.message.sender?.kind === 'agent',
   );
   const doer: Who | null = self
     ? { id: self.id, kind: 'agent', name: self.name }
@@ -323,7 +373,7 @@ export function turnsOf(
       out[out.length - 1].rows.push(r);
       continue;
     }
-    const by = r.kind === 'note' || r.kind === 'own' || r.kind === 'line' ? r.kind : 'member';
+    const by = r.kind === 'ask' ? 'own' : r.kind === 'note' || r.kind === 'own' || r.kind === 'line' ? r.kind : 'member';
     const who = r.kind === 'message' ? whoOf(r.message, me) : by === 'member' ? (doer ?? { id: '', kind: 'agent', name: doing }) : NOBODY;
     const name = r.kind === 'message' ? called(r, who) : who.name;
     const brief = r.kind === 'message' && !!r.brief;

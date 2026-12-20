@@ -27,8 +27,8 @@ function askOf(message: string, prompt: string, o: Partial<AskView> = {}): AskVi
     prompt, mayAnswer: [{ kind: 'member', id: ANA.id }], peopleOnly: true, mine: true, answeredByMe: false, elicitation, ...o,
   };
 }
-const trail = (messageId: string, state: DeliveryTrail['state'], o: Partial<DeliveryTrail> = {}): DeliveryTrail =>
-  ({ messageId, state, steps: ['queued', state], receivers: [{ receiver: SCOUT.id, state, at: new Date(NOW - 59 * 60_000).toISOString() }], ...o });
+const trail = (messageId: string, state: DeliveryTrail['state'], minutes = 59, o: Partial<DeliveryTrail> = {}): DeliveryTrail =>
+  ({ messageId, state, steps: ['queued', state], receivers: [{ receiver: SCOUT.id, state, at: new Date(NOW - minutes * 60_000).toISOString() }], ...o });
 
 // ── a channel ──
 
@@ -57,9 +57,11 @@ export const CHANNEL_ASKS = [
   askOf('m10', 'Map or list on the first screen?', { choices: ['Map', 'List'] }),
   askOf('m11', 'May I release build 48 to the testers?'),
   askOf('m12', 'A few words about this build', { form }),
+  // Which message asked this one is not plain (its task holds two asks), so it stands after them all.
+  askOf('m15', 'Shall I also tidy the old build?', { messageId: undefined, choices: ['Yes, tidy it', 'Leave it'] }),
   askOf('m13', 'Dark or light for the pictures?', { choices: ['Dark', 'Light'], outcome: { outcome: 'accept', by: MIRA.id, choice: 'Dark', at: new Date(NOW - 120_000).toISOString() } }),
 ];
-export const CHANNEL: MessageRow[] = conversationRows(messages, {
+export const CHANNEL: Row[] = conversationRows(messages, {
   asks: CHANNEL_ASKS, trails: { m6: trail('m6', 'delivered'), m14: trail('m14', 'queued') }, name: (id) => MEMBERS.find((m) => m.id === id)?.name, nowMs: NOW,
   open: (ask) => (ask.messageId === 'm11' ? { ask, kind: 'approval', notice: 'No phone was told of it.' } : { ask }),
 });
@@ -85,10 +87,10 @@ export const AGENTS: SubAgent[] = [
 
 // ── a talk with one agent: what is written between the two, and under an answer what it did ──
 
-const row = (r: { key: string; at: number } & Omit<MessageRow, 'kind' | 'key' | 'at'>): MessageRow => ({ kind: 'message', ...r });
+const row = (r: { key: string; at: MessageRow['at'] } & Omit<MessageRow, 'kind' | 'key' | 'at'>): MessageRow => ({ kind: 'message', ...r });
 const own = (id: string, from: Who, minutes: number, text: string, o: Partial<MessageRow> = {}) => row({ key: id, at: ago(minutes), message: say(id, from, minutes, text), ...o });
 export const DIRECT: Row[] = [
-  own('m20', ANA, 50, 'Please fix the list that jumps, and tell me when it is in a build.', { trail: trail('m20', 'delivered') }),
+  own('m20', ANA, 50, 'Please fix the list that jumps, and tell me when it is in a build.', { trail: trail('m20', 'delivered', 49.9) }),
   { kind: 'activity', key: 's1', at: ago(49.9), icon: 'play', text: 'read your message with 2 others in one turn' },
   { kind: 'calls', key: 't1', at: ago(48), calls: reading },
   { kind: 'agent', key: 'a1', at: ago(47), agent: AGENTS[0] },

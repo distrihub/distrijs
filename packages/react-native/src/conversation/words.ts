@@ -6,6 +6,7 @@ export const defaultWords = {
   reading: 'Reading the conversation…',
   earlier: '↑ earlier ones are read as you scroll up',
   newest: 'The newest ↓',
+  behind: 'Some of this may be out of date: it is being read again…',
   typing: (names: readonly string[]) => `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} typing…`,
   today: 'Today',
   yesterday: 'Yesterday',
@@ -35,6 +36,7 @@ export const defaultWords = {
   notSent: (why: string) => `✕ not sent${why ? `: ${why}` : ''}`,
   sendAgain: 'Send again',
   accepted: '✓ accepted',
+  acceptedAgain: (why: string) => `✓ accepted, waiting to be handed over again${why ? `: ${why}` : ''}`,
   handed: (time: string) => `✓✓ handed over${time ? `, ${time}` : ''}`,
   read: (time: string) => `✓✓ read${time ? `, ${time}` : ''}`,
   rejected: (why: string) => `✕ rejected${why ? `: ${why}` : ''}`,
@@ -76,6 +78,7 @@ export const defaultWords = {
   reply: 'Reply',
   putAside: 'Put aside',
   bringBack: 'Bring back',
+  expired: 'The time to answer this is over.',
 
   // a thread
   thread: 'Thread',

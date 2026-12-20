@@ -27,11 +27,12 @@ export { ActivityLine, Call, SubAgentLine, ToolCalls } from './steps';
 export { Icon, RunningMark } from './icons';
 export type { IconName } from './icons';
 
-export { arrivals, conversationRows, messageOf, stillQueued, turnsOf, withLines } from './rows';
+export { arrivals, conversationRows, messageOf, stillQueued, threadRows, turnsOf, withLines } from './rows';
 export type {
   ActivityRow,
   Arrived,
   AskField,
+  AskRow,
   CallsRow,
   ConversationParts,
   LineRow,

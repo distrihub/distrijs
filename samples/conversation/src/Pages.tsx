@@ -29,16 +29,16 @@ function Box({ hint, onSend }: { hint: string; onSend(text: string): void }) {
 
 /** A channel: days, what is new, threads, questions answered in place. What is answered or written shows at once, with no hub behind it. */
 function Channel({ wide, pad }: { wide: boolean; pad: number }) {
-  const [rows, setRows] = useState<MessageRow[]>(CHANNEL);
+  const [rows, setRows] = useState<Row[]>(CHANNEL);
   const [older, setOlder] = useState(1);
   const [under, setUnder] = useState<string | null>(null);
-  const root = rows.find((r) => r.message.id === under) ?? null;
+  const root = rows.find((r): r is MessageRow => r.kind === 'message' && r.message.id === under) ?? null;
   const now = () => NOW / 1000;
   const write = (text: string): MessageRow => { const message = messageOf({ id: `w${rows.length}-${text}`, from: ANA, at: now(), text, mine: true }); return { kind: 'message', key: message.id, at: now(), message }; };
   const acts = {
     onCopyLink: () => undefined,
-    onAnswer: async (ask: { ask: { messageId?: string } }, answer: object) => { const words = 'label' in answer ? answer.label : 'values' in answer ? 'the form' : 'kind' in answer ? answer.kind : ''; setRows((was) => was.map((r) => (r.key === ask.ask.messageId ? { ...r, ask: null, answered: `${ANA.name}: ${String(words)}` } : r))); },
-    onPutAside: (ask: { ask: { messageId?: string } }) => setRows((was) => was.map((r) => (r.key === ask.ask.messageId && r.ask ? { ...r, ask: { ...r.ask, aside: { words: 'Put aside, unanswered.', back: () => setRows(CHANNEL) } } } : r))),
+    onAnswer: async (ask: { ask: { key: string; messageId?: string } }, answer: object) => { const words = 'label' in answer ? answer.label : 'values' in answer ? 'the form' : 'kind' in answer ? answer.kind : ''; setRows((was) => was.flatMap((r): Row[] => (r.kind === 'ask' && r.ask.ask.key === ask.ask.key ? [] : [r.kind === 'message' && r.key === ask.ask.messageId ? { ...r, ask: null, answered: `${ANA.name}: ${String(words)}` } : r]))); },
+    onPutAside: (ask: { ask: { messageId?: string } }) => setRows((was) => was.map((r) => (r.kind === 'message' && r.key === ask.ask.messageId && r.ask ? { ...r, ask: { ...r.ask, aside: { words: 'Put aside, unanswered.', back: () => setRows(CHANNEL) } } } : r))),
   };
   const pane = under ? (
     <ThreadPane key={under} root={root} replies={(root?.replies ?? []).map((m): MessageRow => ({ kind: 'message', key: m.id, at: m.sender?.sentAt ?? now(), message: m }))} where="# app" full={!wide} onClose={() => setUnder(null)} {...acts}>
@@ -90,9 +90,10 @@ function States({ pad }: { pad: number }) {
       {part('being read', <Conversation rows={null} />)}
       {part('nothing said', <Conversation rows={[]} empty="Nothing was said here yet. Write to Scout." />)}
       {part('not read', <Conversation rows={null} error="The hub is away." />)}
+      {part('being read again', <Conversation rows={DIRECT.slice(0, 1)} behind />)}
       {part('a part not read', <Conversation rows={DIRECT.slice(0, 1)} partly="A part of this conversation could not be read: the hub is away." />)}
-      {part('on its way, not sent, refused', <Conversation rows={[mine('w1', { status: 'sending', sender: undefined }), mine('w2', { status: 'failed', error: { word: 'network', reason: 'no connection', try: '' } }), { ...mine('w3', {}), trail: { messageId: 'w3', state: 'rejected', reason: 'the thread is closed', steps: ['rejected'], receivers: [] } } as Row]} onSendAgain={() => undefined} />)}
-      {part('its message is further back', <Conversation rows={[{ ...CHANNEL[0], under: 'm0' }]} onOpenThread={() => undefined} />)}
+      {part('on its way, not sent, refused, taken back', <Conversation rows={[mine('w1', { status: 'sending', sender: undefined }), mine('w2', { status: 'failed', error: { word: 'network', reason: 'no connection', try: '' } }), { ...mine('w3', {}), trail: { messageId: 'w3', state: 'rejected', reason: 'the thread is closed', steps: ['rejected'], receivers: [] } } as Row, { ...mine('w4', {}), trail: { messageId: 'w4', state: 'queued', steps: ['queued', 'delivered', 'queued'], receivers: [{ receiver: 'm_scout', state: 'queued', at: '2026-12-18T15:00:00Z', reason: 'nobody confirmed it' }] } } as Row]} onSendAgain={() => undefined} />)}
+      {part('its message is further back', <Conversation rows={[{ ...(CHANNEL[0] as MessageRow), under: 'm0' }]} onOpenThread={() => undefined} />)}
       {part('a row of the app’s own', <Conversation rows={[DIRECT[0], { kind: 'own', key: 'own', at: NOW / 1000, render: () => <Text style={{ color: '#8f968d', fontSize: 13, paddingLeft: 38 }}>drawn by the app</Text> }]} />)}
       {part('works in the background', <WorkingBar working={false} agents={AGENTS} />)}
     </ScrollView>

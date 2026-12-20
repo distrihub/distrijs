@@ -1,7 +1,7 @@
 // A conversation as one sees and presses it, drawn by react-native-web.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dimensions, ScrollView, Text } from 'react-native';
+import { Text } from 'react-native';
 import type { AskView, DeliveryTrail, MessageView } from '@distri/protocol';
 import {
   Conversation, ConversationProvider, ConversationScroll, describeCall, deliveryWords, defaultWords, DistriThemeProvider, messageOf, Question, ThreadPane, WorkingBar,
@@ -24,7 +24,10 @@ const id = (name: string) => `conversation-${name}`;
 const get = (name: string) => screen.getByTestId(id(name)), query = (name: string) => screen.queryByTestId(id(name)), all = (name: string) => screen.queryAllByTestId(id(name));
 const tap = async (name: string) => { await act(async () => { fireEvent.click(get(name)); }); };
 const draw = (rows: ConversationProps['rows'], o: Partial<ConversationProps> = {}) => render(<ConversationProvider me={ANA}><Conversation rows={rows} {...o} /></ConversationProvider>);
-const wide = (width: number) => act(() => { Dimensions.set({ window: { width, height: 800, scale: 1, fontScale: 1 }, screen: { width, height: 800, scale: 1, fontScale: 1 } }); });
+const wide = (width: number) => act(() => {
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: width });
+  window.dispatchEvent(new Event('resize'));
+});
 beforeEach(() => wide(1280));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -58,6 +61,18 @@ describe('a conversation', () => {
     expect(get('delivery').textContent).toBe('✕ not sent: no connection');
     await tap('again-2');
     expect(again).toHaveBeenCalledWith(failed);
+  });
+  it('a delivery that was taken back says it waits again, and why', () => {
+    const at = new Date(AT * 1000).toISOString(), trail: DeliveryTrail = { messageId: '1', state: 'queued', steps: ['queued', 'delivered', 'queued'], receivers: [{ receiver: 'x', state: 'queued', at, reason: 'nobody confirmed it' }] };
+    draw([said('1', ANA, { trail })]);
+    expect(get('delivery').textContent).toBe('✓ accepted, waiting to be handed over again: nobody confirmed it');
+  });
+  it('what may be out of date says so until it is read again, and is never called empty', () => {
+    const r = draw([], { behind: true, empty: 'Nothing was said here yet.' });
+    expect(get('behind').textContent).toMatch(/out of date/);
+    expect(query('empty')).toBeNull();
+    r.rerender(<ConversationProvider me={ANA}><Conversation rows={[said('1')]} /></ConversationProvider>);
+    expect(query('behind')).toBeNull();
   });
   it('an empty one, one being read, one not read and one read in part are four things', () => {
     draw([], { empty: 'Nothing was said here yet.' });
@@ -109,7 +124,7 @@ describe('a transcript', () => {
   it('opened at a moment, it says where that is, once what is before it was read', () => {
     const rows = [said('1'), said('100'), said('200')];
     draw(rows, { look: 'transcript', from: AT + 100, more: true });
-    expect(query("from")).toBeTruthy();
+    expect(query('from')).toBeTruthy();
     cleanup();
     draw(rows, { look: 'transcript', from: AT + 100 });
     expect(get('from').textContent).toMatch(/^From .*Words 100/);
@@ -175,6 +190,13 @@ describe('a thread', () => {
     await tap('thread-back');
     expect(close).toHaveBeenCalledTimes(2);
   });
+  it('offers no thread inside the thread, also when the app hands over all it has', () => {
+    wide(390);
+    const all = { onOpenThread: vi.fn(), onCopyLink: vi.fn() };
+    pane({ ...all, full: true });
+    expect(query('reply-3')).toBeNull();
+    expect(get('message-3')).toBeTruthy();
+  });
   it('looked for, it says it is read; gone, that it is not here; and there is no box to write in', () => {
     pane({ root: null });
     expect(get('thread-none').textContent).toBe('Reading the thread…');
@@ -230,9 +252,9 @@ describe('a question', () => {
     const answer = show(openAsk({ form }));
     await tap('ask-fields-send-a1');
     expect(answer).not.toHaveBeenCalled();
-    type('ask-field-region-a1', 'eu');
-    type('ask-field-nodes-a1', '3');
-    await tap('ask-field-track-a1-everyone');
+    type('ask-field-a1-region', 'eu');
+    type('ask-field-a1-nodes', '3');
+    await tap('ask-field-a1-track-everyone');
     await tap('ask-fields-send-a1');
     expect(answer).toHaveBeenCalledWith({ kind: 'fields', values: { region: 'eu', nodes: '3', track: 'everyone' }, content: { region: 'eu', nodes: 3, track: 'everyone' } });
     cleanup();
@@ -253,6 +275,24 @@ describe('a question', () => {
     await tap('ask-back-a1');
     expect(back).toHaveBeenCalled();
     expect(query('ask-answer-a1')).toBeNull();
+  });
+  it('whose time ends while it is on screen takes no answer any more', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-20T11:59:58Z') });
+    show(openAsk({ choices: ['Map'], expiresAt: '2026-12-20T12:00:00Z' }));
+    expect(get('ask-option-a1-Map')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(query('ask-option-a1-Map')).toBeNull();
+    expect(get('ask-expired-a1').textContent).toBe('The time to answer this is over.');
+  });
+  it('that stands at no message is a card of its own, answered there, in both looks', async () => {
+    for (const look of ['conversation', 'transcript'] as const) {
+      const answer = vi.fn(async () => undefined);
+      draw([said('1'), { kind: 'ask', key: 'ask-a1', at: AT + 1, ask: openAsk({ messageId: undefined, choices: ['Map'] }) }], { look, onAnswer: answer });
+      expect(get('ask-card').textContent).toContain('◆ Map or list?');
+      await tap('ask-option-a1-Map');
+      expect(answer).toHaveBeenCalledOnce();
+      cleanup();
+    }
   });
   it('stands in its message, and a conversation with no way to answer shows none', async () => {
     const answer = vi.fn(async () => undefined), rows: Row[] = [said('1', SCOUT, { ask: openAsk({ choices: ['Map'] }) })];
@@ -279,15 +319,18 @@ describe('the scroll', () => {
     await act(async () => come());
   });
   it('goes to a row a link named and marks it for a moment', async () => {
-    const to = vi.spyOn((ScrollView as unknown as { prototype: { scrollTo(): void } }).prototype ?? {}, 'scrollTo' as never).mockImplementation((() => undefined) as never);
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', { configurable: true, get(this: HTMLElement) { return this.textContent?.includes('Words 2') && this.dataset.testid === id('marked') ? 700 : 0; } });
     vi.useFakeTimers();
     render(<ConversationProvider><ConversationScroll mark="2"><Conversation rows={[said('1'), said('2', RAVI)]} /></ConversationScroll></ConversationProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(get('marked').textContent).toContain('Words 2');
     expect(get('marked').textContent).not.toContain('Words 1');
+    // What is before it stays in sight.
+    expect(get('scroll').scrollTop).toBe(610);
     await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
     expect(query('marked')).toBeNull();
-    to.mockRestore();
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', was);
   });
 });
 
@@ -316,7 +359,7 @@ describe('the bar over the box', () => {
 describe('what the app gives', () => {
   it('its colours, its weights, its faces, its names, its words and its test ids', () => {
     render(
-      <DistriThemeProvider theme={{ conversation: { text: 'rgb(1, 2, 3)' }, fonts: { weight: (w) => ({ fontFamily: `Face-${w}` }) } }}>
+      <DistriThemeProvider theme={{ conversation: { text: 'rgb(1, 2, 3)' }, fonts: { weight: (w) => ({ fontFamily: w === '700' ? 'Georgia' : 'Arial' }) } }}>
         <ConversationProvider testID={(n) => `app-${n}`} words={{ replies: (n) => `${n} antworten` }} member={(m) => (m === RAVI.id ? { id: m, handle: 'ravi', kind: 'person', name: 'Ravi S.' } : undefined)} renderFace={(w, size) => <Text>{`[${w.name}/${size}]`}</Text>}>
           <Conversation rows={[said('1', RAVI, { replies: [msg('2', SCOUT)] })]} />
         </ConversationProvider>
@@ -324,7 +367,7 @@ describe('what the app gives', () => {
     );
     const name = screen.getByText('Ravi S.');
     expect(getComputedStyle(name).color).toBe('rgb(1, 2, 3)');
-    expect(getComputedStyle(name).fontFamily).toBe('Face-700');
+    expect(name.style.fontFamily).toBe('Georgia');
     expect(screen.getByText('[Ravi S./28]')).toBeTruthy();
     expect(screen.getByTestId('app-replies-1').textContent).toContain('1 antworten');
   });

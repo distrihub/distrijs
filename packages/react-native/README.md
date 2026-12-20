@@ -30,6 +30,37 @@ The app owns authentication and secure persistence. Keep API keys and refresh to
 
 Streaming responses are required for agent chat. Inject a Fetch implementation that returns a readable response body (`body.getReader()`) and provides `TextDecoder`; Expo apps should use `expo/fetch`. Bare React Native apps should confirm their networking implementation supports streamed POST responses before enabling chat.
 
+## Conversations between people and agents
+
+`@distri/react-native/conversation` draws a conversation, a thread and an agent's own transcript as plain components, on a phone and through react-native-web. It is an entry of its own: it takes [`@distri/protocol`](../protocol)'s types and callbacks, and loads no chat store, client or network. It needs two optional peers: `@distri/protocol` and `react-native-svg`.
+
+```tsx
+import { useMessages, useOpenAsks, useProtocolState, useStreamState, useThread } from '@distri/protocol/react';
+import { Conversation, ConversationProvider, ConversationScroll, conversationRows } from '@distri/react-native/conversation';
+
+function Channel({ id, me }) {
+  const messages = useMessages(id), thread = useThread(id), stream = useStreamState();
+  const asks = useProtocolState((s) => s.asks), trails = useProtocolState((s) => s.deliveries), open = useOpenAsks();
+  // `open` is there so that the rows are made again when an ask's time ends.
+  const rows = useMemo(() => conversationRows(messages, { asks: Object.values(asks), trails, thread: id }), [messages, asks, trails, id, open]);
+  return (
+    <ConversationProvider me={me}>
+      <ConversationScroll onEarlier={readOlder}>
+        <Conversation rows={rows} behind={stream.lagged || stream.stale} unreadAfter={thread?.lastReadSeq} days onAnswer={answer} onOpenThread={openThread} />
+      </ConversationScroll>
+    </ConversationProvider>
+  );
+}
+```
+
+- **Rows.** `conversationRows` makes them from the store; an app may put its own between them: an agent's tool calls (`calls`, from `describeCall`), an agent it started (`agent`), a line of what it did (`activity`), a `note`, or anything it draws itself (`own`). `look="transcript"` draws the same rows as an agent's transcript.
+- **Asks.** An ask stands at the message that asked. The store cannot always tell which one did; such an ask is a card after the last message, never left out. One past its time, or whose message was deleted, takes no answer. `onAnswer` gets what was pressed or typed; a form's `content` has the values as its JSON Schema has them.
+- **`behind`** says that what is shown may be out of date while the session reads it again. Pass it: the store keeps `lagged` or `stale` until every read went well.
+- **Theme.** The one theme of this package: `theme.conversation` takes a wider palette (CSS variables work on the web), `theme.fonts.weight` a font per weight. What is left out is worked out from `theme.colors`.
+- **What the app around it gives**, all optional, is in `ConversationProvider`: names and faces, where a link goes, the clipboard, hover hints, every word (`words`), and the test ids.
+
+`samples/conversation` shows all of it with recorded conversations.
+
 ## Theming
 
 Every renderer reads tokens from `DistriNativeProvider`'s `theme` prop. Pass only what differs; the rest keeps the defaults. `styles` overrides individual slots after the tokens are applied.
