@@ -1,0 +1,13 @@
+{
+  "about": "ask/v1, inside an elicitation: who may answer.",
+  "value": {
+    "mayAnswer": [
+      {
+        "kind": "team",
+        "id": "team_release"
+      }
+    ],
+    "peopleOnly": true,
+    "expiresAt": "2026-12-20T11:00:00Z"
+  }
+}

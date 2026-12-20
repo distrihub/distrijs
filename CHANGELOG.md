@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (branch `feat/3.0`)
+
+### `@distri/protocol`: the shared conversation protocol (new, not published)
+Built to `docs/designs/core-3.0/CONTRACT.md` on `feat/3.0` of distrihub/canopy and to `a2a.proto` at A2A v1.0.1. See `packages/protocol/README.md`.
+- Types, each with a runtime schema: A2A 1.0.1 (`Message`, `Part`, `Task`, `TaskState`, `Artifact`, the stream events), the six extensions (`sender`, `thread`, `addressing`, `delivery`, `revisions`, `labels`) and the adopted Elicitation and A2UI ones, with URI constants and views that read and write under the URI key in `metadata`; `Member`, `Thread`, `Participant`, `Delivery`, `Ask`, `Labels`, `ThreadEvent`; the one error shape `{word, reason, try}`.
+- `ProtocolClient`: one JSON-RPC call or a batch, a method per comms method, `call('resource.verb', params)` for control, the `A2A-Extensions` header, errors as `ProtocolError`.
+- Streams over server-sent events with injected `fetch` and transport (`fetchStreamTransport` by default, `eventSourceTransport` for React Native): `SubscribeToThread` resumes from its cursor with no loss and no double and says when the hub says it lagged; the two A2A streams go on with `SubscribeToTask` after a drop.
+- `ProtocolStore` and `ProtocolSession` (no framework), hooks in `@distri/protocol/react`, a fixture-driven hub in `@distri/protocol/mock`, and 104 fixtures in `packages/protocol/fixtures`.
+
 ## 0.6.0
 
 Packages: `@distri/core`, `@distri/state`, `@distri/react`, `@distri/react-native` (0.5.0 → 0.6.0). Angular, components and fs are unchanged and not published.

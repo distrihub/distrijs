@@ -1,0 +1,37 @@
+{
+  "about": "The members of a direct thread.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "method": "ListMembers",
+    "params": {
+      "contextId": "th_ab",
+      "pageSize": 50
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "result": {
+      "members": [
+        {
+          "id": "m_asha",
+          "kind": "person",
+          "name": "Asha Rao",
+          "role": "owner",
+          "level": "all",
+          "joinedSeq": 0
+        },
+        {
+          "id": "m_ben",
+          "kind": "person",
+          "name": "Ben Okafor",
+          "role": "member",
+          "level": "all",
+          "joinedSeq": 0
+        }
+      ],
+      "nextPageToken": ""
+    }
+  }
+}

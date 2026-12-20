@@ -1,0 +1,23 @@
+{
+  "about": "set takes ids[].",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 44,
+    "method": "thread.set",
+    "params": {
+      "ids": [
+        "th_channel"
+      ],
+      "title": "launch week"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 44,
+    "result": {
+      "changed": [
+        "th_channel"
+      ]
+    }
+  }
+}

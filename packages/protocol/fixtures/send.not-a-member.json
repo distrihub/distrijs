@@ -1,0 +1,61 @@
+{
+  "about": "A target outside the thread is refused.",
+  "extensions": [
+    "https://distri.dev/a2a/extensions/sender/v1",
+    "https://distri.dev/a2a/extensions/thread/v1",
+    "https://distri.dev/a2a/extensions/addressing/v1",
+    "https://distri.dev/a2a/extensions/delivery/v1",
+    "https://distri.dev/a2a/extensions/revisions/v1",
+    "https://distri.dev/a2a/extensions/labels/v1",
+    "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1",
+    "https://a2ui.org/a2a-extension/a2ui/v1.0"
+  ],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "SendMessage",
+    "params": {
+      "message": {
+        "messageId": "msg_c_out",
+        "contextId": "th_channel",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "hi"
+          }
+        ],
+        "metadata": {
+          "https://distri.dev/a2a/extensions/addressing/v1": {
+            "to": [
+              {
+                "kind": "member",
+                "id": "m_nobody"
+              }
+            ]
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/addressing/v1"
+        ]
+      },
+      "configuration": {
+        "returnImmediately": true
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32602,
+      "message": "m_nobody is not in this thread",
+      "data": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "NOT_A_MEMBER",
+          "domain": "distri.dev"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "about": "Elicitation on a task: every elicitation of the task.",
+  "value": {
+    "elicitations": [
+      {
+        "elicitationId": "e1",
+        "state": "ELICITATION_STATE_WAITING",
+        "data": {
+          "prompt": "Ship 3.0 today?",
+          "choices": [
+            "Ship",
+            "Hold"
+          ]
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/ask/v1": {
+            "mayAnswer": [
+              {
+                "kind": "team",
+                "id": "team_release"
+              }
+            ],
+            "peopleOnly": true,
+            "expiresAt": "2026-12-20T11:00:00Z"
+          }
+        }
+      }
+    ]
+  }
+}

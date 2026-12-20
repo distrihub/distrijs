@@ -1,0 +1,40 @@
+{
+  "about": "The form of an ask: a Structured Input data part holding a JSON Schema, and the text beside it.",
+  "value": {
+    "messageId": "msg_form_1",
+    "contextId": "th_channel",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Which environment?"
+      },
+      {
+        "data": {
+          "type": "object",
+          "properties": {
+            "env": {
+              "type": "string",
+              "enum": [
+                "staging",
+                "production"
+              ]
+            }
+          },
+          "required": [
+            "env"
+          ]
+        },
+        "mediaType": "application/schema+json",
+        "metadata": {
+          "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {
+            "type": "input_schema",
+            "id": "e2"
+          }
+        }
+      }
+    ],
+    "extensions": [
+      "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1"
+    ]
+  }
+}

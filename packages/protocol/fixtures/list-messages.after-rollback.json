@@ -1,0 +1,21 @@
+{
+  "about": "After the rolled back send the thread holds no message, no delivery and no event of it.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "ListMessages",
+    "params": {
+      "contextId": "th_ab",
+      "afterSeq": 2,
+      "pageSize": 50
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "result": {
+      "messages": [],
+      "nextPageToken": ""
+    }
+  }
+}

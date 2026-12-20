@@ -1,0 +1,8 @@
+{
+  "name": "@distri/protocol-mock-entry",
+  "private": true,
+  "description": "@distri/protocol/mock for resolvers that ignore package exports (Metro before 0.82)",
+  "main": "../dist/mock/index.js",
+  "module": "../dist/mock/index.mjs",
+  "types": "../dist/mock/index.d.ts"
+}

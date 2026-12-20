@@ -1,0 +1,8 @@
+{
+  "about": "A file by reference.",
+  "value": {
+    "url": "https://hub.example/artifacts/a1",
+    "filename": "report.pdf",
+    "mediaType": "application/pdf"
+  }
+}

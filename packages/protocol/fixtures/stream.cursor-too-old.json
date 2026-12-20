@@ -1,0 +1,28 @@
+{
+  "about": "A cursor older than the log: the hub says reset.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "method": "SubscribeToThread",
+    "params": {
+      "contextIds": [
+        "th_channel"
+      ],
+      "cursor": "r0"
+    }
+  },
+  "response": {
+    "stream": [
+      {
+        "jsonrpc": "2.0",
+        "id": 37,
+        "result": {
+          "cursor": "r5x",
+          "contextId": "th_channel",
+          "at": "2026-12-20T10:00:06Z",
+          "reset": {}
+        }
+      }
+    ]
+  }
+}

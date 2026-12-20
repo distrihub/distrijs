@@ -1,0 +1,9 @@
+{
+  "about": "One row of ListDeliveries.",
+  "value": {
+    "receiver": "m_ben",
+    "state": "rejected",
+    "at": "2026-12-20T10:00:02Z",
+    "reason": "INTERRUPT_UNAVAILABLE"
+  }
+}

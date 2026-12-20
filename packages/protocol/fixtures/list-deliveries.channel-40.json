@@ -1,0 +1,221 @@
+{
+  "about": "The 40 deliveries of that one message.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "ListDeliveries",
+    "params": {
+      "messageId": "msg_c_40",
+      "pageSize": 50
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "deliveries": [
+        {
+          "receiver": "m_01",
+          "state": "read",
+          "at": "2026-12-20T10:00:00Z"
+        },
+        {
+          "receiver": "m_02",
+          "state": "read",
+          "at": "2026-12-20T10:00:01Z"
+        },
+        {
+          "receiver": "m_03",
+          "state": "read",
+          "at": "2026-12-20T10:00:02Z"
+        },
+        {
+          "receiver": "m_04",
+          "state": "read",
+          "at": "2026-12-20T10:00:03Z"
+        },
+        {
+          "receiver": "m_05",
+          "state": "read",
+          "at": "2026-12-20T10:00:04Z"
+        },
+        {
+          "receiver": "m_06",
+          "state": "read",
+          "at": "2026-12-20T10:00:05Z"
+        },
+        {
+          "receiver": "m_07",
+          "state": "read",
+          "at": "2026-12-20T10:00:06Z"
+        },
+        {
+          "receiver": "m_08",
+          "state": "read",
+          "at": "2026-12-20T10:00:07Z"
+        },
+        {
+          "receiver": "m_09",
+          "state": "read",
+          "at": "2026-12-20T10:00:08Z"
+        },
+        {
+          "receiver": "m_10",
+          "state": "read",
+          "at": "2026-12-20T10:00:09Z"
+        },
+        {
+          "receiver": "m_11",
+          "state": "read",
+          "at": "2026-12-20T10:00:10Z"
+        },
+        {
+          "receiver": "m_12",
+          "state": "read",
+          "at": "2026-12-20T10:00:11Z"
+        },
+        {
+          "receiver": "m_13",
+          "state": "read",
+          "at": "2026-12-20T10:00:12Z"
+        },
+        {
+          "receiver": "m_14",
+          "state": "read",
+          "at": "2026-12-20T10:00:13Z"
+        },
+        {
+          "receiver": "m_15",
+          "state": "read",
+          "at": "2026-12-20T10:00:14Z"
+        },
+        {
+          "receiver": "m_16",
+          "state": "read",
+          "at": "2026-12-20T10:00:15Z"
+        },
+        {
+          "receiver": "m_17",
+          "state": "read",
+          "at": "2026-12-20T10:00:16Z"
+        },
+        {
+          "receiver": "m_18",
+          "state": "read",
+          "at": "2026-12-20T10:00:17Z"
+        },
+        {
+          "receiver": "m_19",
+          "state": "read",
+          "at": "2026-12-20T10:00:18Z"
+        },
+        {
+          "receiver": "m_20",
+          "state": "read",
+          "at": "2026-12-20T10:00:19Z"
+        },
+        {
+          "receiver": "m_21",
+          "state": "read",
+          "at": "2026-12-20T10:00:20Z"
+        },
+        {
+          "receiver": "m_22",
+          "state": "read",
+          "at": "2026-12-20T10:00:21Z"
+        },
+        {
+          "receiver": "m_23",
+          "state": "read",
+          "at": "2026-12-20T10:00:22Z"
+        },
+        {
+          "receiver": "m_24",
+          "state": "read",
+          "at": "2026-12-20T10:00:23Z"
+        },
+        {
+          "receiver": "m_25",
+          "state": "read",
+          "at": "2026-12-20T10:00:24Z"
+        },
+        {
+          "receiver": "m_26",
+          "state": "read",
+          "at": "2026-12-20T10:00:25Z"
+        },
+        {
+          "receiver": "m_27",
+          "state": "read",
+          "at": "2026-12-20T10:00:26Z"
+        },
+        {
+          "receiver": "m_28",
+          "state": "read",
+          "at": "2026-12-20T10:00:27Z"
+        },
+        {
+          "receiver": "m_29",
+          "state": "read",
+          "at": "2026-12-20T10:00:28Z"
+        },
+        {
+          "receiver": "m_30",
+          "state": "read",
+          "at": "2026-12-20T10:00:29Z"
+        },
+        {
+          "receiver": "m_31",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:30Z"
+        },
+        {
+          "receiver": "m_32",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:31Z"
+        },
+        {
+          "receiver": "m_33",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:32Z"
+        },
+        {
+          "receiver": "m_34",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:33Z"
+        },
+        {
+          "receiver": "m_35",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:34Z"
+        },
+        {
+          "receiver": "m_36",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:35Z"
+        },
+        {
+          "receiver": "m_37",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:36Z"
+        },
+        {
+          "receiver": "m_38",
+          "state": "delivered",
+          "at": "2026-12-20T10:00:37Z"
+        },
+        {
+          "receiver": "m_39",
+          "state": "queued",
+          "at": "2026-12-20T10:00:38Z"
+        },
+        {
+          "receiver": "m_40",
+          "state": "queued",
+          "at": "2026-12-20T10:00:39Z"
+        }
+      ],
+      "nextPageToken": ""
+    }
+  }
+}

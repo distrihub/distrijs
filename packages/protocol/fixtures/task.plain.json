@@ -1,0 +1,33 @@
+{
+  "about": "A task with no extension: what a plain client sees.",
+  "value": {
+    "id": "task_p_1",
+    "contextId": "th_plain",
+    "status": {
+      "state": "TASK_STATE_COMPLETED",
+      "timestamp": "2026-12-20T10:00:03Z"
+    },
+    "artifacts": [
+      {
+        "artifactId": "a1",
+        "name": "answer",
+        "parts": [
+          {
+            "text": "hello to you"
+          }
+        ]
+      }
+    ],
+    "history": [
+      {
+        "messageId": "msg_plain_1",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "hello"
+          }
+        ]
+      }
+    ]
+  }
+}

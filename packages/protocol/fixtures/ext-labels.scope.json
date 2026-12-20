@@ -1,0 +1,9 @@
+{
+  "about": "labels/v1: an opaque scope and tags.",
+  "value": {
+    "scope": "launch",
+    "tags": [
+      "urgent"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "about": "An edit is a change with its own seq; it carries the message revisions as they are after it.",
+  "value": {
+    "cursor": "c8",
+    "contextId": "th_channel",
+    "seq": 8,
+    "at": "2026-12-20T10:00:20Z",
+    "change": {
+      "type": "message_edited",
+      "messageId": "msg_c_7",
+      "parts": [
+        {
+          "text": "@Ben can you check the launch date?"
+        }
+      ],
+      "revisions": {
+        "rev": 2,
+        "editedAt": "2026-12-20T10:00:20Z"
+      }
+    }
+  }
+}

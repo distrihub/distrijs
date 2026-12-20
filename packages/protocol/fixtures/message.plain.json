@@ -1,0 +1,12 @@
+{
+  "about": "A message with no extension at all: what a plain A2A client sends.",
+  "value": {
+    "messageId": "msg_plain_1",
+    "role": "ROLE_USER",
+    "parts": [
+      {
+        "text": "hello"
+      }
+    ]
+  }
+}

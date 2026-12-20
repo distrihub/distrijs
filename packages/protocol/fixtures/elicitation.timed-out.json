@@ -1,0 +1,31 @@
+{
+  "about": "One elicitation the hub closed: no messageId.",
+  "value": {
+    "elicitationId": "e1",
+    "state": "ELICITATION_STATE_RESOLVED",
+    "data": {
+      "prompt": "Ship 3.0 today?",
+      "choices": [
+        "Ship",
+        "Hold"
+      ]
+    },
+    "resolution": {
+      "data": {
+        "outcome": "timed_out"
+      }
+    },
+    "metadata": {
+      "https://distri.dev/a2a/extensions/ask/v1": {
+        "mayAnswer": [
+          {
+            "kind": "team",
+            "id": "team_release"
+          }
+        ],
+        "peopleOnly": true,
+        "expiresAt": "2026-12-20T11:00:00Z"
+      }
+    }
+  }
+}

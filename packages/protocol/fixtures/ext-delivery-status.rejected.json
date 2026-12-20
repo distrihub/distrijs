@@ -1,0 +1,9 @@
+{
+  "about": "delivery/v1 on a status event.",
+  "value": {
+    "receiver": "m_ben",
+    "state": "rejected",
+    "reason": "INTERRUPT_UNAVAILABLE",
+    "at": "2026-12-20T10:00:02Z"
+  }
+}

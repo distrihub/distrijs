@@ -1,0 +1,16 @@
+{
+  "about": "Delete a message of mine.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 25,
+    "method": "DeleteMessage",
+    "params": {
+      "messageId": "msg_ab_0b"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 25,
+    "result": {}
+  }
+}

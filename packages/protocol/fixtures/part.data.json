@@ -1,0 +1,10 @@
+{
+  "about": "A data part: any JSON value.",
+  "value": {
+    "data": {
+      "build": 412,
+      "ok": true
+    },
+    "mediaType": "application/json"
+  }
+}

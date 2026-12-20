@@ -1,0 +1,45 @@
+{
+  "about": "A plain client: no A2A-Extensions header and no metadata. It names the agent by its tenant and gets an ordinary task back.",
+  "extensions": [],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "SendMessage",
+    "params": {
+      "tenant": "scout",
+      "message": {
+        "messageId": "msg_plain_1",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "hello"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "task": {
+        "id": "task_p_1",
+        "contextId": "th_plain",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "timestamp": "2026-12-20T10:00:03Z"
+        },
+        "artifacts": [
+          {
+            "artifactId": "a1",
+            "parts": [
+              {
+                "text": "hello to you"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

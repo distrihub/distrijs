@@ -1,0 +1,34 @@
+{
+  "about": "Read state for two threads.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 17,
+    "method": "GetReadState",
+    "params": {
+      "contextIds": [
+        "th_ab",
+        "th_channel"
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 17,
+    "result": {
+      "states": [
+        {
+          "contextId": "th_ab",
+          "lastReadSeq": 2,
+          "unread": 0,
+          "mentions": 0
+        },
+        {
+          "contextId": "th_channel",
+          "lastReadSeq": 5,
+          "unread": 2,
+          "mentions": 1
+        }
+      ]
+    }
+  }
+}

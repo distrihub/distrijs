@@ -1,0 +1,94 @@
+{
+  "about": "A page of messages for a client that activated the extensions: each carries its sender, seq and revisions.",
+  "extensions": [
+    "https://distri.dev/a2a/extensions/sender/v1",
+    "https://distri.dev/a2a/extensions/thread/v1",
+    "https://distri.dev/a2a/extensions/addressing/v1",
+    "https://distri.dev/a2a/extensions/delivery/v1",
+    "https://distri.dev/a2a/extensions/revisions/v1",
+    "https://distri.dev/a2a/extensions/labels/v1",
+    "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1",
+    "https://a2ui.org/a2a-extension/a2ui/v1.0"
+  ],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 15,
+    "method": "ListMessages",
+    "params": {
+      "contextId": "th_ab",
+      "pageSize": 50
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 15,
+    "result": {
+      "messages": [
+        {
+          "messageId": "msg_ab_0",
+          "contextId": "th_ab",
+          "role": "ROLE_AGENT",
+          "parts": [
+            {
+              "text": "morning"
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/sender/v1": {
+              "id": "m_ben",
+              "kind": "person",
+              "name": "Ben Okafor",
+              "handle": "ben",
+              "standing": "member",
+              "sentAt": "2026-12-20T10:00:01Z"
+            },
+            "https://distri.dev/a2a/extensions/thread/v1": {
+              "seq": 1
+            },
+            "https://distri.dev/a2a/extensions/revisions/v1": {
+              "rev": 1
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/sender/v1",
+            "https://distri.dev/a2a/extensions/thread/v1",
+            "https://distri.dev/a2a/extensions/revisions/v1"
+          ]
+        },
+        {
+          "messageId": "msg_ab_0b",
+          "contextId": "th_ab",
+          "role": "ROLE_AGENT",
+          "parts": [
+            {
+              "text": "morning!"
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/sender/v1": {
+              "id": "m_asha",
+              "kind": "person",
+              "name": "Asha Rao",
+              "handle": "asha",
+              "standing": "owner",
+              "sentAt": "2026-12-20T10:00:02Z"
+            },
+            "https://distri.dev/a2a/extensions/thread/v1": {
+              "seq": 2,
+              "replyTo": "msg_ab_0"
+            },
+            "https://distri.dev/a2a/extensions/revisions/v1": {
+              "rev": 1
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/sender/v1",
+            "https://distri.dev/a2a/extensions/thread/v1",
+            "https://distri.dev/a2a/extensions/revisions/v1"
+          ]
+        }
+      ],
+      "nextPageToken": ""
+    }
+  }
+}

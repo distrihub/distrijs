@@ -1,0 +1,16 @@
+{
+  "about": "Leave a thread.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 21,
+    "method": "LeaveThread",
+    "params": {
+      "contextId": "th_channel"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 21,
+    "result": {}
+  }
+}

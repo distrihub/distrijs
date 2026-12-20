@@ -1,0 +1,9 @@
+{
+  "about": "The reader fell behind; the stream closes after this.",
+  "value": {
+    "cursor": "c13",
+    "contextId": "th_channel",
+    "at": "2026-12-20T10:00:26Z",
+    "lagged": {}
+  }
+}

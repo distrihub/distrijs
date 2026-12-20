@@ -1,0 +1,26 @@
+{
+  "about": "A reaction.",
+  "value": {
+    "cursor": "c10",
+    "contextId": "th_channel",
+    "seq": 10,
+    "at": "2026-12-20T10:00:22Z",
+    "change": {
+      "type": "reaction",
+      "messageId": "msg_c_7",
+      "emoji": "👍",
+      "memberId": "m_ben",
+      "revisions": {
+        "rev": 3,
+        "editedAt": "2026-12-20T10:00:20Z",
+        "reactions": [
+          {
+            "emoji": "👍",
+            "count": 1,
+            "mine": false
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "about": "A channel message to 40 members: one task, and 40 deliveries counted in it.",
+  "extensions": [
+    "https://distri.dev/a2a/extensions/sender/v1",
+    "https://distri.dev/a2a/extensions/thread/v1",
+    "https://distri.dev/a2a/extensions/addressing/v1",
+    "https://distri.dev/a2a/extensions/delivery/v1",
+    "https://distri.dev/a2a/extensions/revisions/v1",
+    "https://distri.dev/a2a/extensions/labels/v1",
+    "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1",
+    "https://a2ui.org/a2a-extension/a2ui/v1.0"
+  ],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "SendMessage",
+    "params": {
+      "message": {
+        "messageId": "msg_c_40",
+        "contextId": "th_channel",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "release notes are up"
+          }
+        ]
+      },
+      "configuration": {
+        "returnImmediately": true
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "task": {
+        "id": "task_c_40",
+        "contextId": "th_channel",
+        "status": {
+          "state": "TASK_STATE_SUBMITTED",
+          "timestamp": "2026-12-20T10:00:01Z"
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/delivery/v1": {
+            "counts": {
+              "queued": 40,
+              "delivered": 0,
+              "read": 0,
+              "rejected": 0
+            }
+          },
+          "https://distri.dev/a2a/extensions/labels/v1": {
+            "scope": "launch",
+            "tags": [
+              "urgent"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "Structured Input on a part.",
+  "value": {
+    "type": "input_schema",
+    "id": "e2"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "about": "One row per message per receiver, here read.",
+  "value": {
+    "message": "msg_ab_1",
+    "member": "m_ben",
+    "state": "read",
+    "attempts": 1,
+    "times": {
+      "accepted": "2026-12-20T10:00:01Z",
+      "handed": "2026-12-20T10:00:02Z",
+      "read": "2026-12-20T10:00:09Z"
+    }
+  }
+}

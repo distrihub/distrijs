@@ -1,0 +1,41 @@
+{
+  "about": "ListTasks for a thread shows one task per sent message.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 29,
+    "method": "ListTasks",
+    "params": {
+      "contextId": "th_channel",
+      "pageSize": 10
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 29,
+    "result": {
+      "tasks": [
+        {
+          "id": "task_c_40",
+          "contextId": "th_channel",
+          "status": {
+            "state": "TASK_STATE_SUBMITTED",
+            "timestamp": "2026-12-20T10:00:01Z"
+          },
+          "metadata": {
+            "https://distri.dev/a2a/extensions/delivery/v1": {
+              "counts": {
+                "queued": 40,
+                "delivered": 0,
+                "read": 0,
+                "rejected": 0
+              }
+            }
+          }
+        }
+      ],
+      "nextPageToken": "",
+      "pageSize": 10,
+      "totalSize": 1
+    }
+  }
+}

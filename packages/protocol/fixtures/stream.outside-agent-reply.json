@@ -1,0 +1,63 @@
+{
+  "about": "An outside agent's reply as a member sees it: the hub has put the thread's id and its own task id in place of the agent's, and stamped the sender.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "method": "SubscribeToThread",
+    "params": {
+      "contextIds": [
+        "th_channel"
+      ]
+    }
+  },
+  "response": {
+    "stream": [
+      {
+        "jsonrpc": "2.0",
+        "id": 40,
+        "result": {
+          "cursor": "o1",
+          "contextId": "th_channel",
+          "seq": 10,
+          "at": "2026-12-20T10:00:12Z",
+          "a2a": {
+            "message": {
+              "messageId": "msg_o_1",
+              "contextId": "th_channel",
+              "role": "ROLE_AGENT",
+              "parts": [
+                {
+                  "text": "Atlas here: the date is the 14th."
+                }
+              ],
+              "taskId": "task_c_7",
+              "metadata": {
+                "https://distri.dev/a2a/extensions/sender/v1": {
+                  "id": "m_atlas",
+                  "kind": "agent",
+                  "name": "Atlas",
+                  "handle": "atlas",
+                  "standing": "guest",
+                  "cardUrl": "https://atlas.example/.well-known/agent-card.json",
+                  "sentAt": "2026-12-20T10:00:10Z"
+                },
+                "https://distri.dev/a2a/extensions/thread/v1": {
+                  "seq": 10,
+                  "replyTo": "msg_c_7"
+                },
+                "https://distri.dev/a2a/extensions/revisions/v1": {
+                  "rev": 1
+                }
+              },
+              "extensions": [
+                "https://distri.dev/a2a/extensions/sender/v1",
+                "https://distri.dev/a2a/extensions/thread/v1",
+                "https://distri.dev/a2a/extensions/revisions/v1"
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

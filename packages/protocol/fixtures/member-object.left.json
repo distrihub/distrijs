@@ -1,0 +1,12 @@
+{
+  "about": "A member who left reads up to leftSeq and no further.",
+  "value": {
+    "id": "m_ben",
+    "kind": "person",
+    "name": "Ben Okafor",
+    "role": "guest",
+    "level": "none",
+    "joinedSeq": 1,
+    "leftSeq": 5
+  }
+}

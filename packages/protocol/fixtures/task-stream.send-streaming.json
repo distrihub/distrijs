@@ -1,0 +1,71 @@
+{
+  "about": "SendStreamingMessage is pure A2A: the task, an artifact, then the terminal status.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "SendStreamingMessage",
+    "params": {
+      "tenant": "scout",
+      "message": {
+        "messageId": "msg_s_1",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "find the flag"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "stream": [
+      {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "result": {
+          "task": {
+            "id": "task_s_1",
+            "contextId": "th_as",
+            "status": {
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-12-20T10:00:01Z"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "result": {
+          "artifactUpdate": {
+            "taskId": "task_s_1",
+            "contextId": "th_as",
+            "artifact": {
+              "artifactId": "a1",
+              "parts": [
+                {
+                  "text": "src/flags.rs:12"
+                }
+              ]
+            },
+            "lastChunk": true
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "result": {
+          "statusUpdate": {
+            "taskId": "task_s_1",
+            "contextId": "th_as",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-12-20T10:00:03Z"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

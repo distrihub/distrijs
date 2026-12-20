@@ -1,0 +1,23 @@
+{
+  "about": "Cancel a task.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "method": "CancelTask",
+    "params": {
+      "id": "task_as_1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "result": {
+      "id": "task_as_1",
+      "contextId": "th_as",
+      "status": {
+        "state": "TASK_STATE_CANCELED",
+        "timestamp": "2026-12-20T10:00:05Z"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "about": "Pin a message.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 27,
+    "method": "Pin",
+    "params": {
+      "contextId": "th_channel",
+      "messageId": "msg_c_7"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 27,
+    "result": {}
+  }
+}

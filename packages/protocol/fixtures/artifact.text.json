@@ -1,0 +1,13 @@
+{
+  "about": "An artifact.",
+  "value": {
+    "artifactId": "a1",
+    "name": "answer",
+    "description": "The reply",
+    "parts": [
+      {
+        "text": "hello to you"
+      }
+    ]
+  }
+}

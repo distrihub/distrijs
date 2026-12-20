@@ -1,0 +1,15 @@
+{
+  "about": "A reply thread hangs off its parent message and carries labels.",
+  "value": {
+    "id": "th_reply_1",
+    "kind": "reply",
+    "title": "Re: launch date",
+    "parent_message": "msg_c_7",
+    "labels": {
+      "project": "launch",
+      "tags": [
+        "urgent"
+      ]
+    }
+  }
+}

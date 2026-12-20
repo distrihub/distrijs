@@ -392,6 +392,39 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  packages/protocol:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.2
+      '@types/react':
+        specifier: ~19.2.10
+        version: 19.2.18
+      '@typescript-eslint/eslint-plugin':
+        specifier: ^6.21.0
+        version: 6.21.0(@typescript-eslint/parser@6.21.0(eslint@8.57.1)(typescript@5.9.3))(eslint@8.57.1)(typescript@5.9.3)
+      '@typescript-eslint/parser':
+        specifier: ^6.21.0
+        version: 6.21.0(eslint@8.57.1)(typescript@5.9.3)
+      eslint:
+        specifier: ^8.57.0
+        version: 8.57.1
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-test-renderer:
+        specifier: 19.2.0
+        version: 19.2.0(react@19.2.0)
+      tsup:
+        specifier: ^8.0.0
+        version: 8.5.0(jiti@2.5.0)(postcss@8.5.19)(typescript@5.9.3)(yaml@2.8.0)
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.1
+        version: 4.1.1(@types/node@20.19.2)(jsdom@29.0.1)(vite@8.0.7(@types/node@20.19.2)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0))
+
   packages/react:
     dependencies:
       '@distri/core':
@@ -6911,6 +6944,7 @@ packages:
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
+    deprecated: No longer maintained. All modern browsers support the CSS Font Loading API (document.fonts and FontFace); use that instead.
 
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
@@ -7029,6 +7063,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
@@ -8521,6 +8556,7 @@ packages:
   ng-packagr@18.2.1:
     resolution: {integrity: sha512-dy9ZDpZb3QpAz+Y/m8VAu7ctr2VrnRU3gmQwJagnNybVJtCsKn3lZA3IW7Z7GTLoG5IALSPouiCgiB/C8ozv7w==}
     engines: {node: ^18.19.1 || >=20.11.1}
+    deprecated: This package is deprecated. Use the Angular CLI library builder (@angular/build:library) instead.
     hasBin: true
     peerDependencies:
       '@angular/compiler-cli': ^18.0.0 || ^18.2.0-next.0
@@ -9261,6 +9297,9 @@ packages:
   react-is@18.3.1:
     resolution: {integrity: sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==}
 
+  react-is@19.3.1:
+    resolution: {integrity: sha512-RRieF6IyxQBkcK6pP8xOHprLTPW6QjRkbGdImtqNme+/hYVwCZkLQLdlZGOhUqXwkS9IEynaGvPJtv6XB/cz0Q==}
+
   react-markdown@10.1.0:
     resolution: {integrity: sha512-qKxVopLT/TyA6BX3Ue5NwabOsAzm0Q7kAPwq6L+wWDwisYs7R8vZ0nRXqq6rkueboxpkjvLGU9fWifiX/ZZFxQ==}
     peerDependencies:
@@ -9374,6 +9413,11 @@ packages:
     resolution: {integrity: sha512-OqJ2/vL7lEeV5zTJyG7kmARppUjiB9h9udl4qHQjjgEos66z00Ia0OckwYfRxCSFrW8RJIBnsBwQsHZbVPspqg==}
     peerDependencies:
       react: '>= 0.14.0'
+
+  react-test-renderer@19.2.0:
+    resolution: {integrity: sha512-zLCFMHFE9vy/w3AxO0zNxy6aAupnCuLSVOJYDe/Tp+ayGI1f2PLQsFVPANSD42gdSbmYx5oN+1VWDhcXtq7hAQ==}
+    peerDependencies:
+      react: ^19.2.0
 
   react@18.3.1:
     resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
@@ -16525,7 +16569,7 @@ snapshots:
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 8.0.7(@types/node@20.19.2)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0)
+      vite: 8.0.7(@types/node@20.19.2)(esbuild@0.25.8)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0)
 
   '@vitest/mocker@4.1.1(vite@8.0.7(@types/node@22.20.1)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0))':
     dependencies:
@@ -21523,6 +21567,8 @@ snapshots:
 
   react-is@18.3.1: {}
 
+  react-is@19.3.1: {}
+
   react-markdown@10.1.0(@types/react@19.2.18)(react@19.2.0):
     dependencies:
       '@types/hast': 3.0.4
@@ -21725,6 +21771,12 @@ snapshots:
       prismjs: 1.30.0
       react: 19.2.0
       refractor: 3.6.0
+
+  react-test-renderer@19.2.0(react@19.2.0):
+    dependencies:
+      react: 19.2.0
+      react-is: 19.3.1
+      scheduler: 0.27.0
 
   react@18.3.1:
     dependencies:
@@ -22812,7 +22864,7 @@ snapshots:
       cac: 6.7.14
       chokidar: 4.0.3
       consola: 3.4.2
-      debug: 4.4.1
+      debug: 4.4.3
       esbuild: 0.25.8
       fix-dts-default-cjs-exports: 1.0.1
       joycon: 3.1.1
@@ -22840,7 +22892,7 @@ snapshots:
       cac: 6.7.14
       chokidar: 4.0.3
       consola: 3.4.2
-      debug: 4.4.1
+      debug: 4.4.3
       esbuild: 0.25.8
       fix-dts-default-cjs-exports: 1.0.1
       joycon: 3.1.1
@@ -22868,7 +22920,7 @@ snapshots:
       cac: 6.7.14
       chokidar: 4.0.3
       consola: 3.4.2
-      debug: 4.4.1
+      debug: 4.4.3
       esbuild: 0.25.8
       fix-dts-default-cjs-exports: 1.0.1
       joycon: 3.1.1
@@ -23211,7 +23263,7 @@ snapshots:
       terser: 5.31.6
       yaml: 2.8.0
 
-  vite@8.0.7(@types/node@20.19.2)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0):
+  vite@8.0.7(@types/node@20.19.2)(esbuild@0.25.8)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0):
     dependencies:
       lightningcss: 1.32.0
       picomatch: 4.0.4
@@ -23220,6 +23272,7 @@ snapshots:
       tinyglobby: 0.2.15
     optionalDependencies:
       '@types/node': 20.19.2
+      esbuild: 0.25.8
       fsevents: 2.3.3
       jiti: 2.5.0
       less: 4.2.0
@@ -23263,7 +23316,7 @@ snapshots:
       tinyexec: 1.0.4
       tinyglobby: 0.2.15
       tinyrainbow: 3.1.0
-      vite: 8.0.7(@types/node@20.19.2)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0)
+      vite: 8.0.7(@types/node@20.19.2)(esbuild@0.25.8)(jiti@2.5.0)(less@4.2.0)(sass@1.77.6)(terser@5.31.6)(yaml@2.8.0)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 20.19.2

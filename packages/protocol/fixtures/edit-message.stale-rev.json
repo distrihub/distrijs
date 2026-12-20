@@ -1,0 +1,32 @@
+{
+  "about": "An edit against an old rev is refused.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 24,
+    "method": "EditMessage",
+    "params": {
+      "messageId": "msg_ab_0b",
+      "parts": [
+        {
+          "text": "gm"
+        }
+      ],
+      "ifRev": 1
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 24,
+    "error": {
+      "code": -32602,
+      "message": "the message has changed since rev 1",
+      "data": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "STALE_REV",
+          "domain": "distri.dev"
+        }
+      ]
+    }
+  }
+}

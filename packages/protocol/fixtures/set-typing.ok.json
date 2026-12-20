@@ -1,0 +1,16 @@
+{
+  "about": "Say I am typing.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 22,
+    "method": "SetTyping",
+    "params": {
+      "contextId": "th_ab"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 22,
+    "result": {}
+  }
+}

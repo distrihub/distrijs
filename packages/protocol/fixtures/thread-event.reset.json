@@ -1,0 +1,9 @@
+{
+  "about": "The cursor given was older than the log.",
+  "value": {
+    "cursor": "c12",
+    "contextId": "th_channel",
+    "at": "2026-12-20T10:00:25Z",
+    "reset": {}
+  }
+}

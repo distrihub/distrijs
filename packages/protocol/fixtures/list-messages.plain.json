@@ -1,0 +1,42 @@
+{
+  "about": "The same page for a client that activated nothing: only A2A, and the role.",
+  "extensions": [],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "method": "ListMessages",
+    "params": {
+      "contextId": "th_ab",
+      "pageSize": 50
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "result": {
+      "messages": [
+        {
+          "messageId": "msg_ab_0",
+          "contextId": "th_ab",
+          "role": "ROLE_AGENT",
+          "parts": [
+            {
+              "text": "morning"
+            }
+          ]
+        },
+        {
+          "messageId": "msg_ab_0b",
+          "contextId": "th_ab",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "morning!"
+            }
+          ]
+        }
+      ],
+      "nextPageToken": ""
+    }
+  }
+}

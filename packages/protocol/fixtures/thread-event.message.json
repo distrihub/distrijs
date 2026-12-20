@@ -1,0 +1,78 @@
+{
+  "about": "A message on the thread stream: an A2A StreamResponse inside our envelope.",
+  "value": {
+    "cursor": "c7",
+    "contextId": "th_channel",
+    "seq": 7,
+    "at": "2026-12-20T10:00:07Z",
+    "a2a": {
+      "message": {
+        "messageId": "msg_c_7",
+        "contextId": "th_channel",
+        "taskId": "task_c_7",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "@Ben can you look at the launch date?"
+          }
+        ],
+        "metadata": {
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_asha",
+            "kind": "person",
+            "name": "Asha Rao",
+            "handle": "asha",
+            "standing": "owner",
+            "sentAt": "2026-12-20T10:00:07Z",
+            "onBehalfOf": "m_ben"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 7,
+            "replyTo": "msg_c_3"
+          },
+          "https://distri.dev/a2a/extensions/addressing/v1": {
+            "to": [
+              {
+                "kind": "member",
+                "id": "m_ben"
+              },
+              {
+                "kind": "everyone"
+              }
+            ],
+            "mentions": [
+              {
+                "id": "m_ben",
+                "part": 0,
+                "start": 0,
+                "end": 4
+              }
+            ],
+            "kind": "ask"
+          },
+          "https://distri.dev/a2a/extensions/revisions/v1": {
+            "rev": 3,
+            "editedAt": "2026-12-20T10:00:20Z",
+            "reactions": [
+              {
+                "emoji": "👍",
+                "count": 2,
+                "mine": true
+              }
+            ],
+            "pinned": true
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/sender/v1",
+          "https://distri.dev/a2a/extensions/thread/v1",
+          "https://distri.dev/a2a/extensions/addressing/v1",
+          "https://distri.dev/a2a/extensions/revisions/v1"
+        ],
+        "referenceTaskIds": [
+          "task_c_3"
+        ]
+      }
+    }
+  }
+}

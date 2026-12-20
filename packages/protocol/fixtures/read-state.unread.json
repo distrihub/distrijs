@@ -1,0 +1,9 @@
+{
+  "about": "One row of GetReadState.",
+  "value": {
+    "contextId": "th_channel",
+    "lastReadSeq": 5,
+    "unread": 2,
+    "mentions": 1
+  }
+}

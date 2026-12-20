@@ -1,0 +1,27 @@
+{
+  "about": "A reader that fell behind is told so and the stream closes.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "method": "SubscribeToThread",
+    "params": {
+      "contextIds": [
+        "th_ab"
+      ]
+    }
+  },
+  "response": {
+    "stream": [
+      {
+        "jsonrpc": "2.0",
+        "id": 38,
+        "result": {
+          "cursor": "l1",
+          "contextId": "th_ab",
+          "at": "2026-12-20T10:00:06Z",
+          "lagged": {}
+        }
+      }
+    ]
+  }
+}

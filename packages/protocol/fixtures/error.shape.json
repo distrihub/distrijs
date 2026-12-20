@@ -1,0 +1,8 @@
+{
+  "about": "The one error shape.",
+  "value": {
+    "word": "forbidden",
+    "reason": "only the thread owner may add a member",
+    "try": "ask Asha to add them"
+  }
+}

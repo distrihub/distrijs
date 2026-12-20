@@ -1,0 +1,12 @@
+{
+  "about": "Typing has no seq.",
+  "value": {
+    "cursor": "c11t",
+    "contextId": "th_channel",
+    "at": "2026-12-20T10:00:24Z",
+    "change": {
+      "type": "typing",
+      "memberId": "m_ben"
+    }
+  }
+}

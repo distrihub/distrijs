@@ -1,0 +1,30 @@
+{
+  "about": "One thread.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "method": "GetThread",
+    "params": {
+      "contextId": "th_channel"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "result": {
+      "id": "th_channel",
+      "kind": "channel",
+      "name": "launch",
+      "lastSeq": 7,
+      "closed": false,
+      "metadata": {
+        "https://distri.dev/a2a/extensions/labels/v1": {
+          "scope": "launch",
+          "tags": [
+            "urgent"
+          ]
+        }
+      }
+    }
+  }
+}

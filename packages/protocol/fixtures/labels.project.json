@@ -1,0 +1,10 @@
+{
+  "about": "A project name and tags. A label, not an entity.",
+  "value": {
+    "project": "launch",
+    "tags": [
+      "urgent",
+      "q4"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "about": "A reader who is told of nothing.",
+  "value": {
+    "thread": "th_channel",
+    "member": "m_ben",
+    "role": "reader",
+    "level": "nothing",
+    "last_read_seq": 0
+  }
+}
