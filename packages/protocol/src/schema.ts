@@ -1,8 +1,10 @@
 /**
  * A small runtime description of a JSON shape.
  *
- * Each type of the protocol has a hand-written interface and a `Schema` of it,
- * and the compiler holds the two to the same keys. `parse` checks a JSON value
+ * Each type of the protocol has an interface and a `Schema` of it, generated
+ * together from the contract's JSON Schema (`src/generated/`) or, where that
+ * holds no such type, written by hand; the compiler holds the two to the same
+ * keys. `parse` checks a JSON value
  * against the schema and returns the same value typed: nothing is renamed,
  * dropped or defaulted, so `JSON.stringify(parse(schema, v))` is `v` again.
  * Keys the schema does not name are kept, and listed for a caller that asks.
@@ -23,6 +25,13 @@ export class ShapeError extends Error {
 export interface ParseContext {
   /** Paths of keys the schema does not name, in the order met. */
   unknown: string[];
+  /**
+   * Also read what sits under each known key of an open object: the
+   * extensions' data in an A2A object's `metadata`. Off for a client, which
+   * reads each through its view, so that one malformed extension does not cost
+   * the message that carries it.
+   */
+  metadata?: boolean;
 }
 
 export interface Schema<T> {
@@ -78,6 +87,18 @@ export const int: Schema<number> = {
     return value;
   },
 };
+
+/** A whole number from `least` up: what the contract's unsigned numbers are. */
+export function whole(least: number): Schema<number> {
+  return {
+    name: `integer from ${least}`,
+    read(value, path, ctx) {
+      const n = int.read(value, path, ctx);
+      if (n < least) throw new ShapeError(path, `expected a whole number from ${least}, got ${n}`);
+      return n;
+    },
+  };
+}
 
 export const bool: Schema<boolean> = {
   name: 'boolean',
@@ -143,6 +164,60 @@ export function record<T>(name: string, item: Schema<T>): Schema<{ [key: string]
   };
 }
 
+/**
+ * A JSON object with any keys, of which some are known. It is an object
+ * whatever is in it; what sits under a known key is read only when the context
+ * asks for it (`ParseContext.metadata`).
+ */
+export function open(name: string, known: { [key: string]: Schema<unknown> }): Schema<JsonObject> {
+  return {
+    name,
+    read(value, path, ctx) {
+      const object = struct.read(value, path, ctx);
+      if (ctx.metadata === true) {
+        for (const [key, schema] of Object.entries(known)) {
+          if (object[key] !== undefined) schema.read(object[key], `${path}[${key}]`, ctx);
+        }
+      }
+      return object;
+    },
+  };
+}
+
+/** Objects told apart by the word under `kind`. */
+export function tagged<T extends { kind: string }>(name: string, kinds: { [K in T['kind']]: Schema<unknown> }): Schema<T> {
+  const byKind = new Map<unknown, Schema<unknown>>(Object.entries(kinds));
+  return {
+    name,
+    read(value, path, ctx) {
+      const kind = struct.read(value, path, ctx).kind;
+      const schema = byKind.get(kind);
+      if (schema === undefined) throw new ShapeError(path ? `${path}.kind` : 'kind', `expected a kind of ${name} (${[...byKind.keys()].join(', ')}), got ${JSON.stringify(kind) ?? 'undefined'}`);
+      return schema.read(value, path, ctx) as T; // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    },
+  };
+}
+
+/** A schema that reads as another and then holds the value to one rule more: what the contract says in words and its JSON Schema does not. */
+export function refine<T>(schema: Schema<unknown>, check: (value: JsonObject, path: string, ctx: ParseContext) => void): Schema<T> {
+  return {
+    name: schema.name,
+    read(value, path, ctx) {
+      const read = schema.read(value, path, ctx);
+      check(struct.read(read, path, ctx), path, ctx);
+      return read as T; // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    },
+  };
+}
+
+/** At most one of the keys may be there. */
+export function atMostOne(keys: readonly string[]): (value: JsonObject, path: string) => void {
+  return (value, path) => {
+    const set = keys.filter((k) => value[k] !== undefined);
+    if (set.length > 1) throw new ShapeError(path, `more than one of ${keys.join(', ')}: ${set.join(', ')}`);
+  };
+}
+
 export function opt<T>(schema: Schema<T>): OptionalField<T> {
   return { optional: schema };
 }
@@ -185,10 +260,7 @@ export function obj<T>(name: string, fields: Fields<T>, options: ObjectOptions =
           throw new ShapeError(path, `${name} needs exactly one of ${group.join(', ')}; it has ${set.length ? set.join(', ') : 'none'}`);
         }
       }
-      for (const group of options.atMostOne ?? []) {
-        const set = group.filter((k) => value[k] !== undefined);
-        if (set.length > 1) throw new ShapeError(path, `${name} has more than one of ${group.join(', ')}: ${set.join(', ')}`);
-      }
+      for (const group of options.atMostOne ?? []) atMostOne(group)(value as JsonObject, path); // eslint-disable-line @typescript-eslint/consistent-type-assertions
       return value as T; // eslint-disable-line @typescript-eslint/consistent-type-assertions
     },
   };
@@ -221,9 +293,9 @@ export function parse<T>(schema: Schema<T>, value: unknown): T {
   return schema.read(value, '', { unknown: [] });
 }
 
-/** As `parse`, and also says which keys the type does not know. */
+/** As `parse`, and also reads the extensions' data in every `metadata`, and says which keys the types do not know. */
 export function inspect<T>(schema: Schema<T>, value: unknown): Parsed<T> {
-  const ctx: ParseContext = { unknown: [] };
+  const ctx: ParseContext = { unknown: [], metadata: true };
   return { value: schema.read(value, '', ctx), unknown: ctx.unknown };
 }
 

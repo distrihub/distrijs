@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The upstream Shared Task draft's sender: `Message.metadata[SHARED_TASK_URI]`. The hub writes it, equal to\n`Sender.id`, towards an agent whose card declares that draft.",
+  "properties": {
+    "message-sender": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "message-sender"
+  ],
+  "title": "SharedTaskSender",
+  "type": "object"
+}

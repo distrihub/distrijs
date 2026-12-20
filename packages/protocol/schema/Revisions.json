@@ -1,0 +1,72 @@
+{
+  "$defs": {
+    "Reaction": {
+      "additionalProperties": false,
+      "description": "One emoji on a message, as the reader sees it.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "emoji": {
+          "type": "string"
+        },
+        "mine": {
+          "description": "Whether the member reading reacted with it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "emoji",
+        "count",
+        "mine"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[REVISIONS_URI]`.",
+  "properties": {
+    "deleted": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "editedAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pinned": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "reactions": {
+      "items": {
+        "$ref": "#/$defs/Reaction"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "rev": {
+      "description": "From 1; every edit, delete, reaction and pin adds one, so of two copies a reader keeps the higher.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "rev"
+  ],
+  "title": "Revisions",
+  "type": "object"
+}

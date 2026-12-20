@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "Outcome": {
+      "description": "How an ask ended.",
+      "enum": [
+        "accept",
+        "decline",
+        "cancel",
+        "timed_out"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Elicitation.resolution.data` for an ask of ours.",
+  "properties": {
+    "at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "by": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemberId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Who answered, as the hub stamped the reply's sender."
+    },
+    "choice": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "content": {
+      "description": "The form's values."
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    }
+  },
+  "required": [
+    "outcome",
+    "at"
+  ],
+  "title": "AskOutcome",
+  "type": "object"
+}

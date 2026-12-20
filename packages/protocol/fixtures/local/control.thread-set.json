@@ -1,5 +1,5 @@
 {
-  "about": "set takes ids[].",
+  "about": "set takes ids[] and only what is to change, and answers every record it named as it now is.",
   "request": {
     "body": {
       "jsonrpc": "2.0",
@@ -18,8 +18,21 @@
       "jsonrpc": "2.0",
       "id": 1,
       "result": {
-        "changed": [
-          "th_eng"
+        "items": [
+          {
+            "id": "th_eng",
+            "kind": "channel",
+            "name": "engineering (3.0)",
+            "lastSeq": 413,
+            "closed": false,
+            "labels": {
+              "scope": "canopy",
+              "tags": [
+                "core-3.0",
+                "protocol"
+              ]
+            }
+          }
         ]
       }
     }

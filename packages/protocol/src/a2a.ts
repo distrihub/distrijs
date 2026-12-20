@@ -8,30 +8,24 @@
  * URI (see `extensions.ts`), never as a new field or enum value.
  */
 import {
-  arr, bool, int, json, lazy, obj, oneOf, opt, str, struct,
-  type JsonObject, type JsonValue, type Schema,
-} from './schema';
+  agentExtensionSchema, sendMessageRequestSchema as wireSendMessageRequestSchema,
+  type AgentExtension, type Message, type Metadata, type SendMessageRequest as WireSendMessageRequest, type TaskState,
+} from './generated/wire';
+import { arr, bool, int, obj, opt, refine, str, struct, type JsonObject, type JsonValue, type Schema } from './schema';
+
+// What canopy's schema holds of A2A is generated.
+export {
+  agentExtensionSchema, artifactSchema, getTaskRequestSchema, listTasksRequestSchema, listTasksResponseSchema, messageSchema,
+  partSchema, ROLES, roleSchema, sendMessageResponseSchema, streamResponseSchema, taskArtifactUpdateEventSchema, taskSchema,
+  taskStateSchema, taskStatusSchema, taskStatusUpdateEventSchema, TASK_STATES,
+  type AgentExtension, type Artifact, type GetTaskRequest, type ListTasksRequest, type ListTasksResponse, type Message,
+  type Metadata, type Part, type Role, type SendMessageResponse, type StreamResponse, type Task,
+  type TaskArtifactUpdateEvent, type TaskState, type TaskStatus, type TaskStatusUpdateEvent,
+} from './generated/wire';
 
 export const A2A_VERSION = '1.0';
 export const A2A_VERSION_HEADER = 'A2A-Version';
 export const A2A_EXTENSIONS_HEADER = 'A2A-Extensions';
-
-export const ROLES = ['ROLE_UNSPECIFIED', 'ROLE_USER', 'ROLE_AGENT'] as const;
-/** A direction, never who wrote it: USER is client to server, AGENT is server to client. */
-export type Role = (typeof ROLES)[number];
-
-export const TASK_STATES = [
-  'TASK_STATE_UNSPECIFIED',
-  'TASK_STATE_SUBMITTED',
-  'TASK_STATE_WORKING',
-  'TASK_STATE_COMPLETED',
-  'TASK_STATE_FAILED',
-  'TASK_STATE_CANCELED',
-  'TASK_STATE_INPUT_REQUIRED',
-  'TASK_STATE_REJECTED',
-  'TASK_STATE_AUTH_REQUIRED',
-] as const;
-export type TaskState = (typeof TASK_STATES)[number];
 
 const TERMINAL: readonly TaskState[] = [
   'TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED',
@@ -40,85 +34,9 @@ export function isTerminalTaskState(state: TaskState): boolean {
   return TERMINAL.includes(state);
 }
 
-export type Metadata = JsonObject;
+export const STREAM_RESPONSE_KEYS = ['task', 'message', 'statusUpdate', 'artifactUpdate'] as const;
 
-/** `oneof content`: exactly one of `text`, `raw`, `url`, `data`. */
-export interface Part {
-  text?: string;
-  /** Bytes, base64. */
-  raw?: string;
-  url?: string;
-  data?: JsonValue;
-  metadata?: Metadata;
-  filename?: string;
-  mediaType?: string;
-}
-
-export interface Message {
-  messageId: string;
-  contextId?: string;
-  taskId?: string;
-  role: Role;
-  parts: Part[];
-  metadata?: Metadata;
-  /** URIs of the extensions present in or contributing to this message. */
-  extensions?: string[];
-  referenceTaskIds?: string[];
-}
-
-export interface TaskStatus {
-  state: TaskState;
-  message?: Message;
-  timestamp?: string;
-}
-
-export interface Artifact {
-  artifactId: string;
-  name?: string;
-  description?: string;
-  parts: Part[];
-  metadata?: Metadata;
-  extensions?: string[];
-}
-
-export interface Task {
-  id: string;
-  contextId?: string;
-  status: TaskStatus;
-  artifacts?: Artifact[];
-  history?: Message[];
-  metadata?: Metadata;
-}
-
-export interface TaskStatusUpdateEvent {
-  taskId: string;
-  contextId: string;
-  status: TaskStatus;
-  metadata?: Metadata;
-}
-
-export interface TaskArtifactUpdateEvent {
-  taskId: string;
-  contextId: string;
-  artifact: Artifact;
-  append?: boolean;
-  lastChunk?: boolean;
-  metadata?: Metadata;
-}
-
-/** `oneof payload`: exactly one key. */
-export interface StreamResponse {
-  task?: Task;
-  message?: Message;
-  statusUpdate?: TaskStatusUpdateEvent;
-  artifactUpdate?: TaskArtifactUpdateEvent;
-}
-
-/** `oneof payload`: exactly one key. */
-export interface SendMessageResponse {
-  task?: Task;
-  message?: Message;
-}
+// By hand, from `a2a.proto`: what the schema does not hold. See the README, "What canopy does not publish yet".
 
 export interface AuthenticationInfo {
   scheme: string;
@@ -141,35 +59,9 @@ export interface SendMessageConfiguration {
   returnImmediately?: boolean;
 }
 
-export interface SendMessageRequest {
-  tenant?: string;
-  message: Message;
+/** The generated type with its `configuration` typed: the schema has it as an open object. */
+export interface SendMessageRequest extends Omit<WireSendMessageRequest, 'configuration'> {
   configuration?: SendMessageConfiguration;
-  metadata?: Metadata;
-}
-
-export interface GetTaskRequest {
-  tenant?: string;
-  id: string;
-  historyLength?: number;
-}
-
-export interface ListTasksRequest {
-  tenant?: string;
-  contextId?: string;
-  status?: TaskState;
-  pageSize?: number;
-  pageToken?: string;
-  historyLength?: number;
-  statusTimestampAfter?: string;
-  includeArtifacts?: boolean;
-}
-
-export interface ListTasksResponse {
-  tasks: Task[];
-  nextPageToken: string;
-  pageSize: number;
-  totalSize: number;
 }
 
 export interface CancelTaskRequest {
@@ -217,13 +109,6 @@ export interface AgentInterface {
 export interface AgentProvider {
   url: string;
   organization: string;
-}
-
-export interface AgentExtension {
-  uri?: string;
-  description?: string;
-  required?: boolean;
-  params?: JsonObject;
 }
 
 export interface AgentCapabilities {
@@ -274,84 +159,6 @@ export interface AgentCard {
 
 // The same shapes, for a value that arrives as JSON.
 
-export const roleSchema = oneOf('Role', ROLES);
-export const taskStateSchema = oneOf('TaskState', TASK_STATES);
-
-export const partSchema: Schema<Part> = obj<Part>('Part', {
-  text: opt(str),
-  raw: opt(str),
-  url: opt(str),
-  data: opt(json),
-  metadata: opt(struct),
-  filename: opt(str),
-  mediaType: opt(str),
-}, { exactlyOne: [['text', 'raw', 'url', 'data']] });
-
-export const messageSchema: Schema<Message> = obj<Message>('Message', {
-  messageId: str,
-  contextId: opt(str),
-  taskId: opt(str),
-  role: roleSchema,
-  parts: arr(partSchema),
-  metadata: opt(struct),
-  extensions: opt(arr(str)),
-  referenceTaskIds: opt(arr(str)),
-});
-
-export const taskStatusSchema: Schema<TaskStatus> = obj<TaskStatus>('TaskStatus', {
-  state: taskStateSchema,
-  message: opt(messageSchema),
-  timestamp: opt(str),
-});
-
-export const artifactSchema: Schema<Artifact> = obj<Artifact>('Artifact', {
-  artifactId: str,
-  name: opt(str),
-  description: opt(str),
-  parts: arr(partSchema),
-  metadata: opt(struct),
-  extensions: opt(arr(str)),
-});
-
-export const taskSchema: Schema<Task> = obj<Task>('Task', {
-  id: str,
-  contextId: opt(str),
-  status: taskStatusSchema,
-  artifacts: opt(arr(artifactSchema)),
-  history: opt(arr(lazy('Message', () => messageSchema))),
-  metadata: opt(struct),
-});
-
-export const taskStatusUpdateEventSchema: Schema<TaskStatusUpdateEvent> = obj<TaskStatusUpdateEvent>('TaskStatusUpdateEvent', {
-  taskId: str,
-  contextId: str,
-  status: taskStatusSchema,
-  metadata: opt(struct),
-});
-
-export const taskArtifactUpdateEventSchema: Schema<TaskArtifactUpdateEvent> = obj<TaskArtifactUpdateEvent>('TaskArtifactUpdateEvent', {
-  taskId: str,
-  contextId: str,
-  artifact: artifactSchema,
-  append: opt(bool),
-  lastChunk: opt(bool),
-  metadata: opt(struct),
-});
-
-export const STREAM_RESPONSE_KEYS = ['task', 'message', 'statusUpdate', 'artifactUpdate'] as const;
-
-export const streamResponseSchema: Schema<StreamResponse> = obj<StreamResponse>('StreamResponse', {
-  task: opt(taskSchema),
-  message: opt(messageSchema),
-  statusUpdate: opt(taskStatusUpdateEventSchema),
-  artifactUpdate: opt(taskArtifactUpdateEventSchema),
-}, { exactlyOne: [STREAM_RESPONSE_KEYS] });
-
-export const sendMessageResponseSchema: Schema<SendMessageResponse> = obj<SendMessageResponse>('SendMessageResponse', {
-  task: opt(taskSchema),
-  message: opt(messageSchema),
-}, { exactlyOne: [['task', 'message']] });
-
 export const authenticationInfoSchema: Schema<AuthenticationInfo> = obj<AuthenticationInfo>('AuthenticationInfo', {
   scheme: str,
   credentials: opt(str),
@@ -373,35 +180,8 @@ export const sendMessageConfigurationSchema: Schema<SendMessageConfiguration> = 
   returnImmediately: opt(bool),
 });
 
-export const sendMessageRequestSchema: Schema<SendMessageRequest> = obj<SendMessageRequest>('SendMessageRequest', {
-  tenant: opt(str),
-  message: messageSchema,
-  configuration: opt(sendMessageConfigurationSchema),
-  metadata: opt(struct),
-});
-
-export const getTaskRequestSchema: Schema<GetTaskRequest> = obj<GetTaskRequest>('GetTaskRequest', {
-  tenant: opt(str),
-  id: str,
-  historyLength: opt(int),
-});
-
-export const listTasksRequestSchema: Schema<ListTasksRequest> = obj<ListTasksRequest>('ListTasksRequest', {
-  tenant: opt(str),
-  contextId: opt(str),
-  status: opt(taskStateSchema),
-  pageSize: opt(int),
-  pageToken: opt(str),
-  historyLength: opt(int),
-  statusTimestampAfter: opt(str),
-  includeArtifacts: opt(bool),
-});
-
-export const listTasksResponseSchema: Schema<ListTasksResponse> = obj<ListTasksResponse>('ListTasksResponse', {
-  tasks: arr(taskSchema),
-  nextPageToken: str,
-  pageSize: int,
-  totalSize: int,
+export const sendMessageRequestSchema: Schema<SendMessageRequest> = refine(wireSendMessageRequestSchema, (value, path, ctx) => {
+  if (value.configuration !== undefined) sendMessageConfigurationSchema.read(value.configuration, path ? `${path}.configuration` : 'configuration', ctx);
 });
 
 export const cancelTaskRequestSchema: Schema<CancelTaskRequest> = obj<CancelTaskRequest>('CancelTaskRequest', {
@@ -420,13 +200,6 @@ export const agentInterfaceSchema: Schema<AgentInterface> = obj<AgentInterface>(
   protocolBinding: str,
   tenant: opt(str),
   protocolVersion: str,
-});
-
-export const agentExtensionSchema: Schema<AgentExtension> = obj<AgentExtension>('AgentExtension', {
-  uri: opt(str),
-  description: opt(str),
-  required: opt(bool),
-  params: opt(struct),
 });
 
 export const agentCapabilitiesSchema: Schema<AgentCapabilities> = obj<AgentCapabilities>('AgentCapabilities', {

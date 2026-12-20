@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "PartMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StructuredInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mimeType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StructuredInput": {
+      "additionalProperties": false,
+      "description": "`Part.metadata[STRUCTURED_INPUT_URI]`.",
+      "properties": {
+        "id": {
+          "description": "Ties the values to the form: for an ask, its elicitation id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/StructuredInputType"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "StructuredInputType": {
+      "description": "What a part is, in the Structured Input draft's words.",
+      "oneOf": [
+        {
+          "const": "input_schema",
+          "description": "Hub to client: the form, a JSON Schema.",
+          "type": "string"
+        },
+        {
+          "const": "structured_input",
+          "description": "Client to hub: the values.",
+          "type": "string"
+        },
+        {
+          "const": "validation_error",
+          "description": "Hub to client: what was wrong with the values.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "required": [
+        "text"
+      ]
+    },
+    {
+      "required": [
+        "raw"
+      ]
+    },
+    {
+      "required": [
+        "url"
+      ]
+    },
+    {
+      "required": [
+        "data"
+      ]
+    }
+  ],
+  "properties": {
+    "data": true,
+    "filename": {
+      "type": "string"
+    },
+    "mediaType": {
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/PartMetadata"
+    },
+    "raw": {
+      "contentEncoding": "base64",
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    }
+  },
+  "title": "Part",
+  "type": "object"
+}

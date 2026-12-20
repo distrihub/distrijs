@@ -12,11 +12,14 @@ const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SHARED_DIR = join(PACKAGE, 'fixtures', 'shared');
 /** Cases the one set does not have yet, in the same format. */
 export const LOCAL_DIR = join(PACKAGE, 'fixtures', 'local');
+/** The JSON Schema of every type (distrihub/canopy, `crates/shared/schema`), vendored at the same commit. */
+export const SCHEMA_DIR = join(PACKAGE, 'schema');
 export const PIN_FILE = join(PACKAGE, 'shared-fixtures.json');
 
 export interface FixtureSource {
   repository: string;
   path: string;
+  schemaPath?: string;
   commit: string;
   files?: number;
   sha256?: string;

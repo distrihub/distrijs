@@ -1,0 +1,40 @@
+{
+  "$defs": {
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Where the caller stands in one thread.",
+  "properties": {
+    "contextId": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "lastReadSeq": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "mentions": {
+      "description": "Unread messages that mention the caller.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unread": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "contextId",
+    "lastReadSeq",
+    "unread",
+    "mentions"
+  ],
+  "title": "ReadState",
+  "type": "object"
+}

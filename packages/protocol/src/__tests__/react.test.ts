@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it } from 'vitest';
-import { textOf, type ListTasksResponse, type ThreadEvent } from '../index';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createProtocolStore, textOf, type ListTasksResponse, type ThreadEvent } from '../index';
 import { ProtocolProvider, useDeliveryTrail, useMessages, useOpenAsks, useStreamState, useThreads } from '../react';
 import { eventsOf, resultOf, until, valueOf } from './helpers';
 import { ana, NO_TASKS, storySession } from './story';
@@ -16,7 +16,11 @@ describe('the React hooks, with no DOM', () => {
     expect(typeof platform.window).toBe('undefined');
   });
 
+  afterEach(() => { vi.useRealTimers(); });
+
   it('draw threads, messages, the delivery trail and open asks, and redraw as the stream brings events', async () => {
+    // The time the shared fixtures are told at: the ask is open until 12:00. Only the clock; the timers are real.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-20T10:00:05Z') });
     const { hub, session } = storySession(ana);
     hub.handle('ListTasks', (params) => ((params as { contextId?: string }).contextId === 'th_eng' ? resultOf<ListTasksResponse>('ask.list-open') : NO_TASKS));
 
@@ -77,6 +81,33 @@ describe('the React hooks, with no DOM', () => {
       root?.unmount();
     });
     session.stop();
+  });
+
+  it('an ask leaves the open ones as its time comes, though the hub has not closed it and nothing else happens', async () => {
+    const at = Date.parse('2026-12-20T12:00:00Z');
+    vi.useFakeTimers({ now: at - 60_000 });
+    const store = createProtocolStore(ana);
+    store.setThreadTasks('th_eng', resultOf<ListTasksResponse>('ask.list-open').tasks);
+    const shown: string[][] = [];
+    function Asks() {
+      shown.push(useOpenAsks(store).map((a) => a.key));
+      return null;
+    }
+    let root: ReturnType<typeof create> | undefined;
+    await act(async () => { root = create(createElement(Asks)); });
+    expect(shown[shown.length - 1]).toEqual(['task-ask-1:e1']);
+    await act(async () => { vi.advanceTimersByTime(59_999); });
+    expect(shown[shown.length - 1]).toEqual(['task-ask-1:e1']);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(shown[shown.length - 1]).toEqual([]);
+    expect(store.getState().openAsks).toHaveLength(1); // the hub's word is still what it was
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { root?.unmount(); });
+    // One whose time is over before it is first drawn is never shown.
+    shown.length = 0;
+    await act(async () => { root = create(createElement(Asks)); });
+    expect(shown.flat()).toEqual([]);
+    await act(async () => { root?.unmount(); });
   });
 
   it('a hook with no store and no provider says what is missing', () => {

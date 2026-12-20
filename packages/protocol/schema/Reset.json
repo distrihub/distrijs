@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The cursor is older than the feed keeps: the reader drops what it holds and pages from the start.",
+  "title": "Reset",
+  "type": "object"
+}

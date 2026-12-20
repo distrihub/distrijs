@@ -1,5 +1,5 @@
 {
-  "about": "The same messageId from the same sender within 24 hours: the hub answers the first result (the same task, as it now stands) and makes no second message, task or delivery.",
+  "about": "The same messageId from the same sender in the same thread within 24 hours: the hub answers the first result (the same task, as it now stands) and makes no second message, task or delivery.",
   "request": {
     "headers": {
       "A2A-Version": "1.0",

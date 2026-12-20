@@ -27,7 +27,7 @@ describe('threads', () => {
     expect(store.getState().threads.th_eng.members?.map((m) => [m.name, m.role, m.level, m.leftSeq])).toEqual([
       ['Ana Lima', 'owner', 'all', undefined], ['Builder', 'member', 'mentions', undefined], ['Gil Costa', 'guest', 'none', 300], ['Ravi Shah', 'member', 'all', undefined],
     ]);
-    expect(hub.callsOf('ListMembers').map((c) => c.params)).toEqual([{ contextId: 'th_eng', pageSize: 50 }, { contextId: 'th_eng', pageSize: 50, pageToken: 'p_3' }]);
+    expect(hub.callsOf('ListMembers').map((c) => c.params)).toEqual([{ contextId: 'th_eng', pageSize: 50 }, { contextId: 'th_eng', pageSize: 50, pageToken: 'm_guest' }]);
     const messages = store.getState().messages.th_eng;
     expect(messages.map((m) => [m.seq, textOf(m.message), m.sender?.name, m.mine])).toEqual([[412, 'The batch is green.', 'Ana Lima', true], [413, 'Good. Ship it.', 'Ravi Shah', false]]);
     expect(messages[1].replyTo).toBe('msg-eng-412');
@@ -319,7 +319,7 @@ describe('edits, deletes, reactions', () => {
 
 describe('asks', () => {
   const listOpen = resultOf<ListTasksResponse>('ask.list-open');
-  const onlyOpen: ListTasksResponse = { ...listOpen, tasks: [listOpen.tasks[0]], totalSize: 1 };
+  const onlyOpen: ListTasksResponse = { ...listOpen, tasks: listOpen.tasks.filter((task) => task.id === 'task-ask-1'), totalSize: 1 };
 
   function withAsks(me = ana, tasks: ListTasksResponse = listOpen) {
     const made = storySession(me);
@@ -471,13 +471,80 @@ describe('a reader that lagged', () => {
 
     await until(() => lagged.length === 1 && store.getState().messages.th_eng.length === 4 && !store.getState().stream.lagged);
     expect(hub.callsOf('SubscribeToThread')).toHaveLength(2);
-    expect(hub.callsOf('SubscribeToThread')[1].params).toEqual({}); // from now: the gap is read, not replayed
+    // From the cursor it was given with `lagged`, which is after the newest event there was: the gap is read, and nothing falls between the two.
+    expect(hub.callsOf('SubscribeToThread')[1].params).toEqual({ cursor: notice.cursor });
     expect(hub.callsOf('ListMessages').map((c) => c.params)).toContainEqual({ contextId: 'th_eng', afterSeq: 411, pageSize: 50 });
     expect(hub.callsOf('ListTasks').length).toBeGreaterThan(tasksBefore); // the asks are read again too
     expect(store.getState().messages.th_eng.map((m) => [m.seq, textOf(m.message)])).toEqual([[412, 'The batch is green.'], [413, 'Good. Ship it.'], [500, 'Batch 14 is green.'], [501, 'Batch 15 is green.']]);
     await until(() => store.getState().stream.status === 'open');
     expect(errors).toEqual([]);
     s.stop();
+  });
+
+  it('reads again who is in an opened thread and how far what I sent has got', async () => {
+    const { hub, session: s, store, errors } = storySession();
+    await s.start();
+    await s.openThread('th_ana_ravi');
+    await s.send('th_ana_ravi', 'Lunch at one?', { messageId: 'msg-d-3' });
+    expect(store.getState().deliveries['msg-d-3'].state).toBe('queued');
+    // Meanwhile Ravi read it and Cai left; the events never reached this reader.
+    hub.handle('ListDeliveries', () => ({ deliveries: [{ receiver: 'm_ravi', state: 'read', at: '2026-12-20T10:00:09Z' }], nextPageToken: '' }));
+    const left = { id: 'm_cai', kind: 'person', name: 'Cai', role: 'guest', level: 'all', joinedSeq: 0, leftSeq: 2 };
+    hub.handle('ListMembers', () => ({ members: [left], nextPageToken: '' }));
+    const pages = hub.callsOf('ListDeliveries').length;
+    hub.push(valueOf<ThreadEvent>('thread-event.lagged'));
+    await until(() => store.getState().deliveries['msg-d-3'].state === 'read' && !store.getState().stream.lagged);
+    expect(store.getState().threads.th_ana_ravi.members).toEqual([left]);
+    expect(hub.callsOf('ListDeliveries').slice(pages).map((c) => c.params)).toEqual([{ messageId: 'msg-d-3', pageSize: 50 }]);
+    // What is over is not asked for again.
+    await s.resync();
+    expect(hub.callsOf('ListDeliveries')).toHaveLength(pages + 1);
+    expect(errors).toEqual([]);
+    s.stop();
+  });
+
+  it.each(['ListThreads', 'GetReadState', 'ListTasks', 'ListMembers', 'ListMessages', 'ListDeliveries'])('a read that failed is tried again until it goes well: %s', async (method) => {
+    const { hub, session: s, store, errors } = storySession();
+    await s.start();
+    await s.openThread('th_ana_ravi');
+    await s.send('th_ana_ravi', 'Lunch at one?', { messageId: 'msg-d-3' });
+    const well: Record<string, unknown> = {
+      ListThreads: { threads: [valueOf<Thread>('thread.direct')], nextPageToken: '' }, GetReadState: { states: [] }, ListTasks: NO_TASKS,
+      ListMembers: { members: [], nextPageToken: '' }, ListMessages: { messages: [], nextPageToken: '' }, ListDeliveries: { deliveries: [], nextPageToken: '' },
+    };
+    let left = 2;
+    let answered = 0;
+    hub.handle(method, () => {
+      if (left > 0) { left -= 1; throw { code: -32603, message: 'Internal error' }; }
+      answered += 1;
+      return well[method];
+    });
+    hub.push(valueOf<ThreadEvent>('thread-event.lagged'));
+    expect(store.getState().stream.lagged).toBe(true); // and says so until all of it is read
+    await until(() => !store.getState().stream.lagged);
+    expect(left).toBe(0);
+    expect(answered).toBeGreaterThan(0); // not only asked until it stopped failing: it was read
+    expect((errors as ProtocolError[]).map((e) => e.code)).toEqual([-32603, -32603]);
+    s.stop();
+  });
+
+  it('what the hub refuses is not asked again, and a session that stopped tries nothing more', async () => {
+    const { hub, session: s, store, errors } = storySession();
+    await s.start();
+    await s.openThread('th_eng');
+    hub.handle('ListMembers', () => { throw { code: -32602, message: 'Invalid params' }; });
+    const before = hub.callsOf('ListMembers').length;
+    hub.push(valueOf<ThreadEvent>('thread-event.lagged'));
+    await until(() => !store.getState().stream.lagged);
+    expect(hub.callsOf('ListMembers')).toHaveLength(before + 1);
+    expect(errors).toHaveLength(1);
+
+    hub.handle('ListThreads', () => { s.stop(); throw { code: -32603, message: 'Internal error' }; });
+    const asked = hub.callsOf('ListThreads').length;
+    hub.push(valueOf<ThreadEvent>('thread-event.reset'));
+    await until(() => hub.callsOf('ListThreads').length === asked + 1);
+    await settle(200);
+    expect(hub.callsOf('ListThreads')).toHaveLength(asked + 1);
   });
 
   it('reads a page of messages on by its pageToken, which continues the same query', async () => {

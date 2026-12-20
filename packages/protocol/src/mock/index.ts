@@ -86,7 +86,7 @@ export class MockHub {
   private readonly handlers = new Map<string, MockHandler>();
   private readonly open = new Set<OpenStream>();
   private readonly threadLog: ThreadEvent[] = [];
-  /** Cursors of events that were sent and not kept (typing), each with how much of the log was before it. */
+  /** Cursors of events that were sent and not kept (typing, reset, lagged), each with how much of the log was before it: a resume goes on from there. */
   private readonly unkept = new Map<string, number>();
   private cutAfter: number | undefined;
   /** Extensions the mock says it activated; default, whatever was asked. */
@@ -286,7 +286,10 @@ export class MockHub {
       } else if (at === -1) {
         // A cursor the log no longer has: say so, then go on from the start of what is kept.
         const first = this.threadLog[0];
-        if (first) this.give(connection, this.frameOf({ cursor: `reset-${cursor}`, contextId: first.contextId, at: first.at, reset: {} }));
+        if (first) {
+          this.unkept.set(`reset-${cursor}`, this.threadLog.length);
+          this.give(connection, this.frameOf({ cursor: `reset-${cursor}`, contextId: first.contextId, at: first.at, reset: {} }));
+        }
       } else {
         from = at + 1;
       }
@@ -304,12 +307,12 @@ export class MockHub {
    * A new event on the thread stream: logged, and sent to every open
    * subscriber. `typing` is sent and not kept. A `lagged` event is not logged
    * either, and closes the streams it is sent to, as the hub does to a reader
-   * that fell behind.
+   * that fell behind; its cursor goes on after what is logged now.
    */
   push(event: ThreadEvent): void {
     const lagged = event.lagged !== undefined;
-    if (event.change?.type === 'typing') this.unkept.set(event.cursor, this.threadLog.length);
-    else if (!lagged) this.threadLog.push(event);
+    if (event.change?.type === 'typing' || lagged) this.unkept.set(event.cursor, this.threadLog.length);
+    else this.threadLog.push(event);
     for (const connection of [...this.open]) {
       if (connection.method !== 'SubscribeToThread') continue;
       this.give(connection, this.frameOf(event));

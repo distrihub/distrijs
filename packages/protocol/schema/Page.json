@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Which page of a list. The requests of the paged methods hold one, flattened.",
+  "properties": {
+    "pageSize": {
+      "description": "How many rows at most. Absent or 0: 50. More than 100: 100.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pageToken": {
+      "description": "The `nextPageToken` of the page before. Absent or empty: the first page.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "Page",
+  "type": "object"
+}

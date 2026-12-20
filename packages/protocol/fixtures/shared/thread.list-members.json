@@ -1,5 +1,5 @@
 {
-  "about": "ListMembers, paged: a member who left is listed with its leftSeq. More remain, so there is a token.",
+  "about": "ListMembers, paged: a member who left is listed with its leftSeq. More remain, so there is a token: opaque, and the store's, which names the last row and never an offset.",
   "request": {
     "headers": {
       "A2A-Version": "1.0",
@@ -50,7 +50,7 @@
             "leftSeq": 300
           }
         ],
-        "nextPageToken": "p_3"
+        "nextPageToken": "m_guest"
       }
     }
   }

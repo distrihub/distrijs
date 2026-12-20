@@ -1,0 +1,64 @@
+{
+  "about": "The message that raised an ask was deleted: the ask is closed for everyone (cancel, by nobody) and says nothing of what it asked. That there was an ask, who might answer it and how it ended stays.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000423",
+    "contextId": "th_eng",
+    "at": "2026-12-20T10:00:06Z",
+    "a2a": {
+      "statusUpdate": {
+        "taskId": "task-ask-1",
+        "contextId": "th_eng",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-20T10:00:06Z",
+          "message": {
+            "messageId": "msg-ask-1-deleted",
+            "contextId": "th_eng",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "This was deleted, and takes no answer."
+              }
+            ],
+            "taskId": "task-ask-1",
+            "metadata": {
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                "elicitations": [
+                  {
+                    "elicitationId": "e1",
+                    "state": "ELICITATION_STATE_RESOLVED",
+                    "data": {
+                      "prompt": ""
+                    },
+                    "metadata": {
+                      "https://distri.dev/a2a/extensions/ask/v1": {
+                        "mayAnswer": [
+                          {
+                            "kind": "team",
+                            "id": "team_release"
+                          }
+                        ],
+                        "peopleOnly": true,
+                        "expiresAt": "2026-12-20T12:00:00Z"
+                      }
+                    },
+                    "resolution": {
+                      "data": {
+                        "outcome": "cancel",
+                        "at": "2026-12-20T10:00:06Z"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "extensions": [
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

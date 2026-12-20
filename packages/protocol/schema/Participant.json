@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "Level": {
+      "description": "What of a thread reaches a member.",
+      "enum": [
+        "all",
+        "mentions",
+        "none"
+      ],
+      "type": "string"
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    },
+    "ThreadRole": {
+      "description": "A member's part in a thread.",
+      "oneOf": [
+        {
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "guest",
+          "description": "May read; what it may send is the hub's rule for guests.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One member in one thread: the store's row.",
+  "properties": {
+    "joinedSeq": {
+      "description": "The thread's `lastSeq` when the member joined: it reads from the next one on.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "lastReadSeq": {
+      "description": "Read up to and including this; 0 when nothing is read.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "leftSeq": {
+      "description": "Set when the member left: it reads up to this and no further.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "level": {
+      "$ref": "#/$defs/Level"
+    },
+    "member": {
+      "$ref": "#/$defs/MemberId"
+    },
+    "role": {
+      "$ref": "#/$defs/ThreadRole"
+    },
+    "thread": {
+      "$ref": "#/$defs/ThreadId"
+    }
+  },
+  "required": [
+    "thread",
+    "member",
+    "role",
+    "level",
+    "lastReadSeq",
+    "joinedSeq"
+  ],
+  "title": "Participant",
+  "type": "object"
+}

@@ -11,12 +11,37 @@
  * delivery counts and states, and an elicitation's state. A value a client sends
  * for any of them is dropped before anything is stored, the send goes on, and
  * the client's value appears nowhere. The views say which is which.
+ *
+ * The data's types are generated from canopy's schema; the URIs, the views and
+ * what is worked out from them are here.
  */
-import type { AgentCard, AgentExtension, Metadata, Part } from './a2a';
+import type { AgentCard } from './a2a';
 import {
-  accepts, arr, bool, int, json, obj, oneOf, opt, parse, record, str, struct,
-  type JsonObject, type JsonValue, type Schema,
-} from './schema';
+  a2uiParamsSchema, a2uiRendererCapabilitiesSchema, addressingSchema, askExtSchema, askOutcomeSchema, askRequestSchema,
+  deliveryCardParamsSchema, deliveryRequestSchema, deliveryTaskSchema, deliveryUpdateSchema, elicitationReplySchema,
+  elicitationTaskSchema, labelsSchema, revisionsSchema, senderSchema, sharedTaskSenderSchema, structuredInputSchema, threadMessageSchema,
+  type A2uiParams, type AgentExtension, type AskOutcome, type ElicitationResolution, type Mention, type MessageKind,
+  type Metadata, type Part,
+} from './generated/wire';
+import { accepts, arr, parse, struct, type JsonObject, type JsonValue, type Schema } from './schema';
+
+export {
+  a2uiParamsSchema, a2uiRendererCapabilitiesSchema, addressingSchema, askDataSchema, askExtSchema, askOutcomeSchema,
+  askRequestSchema, deliveryCardParamsSchema, deliveryCountsSchema, deliveryModeSchema, deliveryRequestSchema,
+  deliveryStateSchema, deliveryTaskSchema, deliveryUpdateSchema, DELIVERY_MODES, DELIVERY_STATES, elicitationOnMessageSchema,
+  elicitationReplySchema, elicitationResolutionSchema, elicitationSchema, elicitationStateSchema, elicitationTaskSchema,
+  ELICITATION_STATES, labelsSchema, mentionSchema, messageKindSchema, MESSAGE_KINDS, notifyModeSchema, NOTIFY_MODES,
+  outcomeSchema, OUTCOMES, reactionSchema, revisionsSchema, senderKindSchema, senderSchema, SENDER_KINDS,
+  sharedTaskSenderSchema, standingSchema, STANDINGS, structuredInputSchema, structuredInputTypeSchema, STRUCTURED_INPUT_TYPES,
+  targetKindSchema, targetSchema, TARGET_KINDS, threadMessageSchema,
+  type A2uiParams, type A2uiRendererCapabilities, type AddressingData, type AskData, type AskExt, type AskOutcome,
+  type AskRequest, type DeliveryCardParams, type DeliveryCounts, type DeliveryMode, type DeliveryRequestData,
+  type DeliveryState, type DeliveryTaskData, type DeliveryUpdate, type Elicitation, type ElicitationOnMessage,
+  type ElicitationReplyData, type ElicitationResolution, type ElicitationState, type ElicitationTaskData, type LabelsData,
+  type Mention, type MessageKind, type NotifyMode, type Outcome, type Reaction, type RevisionsData, type SenderData,
+  type SenderKind, type SharedTaskSender, type Standing, type StructuredInputData, type StructuredInputType, type Target,
+  type TargetKind, type ThreadMessageData,
+} from './generated/wire';
 
 export const DISTRI_EXTENSION_BASE = 'https://distri.dev/a2a/extensions/';
 
@@ -130,97 +155,17 @@ export function defineExtension<T>(uri: string, schema: Schema<T>): ExtensionVie
 
 // ── sender/v1 ────────────────────────────────────────────────────────────────
 
-export const SENDER_KINDS = ['person', 'agent', 'system'] as const;
-export type SenderKind = (typeof SENDER_KINDS)[number];
-export const STANDINGS = ['owner', 'lead', 'member', 'guest', 'engine'] as const;
-export type Standing = (typeof STANDINGS)[number];
-
-/** Who wrote a message. All of it is set by the hub from the login. */
-export interface SenderData {
-  /** The member's id, which never changes. */
-  id: string;
-  kind: SenderKind;
-  name: string;
-  handle: string;
-  standing: Standing;
-  /** A member id; only from a delegation token. */
-  onBehalfOf?: string;
-  /** RFC 3339. */
-  sentAt: string;
-  cardUrl?: string;
-}
-
-export const senderSchema = obj<SenderData>('sender/v1', {
-  id: str,
-  kind: oneOf('sender kind', SENDER_KINDS),
-  name: str,
-  handle: str,
-  standing: oneOf('standing', STANDINGS),
-  onBehalfOf: opt(str),
-  sentAt: str,
-  cardUrl: opt(str),
-});
-
 /** On `Message.metadata`, and on `TaskStatusUpdateEvent.metadata` when a member wrote the status message. Hub-set. */
 export const sender = defineExtension(SENDER_URI, senderSchema);
+/** On the `Message.metadata` the hub sends an outside agent that declares the Shared Task draft: the same id. Hub-set. */
+export const sharedTaskSender = defineExtension(SHARED_TASK_URI, sharedTaskSenderSchema);
 
 // ── thread/v1 ────────────────────────────────────────────────────────────────
-
-export interface ThreadMessageData {
-  /** Hub-set: the message's place in its thread, from 1, no gaps. Absent on what a client sends. */
-  seq?: number;
-  /** Client-set: the `messageId` this one replies to. */
-  replyTo?: string;
-}
-
-export const threadMessageSchema = obj<ThreadMessageData>('thread/v1 (message)', {
-  seq: opt(int),
-  replyTo: opt(str),
-});
 
 /** On `Message.metadata`. */
 export const threadMessage = defineExtension(THREAD_URI, threadMessageSchema);
 
 // ── addressing/v1 ────────────────────────────────────────────────────────────
-
-export const TARGET_KINDS = ['member', 'team', 'role', 'everyone'] as const;
-export type TargetKind = (typeof TARGET_KINDS)[number];
-
-/** Whom a message is for. The channel is the `contextId`, never a target. */
-export interface Target {
-  kind: TargetKind;
-  /** Absent for `everyone`. */
-  id?: string;
-}
-
-export interface Mention {
-  /** The member mentioned. */
-  id: string;
-  /** Index of the text part. */
-  part: number;
-  /** Offsets in Unicode code points of that part, not UTF-16 units. */
-  start: number;
-  end: number;
-}
-
-export const MESSAGE_KINDS = ['note', 'work', 'report', 'debrief', 'decision', 'ask'] as const;
-export type MessageKind = (typeof MESSAGE_KINDS)[number];
-
-/** Client-set, checked by the hub. Absent `to` means every participant, each by their level. */
-export interface AddressingData {
-  to?: Target[];
-  mentions?: Mention[];
-  /** Default `note`. `work` needs standing owner, lead or engine. */
-  kind?: MessageKind;
-}
-
-export const targetSchema = obj<Target>('target', { kind: oneOf('target kind', TARGET_KINDS), id: opt(str) });
-export const mentionSchema = obj<Mention>('mention', { id: str, part: int, start: int, end: int });
-export const addressingSchema = obj<AddressingData>('addressing/v1', {
-  to: opt(arr(targetSchema)),
-  mentions: opt(arr(mentionSchema)),
-  kind: opt(oneOf('message kind', MESSAGE_KINDS)),
-});
 
 /** On `Message.metadata`. */
 export const addressing = defineExtension(ADDRESSING_URI, addressingSchema);
@@ -244,66 +189,6 @@ export function mentionOffsets(text: string, start: number, end: number): { star
 
 // ── delivery/v1 (with read state) ────────────────────────────────────────────
 
-export const DELIVERY_MODES = ['next_turn', 'interrupt'] as const;
-export type DeliveryMode = (typeof DELIVERY_MODES)[number];
-export const NOTIFY_MODES = ['normal', 'silent'] as const;
-export type NotifyMode = (typeof NOTIFY_MODES)[number];
-
-/** Client-set, on `SendMessageRequest.metadata`. */
-export interface DeliveryRequestData {
-  /** Default `next_turn`. */
-  mode?: DeliveryMode;
-  notify?: NotifyMode;
-}
-
-export interface DeliveryCounts {
-  queued: number;
-  delivered: number;
-  read: number;
-  rejected: number;
-}
-
-/** Hub-set, on `Task.metadata`: how far the one sent message has got, counted over its receivers. */
-export interface DeliveryTaskData {
-  counts: DeliveryCounts;
-  position?: number;
-}
-
-/** The delivery states. In the plan's words: accepted is `queued`, handed over is `delivered` (or `interrupted`, when it went in at once), failed is `rejected` with its reason. */
-export const DELIVERY_STATES = ['queued', 'delivered', 'interrupted', 'read', 'rejected'] as const;
-export type DeliveryState = (typeof DELIVERY_STATES)[number];
-
-/** Hub-set: one receiver's delivery. On `TaskStatusUpdateEvent.metadata` when it moved, and a row of `ListDeliveries`. */
-export interface DeliveryUpdate {
-  /** The receiving member's id. */
-  receiver: string;
-  state: DeliveryState;
-  reason?: string;
-  /** RFC 3339. */
-  at: string;
-}
-
-/** On the member's card, in the extension's `params`. */
-export interface DeliveryCardParams {
-  interrupt: boolean;
-}
-
-export const deliveryModeSchema = oneOf('delivery mode', DELIVERY_MODES);
-export const deliveryRequestSchema = obj<DeliveryRequestData>('delivery/v1 (request)', {
-  mode: opt(deliveryModeSchema),
-  notify: opt(oneOf('notify', NOTIFY_MODES)),
-});
-export const deliveryCountsSchema = obj<DeliveryCounts>('delivery counts', { queued: int, delivered: int, read: int, rejected: int });
-export const deliveryTaskSchema = obj<DeliveryTaskData>('delivery/v1 (task)', { counts: deliveryCountsSchema, position: opt(int) });
-export const deliveryStateSchema = oneOf('delivery state', DELIVERY_STATES);
-export const deliveryUpdateSchema = obj<DeliveryUpdate>('DeliveryUpdate', {
-  receiver: str,
-  state: deliveryStateSchema,
-  reason: opt(str),
-  at: str,
-});
-export const deliveryCardParamsSchema = obj<DeliveryCardParams>('DeliveryParams', { interrupt: bool });
-
 /** On `SendMessageRequest.metadata`. Client-set. */
 export const deliveryRequest = defineExtension(DELIVERY_URI, deliveryRequestSchema);
 /** On `Task.metadata`. Hub-set. */
@@ -313,164 +198,15 @@ export const deliveryUpdate = defineExtension(DELIVERY_URI, deliveryUpdateSchema
 
 // ── revisions/v1 ─────────────────────────────────────────────────────────────
 
-export interface Reaction {
-  emoji: string;
-  count: number;
-  /** Whether the member reading this is one of the `count`. */
-  mine: boolean;
-}
-
-/** Hub-set, on `Message.metadata`. */
-export interface RevisionsData {
-  /** From 1. Every edit, delete, reaction and pin adds one, so a reader keeps the higher. */
-  rev: number;
-  editedAt?: string;
-  /** A tombstone: the message keeps its seq and its sender, and has no content. */
-  deleted?: boolean;
-  reactions?: Reaction[];
-  pinned?: boolean;
-}
-
-export const reactionSchema = obj<Reaction>('reaction', { emoji: str, count: int, mine: bool });
-export const revisionsSchema = obj<RevisionsData>('revisions/v1', {
-  rev: int,
-  editedAt: opt(str),
-  deleted: opt(bool),
-  reactions: opt(arr(reactionSchema)),
-  pinned: opt(bool),
-});
-
 /** On `Message.metadata`. Hub-set. */
 export const revisions = defineExtension(REVISIONS_URI, revisionsSchema);
 
 // ── labels/v1 ────────────────────────────────────────────────────────────────
 
-/**
- * The Thread object's `labels` (a typed field: the Thread is ours), and under
- * the URI on `Task.metadata`, read from the thread and never copied to each
- * message. On `SendMessageRequest.metadata` it is honoured only on the message
- * that opens a thread.
- */
-export interface LabelsData {
-  /** Opaque. A product puts its own id here (a project's, for one). */
-  scope?: string;
-  tags?: string[];
-}
-
-export const labelsSchema = obj<LabelsData>('Labels', { scope: opt(str), tags: opt(arr(str)) });
-
 /** On `Task.metadata` and `SendMessageRequest.metadata`. A thread's are its own `labels` field. */
 export const labels = defineExtension(LABELS_URI, labelsSchema);
 
 // ── Elicitation (adopted), with ask/v1 inside it and Structured Input for the form ──
-
-export const ELICITATION_STATES = [
-  'ELICITATION_STATE_UNSPECIFIED',
-  'ELICITATION_STATE_WAITING',
-  'ELICITATION_STATE_BLOCKED',
-  'ELICITATION_STATE_RESOLVED',
-] as const;
-export type ElicitationState = (typeof ELICITATION_STATES)[number];
-
-export interface ElicitationResolution {
-  /** The reply that resolved it. Absent when the server closed it (a timeout, a cancel). */
-  messageId?: string;
-  data?: JsonValue;
-}
-
-export interface Elicitation {
-  elicitationId: string;
-  state: ElicitationState;
-  /** What is asked. */
-  data?: JsonValue;
-  /** Set when the state is RESOLVED. */
-  resolution?: ElicitationResolution;
-  /** Ours sits here, under `ASK_URI`. */
-  metadata?: JsonObject;
-}
-
-/** On `Task.metadata` (every elicitation of the task) and on `TaskStatus.message.metadata` (those that changed). Hub-set. */
-export interface ElicitationTaskData {
-  elicitations: Elicitation[];
-}
-
-/** On the `Message.metadata` of a reply: which elicitations it answers. Client-set. */
-export interface ElicitationReplyData {
-  elicitationIds: string[];
-}
-
-export const OUTCOMES = ['accept', 'decline', 'cancel', 'timed_out'] as const;
-export type Outcome = (typeof OUTCOMES)[number];
-
-/** What an elicitation of ours asks: `Elicitation.data`. Hub-set, from the message that raised it. */
-export interface AskData {
-  /** The question, in words: what a client that knows no extension is shown. */
-  prompt: string;
-  /** The answers offered. */
-  choices?: string[];
-  /** The form, as a JSON Schema (the Structured Input draft's `input_schema`). */
-  form?: JsonValue;
-}
-
-/** How an elicitation of ours ended: `ElicitationResolution.data`. Hub-set. */
-export interface AskOutcome {
-  outcome: Outcome;
-  /** Who answered, as the hub stamped the reply's sender. */
-  by?: string;
-  choice?: string;
-  /** The form's values. */
-  content?: JsonValue;
-  at: string;
-}
-
-/** Ours, in `Elicitation.metadata[ASK_URI]`. Hub-set. */
-export interface AskExt {
-  /** Who may answer, named as addressing names its targets. */
-  mayAnswer: Target[];
-  /** Only a person's reply resolves it. */
-  peopleOnly: boolean;
-  expiresAt?: string;
-  /** Whether the caller may answer it. The hub's rule, said per caller where it lists a task's elicitations (`ListTasks`). */
-  mine?: boolean;
-}
-
-/**
- * Ours, in `Message.metadata[ASK_URI]` of a message whose addressing `kind` is
- * `ask`: how a member raises an ask. Client-set. The form, if any, travels as an
- * `input_schema` data part.
- */
-export interface AskRequest {
-  prompt: string;
-  choices?: string[];
-  mayAnswer: Target[];
-  peopleOnly: boolean;
-  expiresAt?: string;
-  /** Hold the task's work until it is answered (`ELICITATION_STATE_BLOCKED`); default, it waits beside it. */
-  blocking?: boolean;
-}
-
-export const elicitationStateSchema = oneOf('ElicitationState', ELICITATION_STATES);
-export const elicitationSchema = obj<Elicitation>('Elicitation', {
-  elicitationId: str,
-  state: elicitationStateSchema,
-  data: opt(json),
-  resolution: opt(obj<ElicitationResolution>('ElicitationResolution', { messageId: opt(str), data: opt(json) })),
-  metadata: opt(struct),
-});
-export const elicitationTaskSchema = obj<ElicitationTaskData>('elicitation (task)', { elicitations: arr(elicitationSchema) });
-export const elicitationReplySchema = obj<ElicitationReplyData>('elicitation (reply)', { elicitationIds: arr(str) });
-export const outcomeSchema = oneOf('outcome', OUTCOMES);
-export const askDataSchema = obj<AskData>('AskData', { prompt: str, choices: opt(arr(str)), form: opt(json) });
-export const askOutcomeSchema = obj<AskOutcome>('AskOutcome', { outcome: outcomeSchema, by: opt(str), choice: opt(str), content: opt(json), at: str });
-export const askExtSchema = obj<AskExt>('AskExt', { mayAnswer: arr(targetSchema), peopleOnly: bool, expiresAt: opt(str), mine: opt(bool) });
-export const askRequestSchema = obj<AskRequest>('ask/v1 (request)', {
-  prompt: str,
-  choices: opt(arr(str)),
-  mayAnswer: arr(targetSchema),
-  peopleOnly: bool,
-  expiresAt: opt(str),
-  blocking: opt(bool),
-});
 
 /** On `Task.metadata`, and on a status message's metadata. Hub-set. */
 export const elicitationTask = defineExtension(ELICITATION_URI, elicitationTaskSchema);
@@ -486,21 +222,6 @@ export function outcomeOf(resolution: ElicitationResolution | undefined): AskOut
   const data = resolution?.data;
   return accepts(askOutcomeSchema, data) ? data : undefined;
 }
-
-export const STRUCTURED_INPUT_TYPES = ['input_schema', 'structured_input', 'validation_error'] as const;
-export type StructuredInputType = (typeof STRUCTURED_INPUT_TYPES)[number];
-
-/** On `Part.metadata`: what a data part of a form is. */
-export interface StructuredInputData {
-  type: StructuredInputType;
-  /** Ties an `input_schema` to its `structured_input` reply. */
-  id?: string;
-}
-
-export const structuredInputSchema = obj<StructuredInputData>('structured input', {
-  type: oneOf('structured input type', STRUCTURED_INPUT_TYPES),
-  id: opt(str),
-});
 
 /** On `Part.metadata`. */
 export const structuredInput = defineExtension(STRUCTURED_INPUT_URI, structuredInputSchema);
@@ -533,18 +254,6 @@ export type A2uiMessage = JsonObject;
 
 /** The A2UI version these types speak: the key of `a2uiRendererCapabilities`. */
 export const A2UI_VERSION = '1.0';
-
-/** What a renderer can show. On the member's card it is the extension's `params`, alone. */
-export interface A2uiParams {
-  supportedCatalogIds?: string[];
-  acceptsInlineCatalogs?: boolean;
-}
-
-/** The value of `a2uiRendererCapabilities`: A2UI's version-keyed object, `{ "1.0": { supportedCatalogIds, ... } }`. */
-export type A2uiRendererCapabilities = { [version: string]: A2uiParams };
-
-export const a2uiParamsSchema = obj<A2uiParams>('A2uiParams', { supportedCatalogIds: opt(arr(str)), acceptsInlineCatalogs: opt(bool) });
-export const a2uiRendererCapabilitiesSchema: Schema<A2uiRendererCapabilities> = record('A2uiRendererCapabilities', a2uiParamsSchema);
 
 /** Whether a part is an A2UI card. The media type decides; `metadata.mimeType` repeats it. */
 export function isA2uiPart(part: Part): boolean {

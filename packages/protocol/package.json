@@ -28,10 +28,12 @@
     "lint": "eslint src --ext ts && tsc --noEmit -p tsconfig.test.json",
     "lint:fix": "eslint src --ext ts --fix",
     "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
-    "test": "node scripts/fetch-fixtures.mjs --check && vitest run",
+    "test": "node scripts/fetch-fixtures.mjs --check && node scripts/generate-types.mjs --check && vitest run",
     "test:watch": "vitest",
     "fixtures:fetch": "node scripts/fetch-fixtures.mjs",
-    "fixtures:check": "node scripts/fetch-fixtures.mjs --check"
+    "fixtures:check": "node scripts/fetch-fixtures.mjs --check",
+    "types:generate": "node scripts/generate-types.mjs",
+    "types:check": "node scripts/generate-types.mjs --check"
   },
   "files": [
     "dist",

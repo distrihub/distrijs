@@ -14,15 +14,13 @@
  * response that is not JSON-RPC) take the same shape with a word from the code
  * or a word of their own.
  */
-import type { JsonValue } from './schema';
+import type { ErrorShape } from './generated/wire';
+import type { JsonObject, JsonValue } from './schema';
 
-export interface ErrorShape {
-  word: string;
-  reason: string;
-  try: string;
-}
+export { errorShapeSchema, jsonRpcErrorSchema, type ErrorShape, type JsonRpcError } from './generated/wire';
 
-export interface JsonRpcError {
+/** A JSON-RPC error as any server may send it. A hub's is a `JsonRpcError`: its `data` is a list of typed objects. */
+export interface ReceivedError {
   code: number;
   message: string;
   data?: JsonValue;
@@ -59,7 +57,7 @@ export const REASONS = {
   NOT_A_MEMBER: 'NOT_A_MEMBER',
   /** `EditMessage` with an `ifRev` that is not the message's. With -32602. */
   STALE_REV: 'STALE_REV',
-  /** A reply to an ask that is already resolved. With -32602. */
+  /** A reply to an ask that is resolved, or past the time it was open until, whether or not the hub has marked it so yet. With -32602. */
   ASK_CLOSED: 'ASK_CLOSED',
   /** An interrupt when any receiver takes none (every person). With -32004. */
   INTERRUPT_UNAVAILABLE: 'INTERRUPT_UNAVAILABLE',
@@ -149,7 +147,7 @@ function errorInfo(data: JsonValue | undefined): JsonValue | undefined {
  * in lower case, the sentence from `metadata.reason`, what to try from
  * `metadata.try`.
  */
-export function shapeOf(error: JsonRpcError): ErrorShape {
+export function shapeOf(error: ReceivedError): ErrorShape {
   const fallbackWord = WORD_BY_CODE[error.code] ?? 'error';
   const info = errorInfo(error.data);
   const code = text(field(info, 'reason'));
@@ -162,11 +160,11 @@ export function shapeOf(error: JsonRpcError): ErrorShape {
 }
 
 /** The `data` of a JSON-RPC error for a shape: what a hub (and the mock) writes. */
-export function errorData(shape: ErrorShape): JsonValue {
+export function errorData(shape: ErrorShape): JsonObject[] {
   return [{ '@type': ERROR_INFO_TYPE, reason: shape.word.toUpperCase(), domain: ERROR_DOMAIN, metadata: { reason: shape.reason, try: shape.try } }];
 }
 
-export function errorFromJsonRpc(error: JsonRpcError, method?: string): ProtocolError {
+export function errorFromJsonRpc(error: ReceivedError, method?: string): ProtocolError {
   return new ProtocolError(shapeOf(error), { code: error.code, method, data: error.data });
 }
 

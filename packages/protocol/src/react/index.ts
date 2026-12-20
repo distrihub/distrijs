@@ -2,12 +2,13 @@
  * `@distri/protocol/react`: the store as hooks. No DOM and no UI, so the same
  * hooks serve React on the web and React Native.
  */
-import { createContext, createElement, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, createElement, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ProtocolSession } from '../session';
 import {
-  selectDeliveryTrail, selectMessages, selectOpenAsks, selectStream, selectThread,
+  askTakesAnswer, openAsksNow, selectDeliveryTrail, selectMessages, selectOpenAsks, selectStream, selectThread,
   type AskView, type DeliveryTrail, type MessageView, type ProtocolState, type ProtocolStore, type StreamState, type ThreadView,
 } from '../store';
+import { defaultTimers } from '../transport';
 
 const SessionContext = createContext<ProtocolSession | null>(null);
 
@@ -72,9 +73,26 @@ export function useDeliveryTrail(messageId: string, store?: ProtocolStore): Deli
   return useProtocolState(selector, store);
 }
 
-/** The asks the hub says I may answer that nobody has answered yet. */
+/** The longest a timer waits (a larger number fires at once). */
+const LONGEST_WAIT_MS = 2 ** 31 - 1;
+
+/**
+ * The asks the hub says I may answer, that nobody has answered yet and whose
+ * time is not over: one leaves the list as its `expiresAt` comes, whether or
+ * not the hub has marked it closed.
+ */
 export function useOpenAsks(store?: ProtocolStore): AskView[] {
-  return useProtocolState(selectOpenAsks, store);
+  const all = useProtocolState(selectOpenAsks, store);
+  // Counts the times one ran out, so that the list is made again.
+  const [ended, setEnded] = useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const ends = all.filter((ask) => ask.expiresAt !== undefined && askTakesAnswer(ask, now)).map((ask) => Date.parse(ask.expiresAt ?? '')).filter((at) => !Number.isNaN(at));
+    if (ends.length === 0) return undefined;
+    const timer = defaultTimers.setTimeout(() => setEnded((n) => n + 1), Math.min(Math.min(...ends) - now, LONGEST_WAIT_MS));
+    return () => defaultTimers.clearTimeout(timer);
+  }, [all, ended]);
+  return useMemo(() => openAsksNow({ openAsks: all }, Date.now()), [all, ended]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** The thread stream: its status, and whether the hub said this reader lagged. */

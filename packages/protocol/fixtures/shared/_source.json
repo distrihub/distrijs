@@ -1,8 +1,8 @@
 {
-  "note": "A vendored copy of the one fixture set. Never edited by hand: pnpm fixtures:fetch writes it.",
+  "note": "A vendored copy of canopy's fixtures. Never edited by hand: pnpm fixtures:fetch writes it.",
   "repository": "distrihub/canopy",
   "path": "crates/shared/fixtures",
-  "commit": "18c98833a833193c8c3cc61fc115718e3147b576",
-  "files": 104,
-  "sha256": "974a8a7fc185c731cb9d8be91df4fc1fde9e003a185bc8581cf570a7cbdbf02c"
+  "commit": "f5d654326cfab6c2dc938dc61752a91c41fa5128",
+  "files": 108,
+  "sha256": "3c83936851521e08ca0656c6a12849e8b53c9f7502afa389e5c6a00a77225aa9"
 }
