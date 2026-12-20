@@ -31,12 +31,12 @@
       "jsonrpc": "2.0",
       "id": 1,
       "error": {
-        "code": -32602,
-        "message": "Invalid params",
+        "code": -32004,
+        "message": "This operation is not supported",
         "data": [
           {
             "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            "reason": "INVALID",
+            "reason": "REACHES_NOBODY",
             "domain": "distri.dev",
             "metadata": {
               "reason": "Nobody else in this thread would ever get this: an outside agent is sent only what names it.",

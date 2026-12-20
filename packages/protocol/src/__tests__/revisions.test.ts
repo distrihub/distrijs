@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   accepts, askTakesAnswer, controlSchema, createProtocolStore, deliveryStep, isControlMethod, openAsksNow, parse, shapeOf,
-  type ListTasksResponse, type Message, type Paged, type Project, type ProtocolError, type SendMessageRequest, type Task, type Team,
+  type JsonValue, type ListTasksResponse, type Message, type Paged, type Project, type ProtocolError, type SendMessageRequest, type Task, type Team,
   type Thread, type ThreadEvent,
 } from '../index';
 import { createMockHub, settle, TYPE_SCHEMAS } from '../mock';
@@ -59,6 +59,16 @@ describe('revision 3', () => {
     // The compiler refuses it too: params that do not fit a declared method are no untyped call.
     // @ts-expect-error null is no value of a field of a set
     const refused = storyClient(storyHub()).call('thread.set', { ids: ['th_eng'], name: null });
+    const c = storyClient(storyHub());
+    interface Foo { changed: string[] }
+    // Nor does naming a result let it past.
+    // @ts-expect-error the result of a declared method is not the caller's to name
+    void c.prepare<Foo>('thread.set', { name: null });
+    // @ts-expect-error the same for a call of its own
+    void (() => c.call<Foo>('thread.set', { name: null }));
+    // One declared nowhere takes any params, and answers what is unknown.
+    const product: () => Promise<unknown> = () => c.call('widget.ls', { colour: 'red' });
+    expect(product).toBeDefined();
     const error = await failure(refused);
     expect(error.word).toBe('invalid_params');
     expect(error.reason).toMatch(/`name`.*`null` is not a value here/);
@@ -136,7 +146,12 @@ describe('revision 3', () => {
   it('a send that would reach nobody is refused with its reason, and the message says so', async () => {
     const { session: s, store } = storySession();
     const error = await failure(s.send('th_builder_outside', 'Anyone here?', { messageId: 'msg-nobody-1' }));
-    expect(error.try).toBe('Name it: mention it, or address the message to it.');
+    expect(error.toShape()).toEqual({
+      word: 'reaches_nobody',
+      reason: 'Nobody else in this thread would ever get this: an outside agent is sent only what names it.',
+      try: 'Name it: mention it, or address the message to it.',
+    });
+    expect(error.code).toBe(-32004);
     expect(store.messageById('msg-nobody-1')).toMatchObject({ status: 'failed', error: error.toShape() });
   });
 });
@@ -235,6 +250,101 @@ describe('revision 5', () => {
     expect(other.getState().asks[ASK].outcome?.choice).toBe('Ship');
     other.applyEvent(deleted('msg-answer-1')); // the answer itself is not held
     expect(other.getState().asks[ASK].outcome).toEqual({ outcome: 'accept', by: 'm_ana', at: '2026-12-20T10:00:02Z' });
+  });
+});
+
+describe('a task with several asks', () => {
+  const REV = 'https://distri.dev/a2a/extensions/revisions/v1';
+  const ADDRESSING = 'https://distri.dev/a2a/extensions/addressing/v1';
+  const ASK_EXT = 'https://distri.dev/a2a/extensions/ask/v1';
+  const TASK = 'task-two';
+  type Asked = { id: string; message: string; seq: number; prompt: string; choices: string[] };
+  const ship: Asked = { id: 'e1', message: 'msg-a', seq: 501, prompt: 'Ship it?', choices: ['Ship', 'Hold'] };
+  const tell: Asked = { id: 'e2', message: 'msg-b', seq: 502, prompt: 'Tell the customer?', choices: ['Now', 'Later'] };
+  const who = { mayAnswer: [{ kind: 'team', id: 'team_release' }], peopleOnly: true };
+
+  const raised = (ask: Asked): ThreadEvent => ({
+    cursor: `c_${ask.message}`, contextId: 'th_eng', seq: ask.seq, at: '2026-12-20T10:00:00Z',
+    a2a: { message: { messageId: ask.message, contextId: 'th_eng', taskId: TASK, role: 'ROLE_AGENT', parts: [{ text: ask.prompt }], metadata: {
+      [ADDRESSING]: { kind: 'ask' }, [ASK_EXT]: { prompt: ask.prompt, choices: ask.choices, ...who },
+    } } },
+  });
+  const gone = (ask: Asked): ThreadEvent => ({
+    cursor: `c_gone_${ask.message}`, contextId: 'th_eng', seq: ask.seq + 10, at: '2026-12-20T10:01:00Z',
+    change: { type: 'message_deleted', messageId: ask.message, memberId: 'm_builder', revisions: { rev: 2, deleted: true } },
+  });
+  /** An ask as the hub lists it: whole, answered, or cleaned and closed since its message was deleted. */
+  const elicitation = (ask: Asked, state: 'open' | 'answered' | 'deleted' | 'answered and deleted') => ({
+    elicitationId: ask.id,
+    state: state === 'open' ? 'ELICITATION_STATE_BLOCKED' as const : 'ELICITATION_STATE_RESOLVED' as const,
+    data: state.includes('deleted') ? { prompt: '' } : { prompt: ask.prompt, choices: ask.choices },
+    metadata: { [ASK_EXT]: { ...who, mine: state === 'open' } },
+    ...(state === 'open' ? {} : { resolution: { data: { at: '2026-12-20T10:01:00Z', ...(state === 'deleted' ? { outcome: 'cancel' } : { outcome: 'accept', by: 'm_ana', ...(state === 'answered' ? { choice: ask.choices[0] } : {}) }) } } }),
+  });
+  const task = (...elicitations: ReturnType<typeof elicitation>[]): Task => ({ id: TASK, contextId: 'th_eng', status: { state: 'TASK_STATE_WORKING' }, metadata: { [ELICITATION]: { elicitations } as unknown as JsonValue } });
+  const list = (...elicitations: ReturnType<typeof elicitation>[]): ListTasksResponse => ({ tasks: [task(...elicitations)], nextPageToken: '', pageSize: 50, totalSize: 1 });
+  const held = (store: ReturnType<typeof createProtocolStore>, ask: Asked) => store.getState().asks[`${TASK}:${ask.id}`];
+
+  it.each([['the first', ship, tell], ['the second', tell, ship]])('deleting %s leaves the other as it was: open, with its words; the deleted one follows the hub', (_which, dropped, kept) => {
+    for (const order of [[ship, tell], [tell, ship]]) {
+      const store = createProtocolStore(ana);
+      store.setThreads([valueOf<Thread>('thread.channel')]);
+      // As the stream brings them: a message, then the ask it raised, then the other's.
+      order.forEach((ask, i) => {
+        store.applyEvent(raised(ask));
+        store.setThreadTasks('th_eng', [task(...order.slice(0, i + 1).map((a) => elicitation(a, 'open')))]);
+      });
+      // Each ask is tied to the message that raised it, whichever came first.
+      expect([held(store, ship).messageId, held(store, tell).messageId]).toEqual(['msg-a', 'msg-b']);
+
+      const before = held(store, kept);
+      store.applyEvent(gone(dropped));
+      expect(held(store, kept)).toEqual(before);
+      expect(store.takeUnclearAsks()).toEqual(['th_eng']); // whose words they were is the hub's to say
+      expect(store.takeUnclearAsks()).toEqual([]);
+
+      store.setThreadTasks('th_eng', [task(elicitation(dropped, 'deleted'), elicitation(kept, 'open'))]);
+      expect(held(store, kept)).toMatchObject({ open: true, mine: true, prompt: kept.prompt, choices: kept.choices, messageId: kept.message });
+      expect(held(store, dropped)).toMatchObject({ open: false, prompt: '', outcome: { outcome: 'cancel' } });
+      expect(held(store, dropped).choices).toBeUndefined();
+      expect(store.getState().openAsks.map((a) => a.elicitationId)).toEqual([kept.id]);
+      expect(JSON.stringify([store.getState().messages, held(store, dropped)])).not.toContain(dropped.prompt);
+    }
+  });
+
+  it.each([['the first', ship, tell], ['the second', tell, ship]])('deleting %s after both were answered: the hub closes nothing and says nothing, so the session reads the asks again', async (_which, dropped, kept) => {
+    const { hub, session: s, store, errors } = storySession();
+    let answer = list(elicitation(ship, 'answered'), elicitation(tell, 'answered'));
+    let fails = 0;
+    hub.handle('ListTasks', (params) => {
+      if ((params as { contextId?: string }).contextId !== 'th_eng') return NO_TASKS;
+      if (fails > 0) { fails -= 1; throw { code: -32603, message: 'Internal error' }; }
+      return answer;
+    });
+    await s.start();
+    hub.push(raised(ship));
+    hub.push(raised(tell));
+    await until(() => held(store, tell)?.messageId === 'msg-b');
+    expect(held(store, dropped).prompt).toBe(dropped.prompt);
+
+    answer = list(elicitation(dropped, 'answered and deleted'), elicitation(kept, 'answered'));
+    fails = 1; // and one read that fails is tried again
+    hub.push(gone(dropped));
+    await until(() => held(store, dropped).prompt === '');
+    expect(held(store, dropped).outcome).toEqual({ outcome: 'accept', by: 'm_ana', at: '2026-12-20T10:01:00Z' });
+    expect(held(store, kept)).toMatchObject({ prompt: kept.prompt, outcome: { choice: kept.choices[0] } });
+    expect(errors).toHaveLength(1);
+    s.stop();
+  });
+
+  it('a message that asks beside an ask whose own message is not held does not become its message', () => {
+    const store = createProtocolStore(ana);
+    store.setThreadTasks('th_eng', [task(elicitation(ship, 'open'))]);
+    store.applyEvent(raised(tell)); // the second ask's message, before the ask itself
+    expect(held(store, ship).messageId).toBeUndefined();
+    store.applyEvent(gone(tell));
+    expect(held(store, ship)).toMatchObject({ open: true, prompt: ship.prompt, choices: ship.choices });
+    expect(REV in (store.messageById('msg-b')?.message.metadata ?? {})).toBe(false);
   });
 });
 

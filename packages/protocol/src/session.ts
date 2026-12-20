@@ -10,7 +10,7 @@
  */
 import type { Message, Part, SendMessageRequest, Task } from './a2a';
 import type { ProtocolClient } from './client';
-import { asProtocolError, localError, REASONS, wordOf, type ProtocolError } from './errors';
+import { asProtocolError, ERROR_CODES, localError, REASONS, wordOf, type ProtocolError } from './errors';
 import type { ThreadEvent } from './events';
 import {
   addressing, askRequest, deliveryRequest, elicitationReply, labels, structuredInputPart, threadMessage,
@@ -19,7 +19,7 @@ import {
 } from './extensions';
 import type { JsonValue } from './schema';
 import { createProtocolStore, type Me, type MessageView, type ProtocolStore } from './store';
-import type { StreamHandle } from './stream';
+import { defaultDelayMs, type StreamHandle } from './stream';
 
 export interface SessionOptions {
   client: ProtocolClient;
@@ -103,6 +103,11 @@ export function buildSendRequest(contextId: string | undefined, parts: Part[], o
   return request;
 }
 
+/** Whether the same read may go well the next time: it never reached the hub, or the hub failed. What the hub refused it refuses again. */
+function mayPass(error: ProtocolError): boolean {
+  return error.code === undefined || error.code === ERROR_CODES.INTERNAL_ERROR;
+}
+
 export class ProtocolSession {
   readonly client: ProtocolClient;
   readonly store: ProtocolStore;
@@ -116,6 +121,12 @@ export class ProtocolSession {
   private readonly fetching = new Set<string>();
   private resyncing = false;
   private resyncAgain = false;
+  /** The reads of a thread's asks under way: one at a time, shared by all who ask. */
+  private readonly readingAsks = new Map<string, Promise<void>>();
+  /** Threads whose asks are to be read once more when the read under way ends: it may have begun too early. */
+  private readonly asksAgain = new Set<string>();
+  /** Ends the wait before a failed read is tried again. */
+  private wake: (() => void) | undefined;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -139,6 +150,7 @@ export class ProtocolSession {
 
   stop(): void {
     this.stopped = true;
+    this.wake?.();
     this.stream?.close();
     this.stream = undefined;
   }
@@ -180,6 +192,16 @@ export class ProtocolSession {
     else if (event.change?.type === 'read' && event.change.memberId === this.store.me.id) void this.refreshReadState(event.contextId);
     // An ask the stream brought does not say whether I may answer it: the thread's tasks do.
     for (const contextId of this.store.threadsWithUnsaidAsks()) void this.loadAsks(contextId);
+    // A message that may have raised one of several asks was deleted: the hub's copies say which lost its words.
+    for (const contextId of this.store.takeUnclearAsks()) {
+      this.asksAgain.add(contextId);
+      void this.readAsks(contextId).catch((error) => {
+        const failure = asProtocolError(error, 'ListTasks');
+        this.options.onError?.(failure);
+        // Words that are gone must not stay here for a read that failed.
+        if (mayPass(failure) && !this.stopped) void this.resync();
+      });
+    }
   }
 
   /** The thread as the hub has it now. `whole`: also its messages, when they are held, since a change to them was skipped. */
@@ -220,31 +242,45 @@ export class ProtocolSession {
    * and leaves what is held: the threads and their messages still load.
    */
   async loadAsks(contextId: string): Promise<void> {
-    const key = `asks:${contextId}`;
-    if (this.fetching.has(key)) return;
-    this.fetching.add(key);
     try {
-      const tasks: Task[] = [];
-      let pageToken = '';
-      do {
-        const page = await this.client.listTasks(pageToken ? { contextId, pageSize: this.pageSize, pageToken } : { contextId, pageSize: this.pageSize });
-        tasks.push(...page.tasks);
-        pageToken = page.nextPageToken;
-      } while (pageToken);
-      this.store.setThreadTasks(contextId, tasks);
+      await this.readAsks(contextId);
     } catch (error) {
       this.options.onError?.(asProtocolError(error, 'ListTasks'));
-    } finally {
-      this.fetching.delete(key);
     }
   }
 
-  /** The asks of every thread of mine that is not closed. */
-  private async loadOpenAsks(): Promise<void> {
-    const threads = this.store.getState().threads;
-    for (const contextId of this.store.getState().threadOrder) {
-      if (threads[contextId] && !threads[contextId].thread.closed) await this.loadAsks(contextId);
+  private readAsks(contextId: string): Promise<void> {
+    const reading = this.readingAsks.get(contextId) ?? this.readEveryTask(contextId);
+    this.readingAsks.set(contextId, reading);
+    return reading;
+  }
+
+  private async readEveryTask(contextId: string): Promise<void> {
+    try {
+      do {
+        this.asksAgain.delete(contextId);
+        const tasks: Task[] = [];
+        let pageToken = '';
+        do {
+          const page = await this.client.listTasks(pageToken ? { contextId, pageSize: this.pageSize, pageToken } : { contextId, pageSize: this.pageSize });
+          tasks.push(...page.tasks);
+          pageToken = page.nextPageToken;
+        } while (pageToken);
+        this.store.setThreadTasks(contextId, tasks);
+      } while (this.asksAgain.has(contextId));
+    } finally {
+      this.readingAsks.delete(contextId);
     }
+  }
+
+  /** The threads of mine that are not closed: those whose asks are read. */
+  private openThreads(): string[] {
+    const { threads, threadOrder } = this.store.getState();
+    return threadOrder.filter((contextId) => threads[contextId] && !threads[contextId].thread.closed);
+  }
+
+  private async loadOpenAsks(): Promise<void> {
+    for (const contextId of this.openThreads()) await this.loadAsks(contextId);
   }
 
   /** My threads and their read state, every page. */
@@ -313,7 +349,12 @@ export class ProtocolSession {
   /**
    * Read again what a lag, a reset or a skipped frame may have hidden: the
    * thread list, the read state, the asks (one resolved meanwhile must close
-   * for me), and every opened thread from its oldest held message on.
+   * for me), who is in every opened thread and its messages from the oldest held
+   * on, and how far the messages I sent have got where that is not over. A read
+   * that failed is told to `onError` and all of it is tried again, waiting
+   * longer each time, until it went well or the session stops; what the hub
+   * refuses is not asked again. Until then the stream state says `lagged` or
+   * `stale`.
    */
   async resync(): Promise<void> {
     if (this.resyncing) {
@@ -321,19 +362,61 @@ export class ProtocolSession {
       return;
     }
     this.resyncing = true;
+    const onceMore = !this.stopped;
+    let tries = 0;
     try {
-      do {
+      for (;;) {
         this.resyncAgain = false;
-        await this.loadThreads();
-        await this.loadOpenAsks();
-        for (const contextId of this.opened) await this.rereadMessages(contextId);
-      } while (this.resyncAgain);
+        const whole = await this.readAgain();
+        if (onceMore && this.stopped) return;
+        if (whole && !this.resyncAgain) break;
+        if (whole) continue;
+        if (!onceMore) return;
+        tries += 1;
+        await this.pause(defaultDelayMs(tries));
+        if (this.stopped) return;
+      }
       this.store.caughtUp();
-    } catch (error) {
-      this.options.onError?.(asProtocolError(error));
     } finally {
       this.resyncing = false;
     }
+  }
+
+  /** One pass over all that is held. Each read stands alone, so one that fails does not keep the others from being made. Says whether none needs another try. */
+  private async readAgain(): Promise<boolean> {
+    let whole = true;
+    const read = async (what: () => Promise<void>) => {
+      try {
+        await what();
+      } catch (error) {
+        const failure = asProtocolError(error);
+        this.options.onError?.(failure);
+        if (mayPass(failure)) whole = false;
+      }
+    };
+    await read(() => this.loadThreads());
+    for (const contextId of this.openThreads()) {
+      this.asksAgain.add(contextId);
+      await read(() => this.readAsks(contextId));
+    }
+    for (const contextId of this.opened) {
+      await read(() => this.loadMembers(contextId));
+      await read(() => this.rereadMessages(contextId));
+    }
+    for (const messageId of this.store.openDeliveries()) await read(() => this.loadDeliveries(messageId));
+    return whole;
+  }
+
+  /** Wait, until the time is over or the session stops. */
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = this.client.timers.setTimeout(() => { this.wake = undefined; resolve(); }, ms);
+      this.wake = () => {
+        this.wake = undefined;
+        this.client.timers.clearTimeout(timer);
+        resolve();
+      };
+    });
   }
 
   /**

@@ -77,13 +77,23 @@ const LIST_NAMES = {
 const LIST_ORDER = { DeliveryState: ['queued', 'delivered', 'interrupted', 'read', 'rejected'] };
 
 /**
- * Types the schema holds only a part of. They are written by hand in
- * `src/a2a.ts`, from `a2a.proto`; nothing is generated for them.
+ * Types the schema holds only a part of, and the keys it has of each. They are
+ * written by hand in `src/a2a.ts`, from `a2a.proto`; nothing is generated for
+ * them. The day the schema has more of one, the generator stops: the type is
+ * canopy's to say then, and the one by hand goes.
  */
-const BY_HAND = {
-  AgentCard: 'the schema names only `name` and `capabilities`',
-  AgentCapabilities: 'the schema names only `extensions`',
-};
+const BY_HAND = { AgentCard: ['capabilities', 'name'], AgentCapabilities: ['extensions'] };
+
+/** Types written by hand in `src/a2a.ts` because the schema has none of them. One that turns up there stops the generator too. */
+const NOT_IN_SCHEMA = [
+  'AgentCardSignature', 'AgentInterface', 'AgentProvider', 'AgentSkill', 'AuthenticationInfo', 'CancelTaskRequest',
+  'DeleteTaskPushNotificationConfigRequest', 'GetExtendedAgentCardRequest', 'GetTaskPushNotificationConfigRequest',
+  'ListTaskPushNotificationConfigsRequest', 'ListTaskPushNotificationConfigsResponse', 'SecurityRequirement',
+  'SendMessageConfiguration', 'SubscribeToTaskRequest', 'TaskPushNotificationConfig',
+];
+
+/** Fields the schema has as an open object and `src/a2a.ts` types by hand. The day the schema types one, the generator stops. */
+const OPEN_IN_SCHEMA = ['SendMessageRequest.configuration'];
 
 /**
  * Fields the schema requires and `a2a.proto` at v1.0.1, A2A's normative
@@ -166,6 +176,8 @@ class Output {
     this.helpers = new Set();
     this.types = new Set();
     this.relaxed = new Set();
+    /** The fields of `OPEN_IN_SCHEMA` met. */
+    this.seen = new Set();
   }
 
   typeName(name) { return TYPE_NAMES[name] ?? name; }
@@ -219,6 +231,10 @@ class Output {
       if (!bare) throw new Unknown(`${at}: a choice of types is not known here`);
       if (bare.nullable && required.has(field)) throw new Unknown(`${at}: required, and may be null`);
       const value = this.expr(bare.schema, at, scope);
+      if (OPEN_IN_SCHEMA.includes(at)) {
+        if (value.ts !== 'JsonObject') throw new Unknown(`${at}: the schema types it now, so the type by hand goes (OPEN_IN_SCHEMA, src/a2a.ts)`);
+        this.seen.add(at);
+      }
       let optional = !required.has(field);
       if (loosened.has(field)) {
         if (optional) throw new Unknown(`${at}: the schema no longer requires it, so it needs no exception here (OPTIONAL_IN_A2A)`);
@@ -240,6 +256,7 @@ class Output {
 
   declare(name, schema, scope) {
     if (BY_HAND[name]) throw new Unknown(`${name} is written by hand, and a generated type names it`);
+    if (NOT_IN_SCHEMA.includes(name)) throw new Unknown(`${name}: the schema has it now, so the type by hand goes (NOT_IN_SCHEMA, src/a2a.ts)`);
     const type = this.typeName(name);
     const value = this.schemaName(name);
     if (this.base?.made.has(name)) {
@@ -399,15 +416,24 @@ export function generate(schemaDir) {
   for (const name of names) {
     const schema = read(`${name}.json`);
     if (schema.title !== name) throw new Unknown(`${name}.json is titled ${schema.title}`);
-    if (BY_HAND[name]) continue;
+    const hand = { [name]: schema, ...schema.$defs };
+    if (BY_HAND[name]) {
+      for (const [part, def] of Object.entries(hand)) {
+        const keys = BY_HAND[part];
+        if (NOT_IN_SCHEMA.includes(part)) throw new Unknown(`${part}: the schema has it now, so the type by hand goes (NOT_IN_SCHEMA, src/a2a.ts)`);
+        if (keys && Object.keys(def.properties ?? {}).sort().join() !== keys.join()) throw new Unknown(`${part}: the schema has more or less of it than ${keys.join(', ')}, so the type by hand is to be looked at (BY_HAND, src/a2a.ts)`);
+      }
+      continue;
+    }
     if (GENERIC[name]) wire.generic(name, schema);
     else wire.declare(name, schema, schema.$defs ?? {});
   }
   for (const [name, fields] of Object.entries(OPTIONAL_IN_A2A)) {
     for (const field of fields) if (!wire.relaxed.has(`${name}.${field}`)) throw new Unknown(`OPTIONAL_IN_A2A names ${name}.${field}, which the schema does not have`);
   }
+  for (const at of OPEN_IN_SCHEMA) if (!wire.seen.has(at)) throw new Unknown(`OPEN_IN_SCHEMA names ${at}, which the schema does not have`);
   const generated = names.filter((n) => !BY_HAND[n]);
-  const wireCode = `${header(pin, `The wire types of the 3.0 contract: A2A 1.0.1 as canopy's schema mirrors it, the\nextensions' data, the core's records, the thread event, the error and the\nextension methods' params and results.\n\nNot here, and written by hand: ${Object.entries(BY_HAND).map(([n, why]) => `\`${n}\` (${why})`).join(', ')}.\nOptional here though the schema requires them, since \`a2a.proto\` does not: ${[...wire.relaxed].map((n) => `\`${n}\``).join(', ')}.`)}${schemaImports(wire)}
+  const wireCode = `${header(pin, `The wire types of the 3.0 contract: A2A 1.0.1 as canopy's schema mirrors it, the\nextensions' data, the core's records, the thread event, the error and the\nextension methods' params and results.\n\nNot here, and written by hand: ${Object.entries(BY_HAND).map(([n, keys]) => `\`${n}\` (the schema names only ${keys.map((k) => `\`${k}\``).join(' and ')})`).join(', ')}.\nOptional here though the schema requires them, since \`a2a.proto\` does not: ${[...wire.relaxed].map((n) => `\`${n}\``).join(', ')}.`)}${schemaImports(wire)}
 /** A2A's \`metadata\`: open. An extension's data sits under its URI; the views of \`../extensions\` read it. */
 export type Metadata = JsonObject;
 

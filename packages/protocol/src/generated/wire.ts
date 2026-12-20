@@ -5,7 +5,7 @@
  * extensions' data, the core's records, the thread event, the error and the
  * extension methods' params and results.
  *
- * Not here, and written by hand: `AgentCard` (the schema names only `name` and `capabilities`), `AgentCapabilities` (the schema names only `extensions`).
+ * Not here, and written by hand: `AgentCard` (the schema names only `capabilities` and `name`), `AgentCapabilities` (the schema names only `extensions`).
  * Optional here though the schema requires them, since `a2a.proto` does not: `AgentExtension.uri`, `Task.contextId`.
  */
 import {
