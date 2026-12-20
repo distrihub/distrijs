@@ -1,0 +1,47 @@
+{
+  "about": "A list field is changed by what to add and what to take off, never by the whole list, so two callers do not undo each other.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tag.set",
+      "params": {
+        "ids": [
+          "th_eng"
+        ],
+        "tags": {
+          "add": [
+            "release"
+          ],
+          "remove": [
+            "protocol"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "items": [
+          {
+            "id": "th_eng",
+            "kind": "channel",
+            "name": "engineering",
+            "lastSeq": 412,
+            "closed": false,
+            "labels": {
+              "scope": "canopy",
+              "tags": [
+                "core-3.0",
+                "release"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

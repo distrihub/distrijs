@@ -1,0 +1,24 @@
+{
+  "$defs": {
+    "ElicitationId": {
+      "description": "An ask: the elicitation's id, unique within its task.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[ELICITATION_URI]` on a reply: which elicitations it answers.",
+  "properties": {
+    "elicitationIds": {
+      "items": {
+        "$ref": "#/$defs/ElicitationId"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "elicitationIds"
+  ],
+  "title": "ElicitationMessageMetadata",
+  "type": "object"
+}

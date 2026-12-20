@@ -1,0 +1,33 @@
+{
+  "$defs": {
+    "A2uiParams": {
+      "additionalProperties": false,
+      "description": "What one side supports: a member's card params for A2UI, and the entry for one version in a renderer's capabilities.",
+      "properties": {
+        "acceptsInlineCatalogs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportedCatalogIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": {
+    "$ref": "#/$defs/A2uiParams"
+  },
+  "description": "`Message.metadata.a2uiRendererCapabilities`: what the renderer supports, keyed by A2UI version.",
+  "title": "A2uiRendererCapabilities",
+  "type": "object"
+}

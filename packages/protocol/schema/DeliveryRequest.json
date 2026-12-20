@@ -1,0 +1,49 @@
+{
+  "$defs": {
+    "Mode": {
+      "description": "When it goes in. An interrupt is on the receiver's card, needs a grant, and is never available for a person.",
+      "enum": [
+        "next_turn",
+        "interrupt"
+      ],
+      "type": "string"
+    },
+    "Notify": {
+      "description": "Whether a person's device makes a sound.",
+      "enum": [
+        "normal",
+        "silent"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`SendMessageRequest.metadata[DELIVERY_URI]`: client-set.",
+  "properties": {
+    "mode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Mode"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Absent: at the next turn."
+    },
+    "notify": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Notify"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Absent: a normal notice."
+    }
+  },
+  "title": "DeliveryRequest",
+  "type": "object"
+}

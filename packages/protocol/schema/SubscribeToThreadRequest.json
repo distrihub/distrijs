@@ -1,0 +1,38 @@
+{
+  "$defs": {
+    "Cursor": {
+      "description": "A place in the feed a stream reads. Opaque: a client only keeps the last one it saw and sends it back. No two\nevents share one. It has no order of its own (no `Ord`): only the store that made it knows what comes after it.",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Opens the stream of `ThreadEvent`s. No `contextIds`: every thread the caller is in. With a `cursor`: everything\nafter it, once, or a `reset` when the cursor is older than the feed keeps.",
+  "properties": {
+    "contextIds": {
+      "items": {
+        "$ref": "#/$defs/ThreadId"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "cursor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cursor"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "title": "SubscribeToThreadRequest",
+  "type": "object"
+}

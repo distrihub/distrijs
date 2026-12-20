@@ -1,0 +1,36 @@
+{
+  "$defs": {
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[THREAD_URI]`.",
+  "properties": {
+    "replyTo": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Client-set: the message this one answers."
+    },
+    "seq": {
+      "description": "Hub-set: per thread, from 1, below 2^53. Absent on what a client sends; a client's value is dropped.",
+      "format": "uint64",
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "title": "ThreadMeta",
+  "type": "object"
+}

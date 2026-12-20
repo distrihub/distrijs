@@ -1,0 +1,26 @@
+{
+  "about": "A project in the shared core is a label: its scope, which a thread's labels name, and its name.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "project.ls",
+      "params": {}
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "items": [
+          {
+            "scope": "canopy",
+            "name": "Canopy"
+          }
+        ],
+        "nextPageToken": ""
+      }
+    }
+  }
+}

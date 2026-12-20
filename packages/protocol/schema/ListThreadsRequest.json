@@ -1,0 +1,48 @@
+{
+  "$defs": {
+    "ThreadKind": {
+      "description": "What a thread is.",
+      "enum": [
+        "direct",
+        "group",
+        "channel",
+        "inbox",
+        "reply"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The threads the caller is in.",
+  "properties": {
+    "kind": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ThreadKind"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pageSize": {
+      "description": "How many rows at most. Absent or 0: 50. More than 100: 100.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pageToken": {
+      "description": "The `nextPageToken` of the page before. Absent or empty: the first page.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "ListThreadsRequest",
+  "type": "object"
+}

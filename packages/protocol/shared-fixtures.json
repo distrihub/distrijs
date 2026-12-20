@@ -1,5 +1,6 @@
 {
   "repository": "distrihub/canopy",
   "path": "crates/shared/fixtures",
+  "schemaPath": "crates/shared/schema",
   "commit": "f5d654326cfab6c2dc938dc61752a91c41fa5128"
 }

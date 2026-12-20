@@ -1,0 +1,38 @@
+{
+  "about": "In a set, null is refused by the field's name, so that it can mean \"clear\" later. A field left out stays as it is. (The params are wrong on purpose.)",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.set",
+      "params": {
+        "ids": [
+          "th_eng"
+        ],
+        "name": null
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32602,
+        "message": "Invalid params",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "INVALID_PARAMS",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "The param `name` does not parse: `null` is not a value here; leave the field out to keep it as it is.",
+              "try": "Call `methods` for this method's params.",
+              "field": "name"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -21,7 +21,7 @@
  * order of their `seq`.
  */
 import { isTerminalTaskState, type StreamResponse } from './a2a';
-import { asProtocolError, errorFromJsonRpc, localError, ProtocolError, type JsonRpcError } from './errors';
+import { asProtocolError, errorFromJsonRpc, localError, ProtocolError, type ReceivedError } from './errors';
 import type { ThreadEvent } from './events';
 import { parse, ShapeError, type Schema } from './schema';
 import type { SseFrame, StreamConnection, StreamSink, Timers } from './transport';
@@ -91,7 +91,7 @@ export function decodeStreamData<T>(data: string, method: string, schema?: Schem
     throw localError('malformed', `${method}: a stream frame is not JSON`, { method });
   }
   if (typeof value === 'object' && value !== null && 'jsonrpc' in value) {
-    const envelope = value as { result?: unknown; error?: JsonRpcError }; // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    const envelope = value as { result?: unknown; error?: ReceivedError }; // eslint-disable-line @typescript-eslint/consistent-type-assertions
     if (envelope.error) throw errorFromJsonRpc(envelope.error, method);
     value = envelope.result;
   }

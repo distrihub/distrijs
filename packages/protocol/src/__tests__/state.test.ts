@@ -27,7 +27,7 @@ describe('threads', () => {
     expect(store.getState().threads.th_eng.members?.map((m) => [m.name, m.role, m.level, m.leftSeq])).toEqual([
       ['Ana Lima', 'owner', 'all', undefined], ['Builder', 'member', 'mentions', undefined], ['Gil Costa', 'guest', 'none', 300], ['Ravi Shah', 'member', 'all', undefined],
     ]);
-    expect(hub.callsOf('ListMembers').map((c) => c.params)).toEqual([{ contextId: 'th_eng', pageSize: 50 }, { contextId: 'th_eng', pageSize: 50, pageToken: 'p_3' }]);
+    expect(hub.callsOf('ListMembers').map((c) => c.params)).toEqual([{ contextId: 'th_eng', pageSize: 50 }, { contextId: 'th_eng', pageSize: 50, pageToken: 'm_guest' }]);
     const messages = store.getState().messages.th_eng;
     expect(messages.map((m) => [m.seq, textOf(m.message), m.sender?.name, m.mine])).toEqual([[412, 'The batch is green.', 'Ana Lima', true], [413, 'Good. Ship it.', 'Ravi Shah', false]]);
     expect(messages[1].replyTo).toBe('msg-eng-412');
@@ -319,7 +319,7 @@ describe('edits, deletes, reactions', () => {
 
 describe('asks', () => {
   const listOpen = resultOf<ListTasksResponse>('ask.list-open');
-  const onlyOpen: ListTasksResponse = { ...listOpen, tasks: [listOpen.tasks[0]], totalSize: 1 };
+  const onlyOpen: ListTasksResponse = { ...listOpen, tasks: listOpen.tasks.filter((task) => task.id === 'task-ask-1'), totalSize: 1 };
 
   function withAsks(me = ana, tasks: ListTasksResponse = listOpen) {
     const made = storySession(me);
@@ -471,7 +471,8 @@ describe('a reader that lagged', () => {
 
     await until(() => lagged.length === 1 && store.getState().messages.th_eng.length === 4 && !store.getState().stream.lagged);
     expect(hub.callsOf('SubscribeToThread')).toHaveLength(2);
-    expect(hub.callsOf('SubscribeToThread')[1].params).toEqual({}); // from now: the gap is read, not replayed
+    // From the cursor it was given with `lagged`, which is after the newest event there was: the gap is read, and nothing falls between the two.
+    expect(hub.callsOf('SubscribeToThread')[1].params).toEqual({ cursor: notice.cursor });
     expect(hub.callsOf('ListMessages').map((c) => c.params)).toContainEqual({ contextId: 'th_eng', afterSeq: 411, pageSize: 50 });
     expect(hub.callsOf('ListTasks').length).toBeGreaterThan(tasksBefore); // the asks are read again too
     expect(store.getState().messages.th_eng.map((m) => [m.seq, textOf(m.message)])).toEqual([[412, 'The batch is green.'], [413, 'Good. Ship it.'], [500, 'Batch 14 is green.'], [501, 'Batch 15 is green.']]);

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What went wrong, for a program and for a person.",
+  "properties": {
+    "reason": {
+      "description": "One sentence saying what happened.",
+      "type": "string"
+    },
+    "try": {
+      "description": "What to do next. Empty when there is nothing to try.",
+      "type": "string"
+    },
+    "word": {
+      "description": "One stable word a program matches on, in lower case: `not_a_member`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "word",
+    "reason",
+    "try"
+  ],
+  "title": "Error",
+  "type": "object"
+}

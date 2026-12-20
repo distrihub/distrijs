@@ -15,24 +15,11 @@
  *
  * A test aid: it is part of `@distri/protocol/mock`, not of the core.
  */
-import {
-  agentCardSchema, agentExtensionSchema, artifactSchema, getTaskRequestSchema, listTasksRequestSchema, listTasksResponseSchema,
-  messageSchema, partSchema, sendMessageRequestSchema, sendMessageResponseSchema, streamResponseSchema, taskSchema,
-  taskArtifactUpdateEventSchema, taskStatusUpdateEventSchema,
-} from '../a2a';
-import type { ErrorShape, JsonRpcError } from '../errors';
+import { agentCardSchema, sendMessageRequestSchema } from '../a2a';
+import { jsonRpcErrorSchema, type JsonRpcError } from '../errors';
 import { changeSchema, threadEventSchema } from '../events';
-import {
-  a2uiParamsSchema, a2uiRendererCapabilitiesSchema, addressingSchema, askDataSchema, askExtSchema, askOutcomeSchema,
-  deliveryCardParamsSchema, deliveryCountsSchema, deliveryRequestSchema, deliveryTaskSchema, deliveryUpdateSchema,
-  elicitationReplySchema, elicitationSchema, elicitationTaskSchema, labelsSchema, mentionSchema, reactionSchema,
-  revisionsSchema, senderSchema, structuredInputSchema, targetSchema, threadMessageSchema,
-} from '../extensions';
-import { controlSchema, isControlMethod, methodSchema, METHOD_SCHEMAS } from '../methods';
-import {
-  askResolutionSchema, askRowSchema, deliverySchema, memberSchema, participantSchema, readStateSchema, threadMemberSchema,
-  threadSchema,
-} from '../model';
+import { WIRE_SCHEMAS } from '../generated/wire';
+import { controlSchema, isControlMethod, listMessagesParamsSchema, methodSchema } from '../methods';
 import { arr, either, int, json, obj, opt, record, str, ShapeError, type JsonValue, type ParseContext, type Schema } from '../schema';
 
 export interface FixtureHeaders {
@@ -89,72 +76,16 @@ export function eventsOfFixture<T>(fixture: Fixture): T[] {
   return fixture.response.events.map((event) => event.data.result as T); // eslint-disable-line @typescript-eslint/consistent-type-assertions
 }
 
-const empty = obj<Record<string, never>>('{}', {});
-const errorShapeSchema = obj<ErrorShape>('Error', { word: str, reason: str, try: str });
-const rpcErrorSchema = obj<JsonRpcError>('JsonRpcError', { code: int, message: str, data: opt(json) });
-
 /** The type of a `{ about, type, value }` fixture, by the name `crates/shared/schema/` gives it. */
 export const TYPE_SCHEMAS: { [type: string]: Schema<unknown> } = {
-  // A2A 1.0.1.
-  Message: messageSchema,
-  Part: partSchema,
-  Task: taskSchema,
-  Artifact: artifactSchema,
+  ...WIRE_SCHEMAS,
+  // Where this package holds a value to more than the schema says, or has a type the schema holds only a part of.
   AgentCard: agentCardSchema,
-  AgentExtension: agentExtensionSchema,
-  StreamResponse: streamResponseSchema,
-  TaskStatusUpdateEvent: taskStatusUpdateEventSchema,
-  TaskArtifactUpdateEvent: taskArtifactUpdateEventSchema,
-  SendMessageRequest: sendMessageRequestSchema,
-  SendMessageResponse: sendMessageResponseSchema,
-  GetTaskRequest: getTaskRequestSchema,
-  ListTasksRequest: listTasksRequestSchema,
-  ListTasksResponse: listTasksResponseSchema,
-  JsonRpcError: rpcErrorSchema,
-  // Ours.
-  Member: memberSchema,
-  Thread: threadSchema,
-  Participant: participantSchema,
-  ThreadMember: threadMemberSchema,
-  Delivery: deliverySchema,
-  DeliveryUpdate: deliveryUpdateSchema,
-  ReadState: readStateSchema,
-  Ask: askRowSchema,
-  AskResolution: askResolutionSchema,
-  Labels: labelsSchema,
-  ThreadEvent: threadEventSchema,
   Change: changeSchema,
-  Error: errorShapeSchema,
-  Empty: empty,
-  Reset: empty,
-  Lagged: empty,
-  // Each extension's data, as it sits under its URI.
-  Sender: senderSchema,
-  ThreadMeta: threadMessageSchema,
-  Addressing: addressingSchema,
-  Target: targetSchema,
-  Mention: mentionSchema,
-  DeliveryRequest: deliveryRequestSchema,
-  TaskDelivery: deliveryTaskSchema,
-  DeliveryCounts: deliveryCountsSchema,
-  DeliveryParams: deliveryCardParamsSchema,
-  Revisions: revisionsSchema,
-  Reaction: reactionSchema,
-  Elicitation: elicitationSchema,
-  ElicitationTaskMetadata: elicitationTaskSchema,
-  ElicitationMessageMetadata: elicitationReplySchema,
-  AskExt: askExtSchema,
-  AskData: askDataSchema,
-  AskOutcome: askOutcomeSchema,
-  StructuredInput: structuredInputSchema,
-  A2uiParams: a2uiParamsSchema,
-  A2uiRendererCapabilities: a2uiRendererCapabilitiesSchema,
+  ListMessagesRequest: listMessagesParamsSchema,
+  SendMessageRequest: sendMessageRequestSchema,
+  ThreadEvent: threadEventSchema,
 };
-// The request and the answer of every method, as `<Method>Request` and `<Method>Response`.
-for (const [method, schema] of Object.entries(METHOD_SCHEMAS)) {
-  if (!(`${method}Request` in TYPE_SCHEMAS)) TYPE_SCHEMAS[`${method}Request`] = schema.params;
-  if (!schema.stream && !(`${method}Response` in TYPE_SCHEMAS)) TYPE_SCHEMAS[`${method}Response`] = schema.result;
-}
 
 const idSchema = either(either(str, int), { name: 'null', read: (v, path) => { if (v !== null) throw new ShapeError(path, 'expected an id'); return null; } });
 const headersSchema = record('headers', str);
@@ -171,17 +102,17 @@ function rpcResponse(result: Schema<unknown>): Schema<unknown> {
     jsonrpc: str,
     id: idSchema,
     result: opt(result),
-    error: opt(rpcErrorSchema),
+    error: opt(jsonRpcErrorSchema),
   }, { exactlyOne: [['result', 'error']] });
 }
 
 /**
  * Read a fixture as its type. Throws a `ShapeError` naming the path when it
- * does not fit; reports the keys the type does not know. The value is not
- * changed: serialising it again gives the same JSON.
+ * does not fit; reports the keys the type does not know, also inside the
+ * extensions' data in every `metadata`. The value is not changed: serialising it again gives the same JSON.
  */
 export function readFixture(name: string, fixture: unknown): FixtureReport {
-  const ctx: ParseContext = { unknown: [] };
+  const ctx: ParseContext = { unknown: [], metadata: true };
   const file = obj<{ about: string; type?: string; value?: JsonValue; request?: JsonValue; response?: JsonValue }>('fixture', {
     about: str,
     type: opt(str),

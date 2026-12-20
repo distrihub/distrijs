@@ -1,0 +1,72 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "Outcome": {
+      "description": "How an ask ended.",
+      "enum": [
+        "accept",
+        "decline",
+        "cancel",
+        "timed_out"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "How an ask ended.",
+  "properties": {
+    "at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "by": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemberId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Who answered, as the hub stamped the reply's sender."
+    },
+    "choice": {
+      "description": "The choice picked, for an ask with choices.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "content": {
+      "description": "The form's values, for an ask with a form."
+    },
+    "messageId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The reply that resolved it; absent when the hub closed it (it timed out, its task ended)."
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    }
+  },
+  "required": [
+    "outcome",
+    "at"
+  ],
+  "title": "AskResolution",
+  "type": "object"
+}

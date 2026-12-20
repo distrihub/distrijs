@@ -88,7 +88,8 @@ describe('one call', () => {
       'ListThreads', 'GetThread', 'ListMembers', 'ListMessages', 'ListMessages', 'LeaveThread', 'SetTyping', 'ListDeliveries',
       'MarkRead', 'GetReadState', 'EditMessage', 'DeleteMessage', 'React', 'React', 'Pin', 'GetTask', 'ListTasks', 'CancelTask',
     ]);
-    expect(hub.calls[4].params).toMatchObject({ pageToken: 'p_1' });
+    // A token is the store's and opaque: it goes back as it came.
+    expect(hub.calls[4].params).toEqual(paramsOf('thread.list-replies'));
   });
 
   it('thread/v1 has no AddMember or RemoveMember: who is in a thread is control (thread.add, thread.drop)', async () => {
@@ -98,11 +99,11 @@ describe('one call', () => {
     expect('addMember' in c).toBe(false);
     expect('removeMember' in c).toBe(false);
     const added = await c.call('thread.add', paramsOf('control.thread-add'));
-    expect(added).toEqual({ added: ['m_ravi', 'm_guest'] });
+    expect(added.items.map((m) => [m.id, m.role, m.level])).toEqual([['m_ravi', 'member', 'all'], ['m_guest', 'guest', 'mentions']]);
     const dropped = await c.call('thread.drop', paramsOf('control.thread-drop'));
-    expect(dropped).toEqual({ dropped: ['m_guest'] });
+    expect(dropped).toEqual({ ids: ['m_guest'] });
     expect(hub.calls.map((call) => call.method)).toEqual(['thread.add', 'thread.drop']);
-    // Their params are the two control methods' the contract fixes: a role is the thread's word, never another.
+    // A role is the thread's word, never another.
     expect(accepts(controlSchema('thread.add').params, paramsOf('control.thread-add'))).toBe(true);
     expect(accepts(controlSchema('thread.add').params, { id: 'th_eng', members: [{ member: 'm_ravi', role: 'reader' }] })).toBe(false);
     expect(accepts(controlSchema('thread.drop').params, { id: 'th_eng', members: [{ member: 'm_ravi' }] })).toBe(false);
@@ -111,9 +112,9 @@ describe('one call', () => {
   it('a control method is resource.verb and carries no A2A header', async () => {
     const { hub, client: c } = client();
     const listed = await c.call('member.ls', paramsOf('control.member-ls'));
-    expect(listed.members).toHaveLength(2);
-    const changed = await c.call<{ changed: string[] }>('thread.set', paramsOf('control.thread-set'));
-    expect(changed.changed).toEqual(['th_eng']);
+    expect(listed.items).toHaveLength(2);
+    const changed = await c.call('thread.set', paramsOf('control.thread-set'));
+    expect(changed.items.map((t) => [t.id, t.name])).toEqual([['th_eng', 'engineering (3.0)']]);
     for (const call of hub.calls) {
       expect('A2A-Extensions' in call.headers).toBe(false);
       expect('A2A-Version' in call.headers).toBe(false);
@@ -215,12 +216,12 @@ describe('a batch is for control methods only', () => {
     const [members, removed, set] = await counting.batch([
       counting.prepare('member.ls', paramsOf('control.member-ls')),
       counting.prepare('thread.rm', paramsOf('control.thread-rm-refused')),
-      counting.prepare<{ changed: string[] }>('thread.set', paramsOf('control.thread-set')),
+      counting.prepare('thread.set', paramsOf('control.thread-set')),
     ] as const);
     expect(posts).toBe(1);
-    expect(members.ok && members.result.members).toHaveLength(2);
+    expect(members.ok && members.result.items).toHaveLength(2);
     expect(!removed.ok && removed.error.word).toBe('forbidden');
-    expect(set.ok && set.result.changed).toEqual(['th_eng']);
+    expect(set.ok && set.result.items.map((t) => t.id)).toEqual(['th_eng']);
     expect(hub.calls.map((call) => call.method)).toEqual(['member.ls', 'thread.rm', 'thread.set']);
     expect(hub.calls.every((call) => !('A2A-Version' in call.headers))).toBe(true);
   });

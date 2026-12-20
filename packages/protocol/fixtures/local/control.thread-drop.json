@@ -1,5 +1,5 @@
 {
-  "about": "thread.drop takes members out of a thread. thread/v1 has no RemoveMember.",
+  "about": "thread.drop takes members out of a thread, and answers the ids that were there and are gone. thread/v1 has no RemoveMember.",
   "request": {
     "body": {
       "jsonrpc": "2.0",
@@ -18,7 +18,7 @@
       "jsonrpc": "2.0",
       "id": 1,
       "result": {
-        "dropped": [
+        "ids": [
           "m_guest"
         ]
       }

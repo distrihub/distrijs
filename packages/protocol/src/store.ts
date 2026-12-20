@@ -8,9 +8,13 @@
  * app is about to send (a pending message). Applying the same input twice
  * changes nothing, and inputs that arrive out of order settle to the same
  * state: a message is placed by its `seq`, the higher `rev` wins (every edit,
- * delete, reaction and pin adds one), a delete is final, a delivery only moves
- * forward, a resolved ask stays resolved. Who may answer an ask is the hub's
- * word (`mine`), never worked out here.
+ * delete, reaction and pin adds one), a delete is final, of two things said of
+ * a delivery the later one stands (the hub may take back what never arrived, and
+ * queue it again), a resolved ask stays resolved. Who may answer an ask is the
+ * hub's word (`mine`), never worked out here.
+ *
+ * A deleted message's words are gone from every copy held: its tombstone keeps
+ * who, where and when, and an ask it raised says nothing of what it asked.
  *
  * An event it cannot apply (a change of a type this version does not know, or
  * one that does not carry what its type carries) is skipped, never thrown on:
@@ -21,17 +25,17 @@
  * replaced, never changed in place, and a part that did not change keeps its
  * identity.
  */
-import type { Message, StreamResponse, Task, TaskStatusUpdateEvent } from './a2a';
+import type { Message, Metadata, StreamResponse, Task, TaskStatusUpdateEvent } from './a2a';
 import type { ErrorShape } from './errors';
 import { knownChange, type MessageRevisedChange, type ThreadEvent } from './events';
 import {
-  addressing, ask as askExt, askDataSchema, deliveryTask, deliveryUpdate, elicitationReply, elicitationTask, formOf,
-  messageKindOf, outcomeOf, revisions, sender, threadMessage,
+  addressing, ADDRESSING_URI, ask as askExt, askDataSchema, deliveryTask, deliveryUpdate, elicitationReply, elicitationTask, formOf,
+  messageKindOf, outcomeOf, revisions, sender, SENDER_URI, threadMessage, THREAD_URI,
   type AskOutcome, type DeliveryCounts, type DeliveryState, type DeliveryUpdate, type Elicitation,
   type ElicitationState, type MessageKind, type Reaction, type RevisionsData, type SenderData, type Target,
 } from './extensions';
 import type { ReadState, Thread, ThreadMember } from './model';
-import { accepts, type JsonValue } from './schema';
+import { accepts, type JsonObject, type JsonValue } from './schema';
 import type { StreamStatus } from './stream';
 
 /** Who is looking. `mine` on a message and `answeredByMe` on an ask are relative to this member. */
@@ -111,7 +115,7 @@ export interface DeliveryTrail {
   state: DeliveryState;
   /** Why, when a receiver was rejected. */
   reason?: string;
-  /** Each state the trail has stood at, in the order it got there. */
+  /** Each state the trail has stood at, in the order it got there. `queued` comes again when the hub took back a hand-over that never arrived. */
   steps: DeliveryState[];
   receivers: ReceiverDelivery[];
   /** The hub's own count over all receivers, when it sent one. */
@@ -129,6 +133,7 @@ export interface AskView {
   /** The message that asked, once the store has seen it: a reply names it as `replyTo`. */
   messageId?: string;
   state: ElicitationState;
+  /** Not resolved, as far as the hub has said. One past its `expiresAt` takes no answer although it still says so: `askTakesAnswer`. */
   open: boolean;
   /** An open ask that holds its task's work until it is answered. */
   blocking: boolean;
@@ -206,9 +211,67 @@ function summarise(trail: DeliveryTrail): Pick<DeliveryTrail, 'state' | 'reason'
   return { state: trail.state, reason: trail.reason };
 }
 
-/** A deleted message: its id, its place and its sender, and nothing of what it said or of how it was revised. */
+/** What stays in a tombstone's metadata: who wrote it, where it stands and whom it was for. */
+const STAYS: readonly string[] = [SENDER_URI, THREAD_URI, ADDRESSING_URI];
+
+/**
+ * A deleted message: its id, its place, its sender and whom it was for. Nothing
+ * of what it said (its parts, the ask it raised, another system's keys) or of
+ * how it was revised.
+ */
 function tombstoneOf(message: Message): Message {
-  return { ...revisions.remove(message), parts: [] };
+  const { metadata, extensions, ...rest } = message;
+  delete rest.referenceTaskIds;
+  const tombstone: Message = { ...rest, parts: [] };
+  const kept: Metadata = Object.fromEntries(Object.entries(metadata ?? {}).filter(([key]) => STAYS.includes(key)));
+  if (Object.keys(kept).length > 0) tombstone.metadata = kept;
+  const listed = (extensions ?? []).filter((uri) => STAYS.includes(uri));
+  if (listed.length > 0) tombstone.extensions = listed;
+  return tombstone;
+}
+
+/** An outcome without what was chosen or filled in: that there was an answer, and how it ended, stays. */
+function withoutAnswer<T extends JsonObject | AskOutcome>(outcome: T): T {
+  const rest = { ...outcome };
+  delete rest.choice;
+  delete rest.content;
+  return rest;
+}
+
+/** The ask with its answer's words gone. */
+function forgetAnswer(view: AskView): AskView {
+  if (view.outcome === undefined || (view.outcome.choice === undefined && view.outcome.content === undefined)) return view;
+  const data = view.elicitation.resolution?.data;
+  const elicitation = typeof data === 'object' && data !== null && !Array.isArray(data)
+    ? { ...view.elicitation, resolution: { ...view.elicitation.resolution, data: withoutAnswer(data) } }
+    : view.elicitation;
+  return { ...view, outcome: withoutAnswer(view.outcome), elicitation };
+}
+
+/** The ask with the words of the message that raised it gone, and what was chosen of them. */
+function forgetAsk(view: AskView): AskView {
+  const next = forgetAnswer(view);
+  if (next.prompt === '' && next.choices === undefined && next.form === undefined) return next;
+  const bare: AskView = { ...next, prompt: '', elicitation: { ...next.elicitation, data: { prompt: '' } } };
+  delete bare.choices;
+  delete bare.form;
+  return bare;
+}
+
+/** A time of the contract (RFC 3339 in UTC, with any number of digits after the second) as text that sorts. */
+function sortable(at: string): string {
+  const [, second, fraction = ''] = /^(.{19})(?:\.(\d+))?/.exec(at) ?? [];
+  return second === undefined ? at : `${second}.${fraction.padEnd(9, '0')}`;
+}
+
+/**
+ * Whether what is said now of a delivery takes the place of what was said
+ * before: the later of the two does, whatever the order they arrive in. At one
+ * moment, the one further on.
+ */
+function supersedes(next: Pick<DeliveryUpdate, 'state' | 'at'>, held: ReceiverDelivery): boolean {
+  const [a, b] = [sortable(next.at), sortable(held.at)];
+  return a > b || (a === b && RANK[next.state] > RANK[held.state]);
 }
 
 /** What the store did with an event: applied it, or could not and the thread must be read again. */
@@ -235,6 +298,8 @@ export class ProtocolStore {
   private readonly mineSaid = new Set<string>();
   /** Ids of messages I sent, to know my own reply when it resolves an ask. */
   private readonly sentByMe = new Set<string>();
+  /** Messages that were deleted: the asks they raised or answered keep none of their words. */
+  private readonly deleted = new Set<string>();
   /** Changes that arrived before their message. */
   private readonly earlyChanges = new Map<string, MessageRevisedChange[]>();
   /** Delivery states that arrived before the task was tied to its message. */
@@ -341,6 +406,10 @@ export class ProtocolStore {
       if (view.seq === undefined && seqOfEvent !== undefined) view = { ...view, seq: seqOfEvent };
       for (const change of this.earlyChanges.get(message.messageId) ?? []) view = this.settle(view, change);
       this.earlyChanges.delete(message.messageId);
+      if (view.deleted && !this.deleted.has(view.id)) {
+        this.deleted.add(view.id);
+        asks = true;
+      }
       if (old) list[at] = view;
       else list.push(view);
       this.threadOfMessage.set(view.id, contextId);
@@ -441,6 +510,10 @@ export class ProtocolStore {
   private applyChange(contextId: string, change: MessageRevisedChange): void {
     const list = this.state.messages[contextId] ?? NO_MESSAGES;
     const at = list.findIndex((v) => v.id === change.messageId);
+    if ((change.type === 'message_deleted' || change.revisions.deleted === true) && !this.deleted.has(change.messageId)) {
+      this.deleted.add(change.messageId);
+      this.set(this.askPatch(this.state.asks));
+    }
     if (at === -1) {
       // Its message has not arrived (or is not loaded): keep it for when it does.
       this.earlyChanges.set(change.messageId, [...(this.earlyChanges.get(change.messageId) ?? []), change]);
@@ -572,8 +645,8 @@ export class ProtocolStore {
     const state = data.state;
     const at = old.receivers.findIndex((r) => r.receiver === data.receiver);
     const before = at === -1 ? undefined : old.receivers[at];
-    // A delivery only moves forward: an older state that arrives late changes nothing.
-    if (before && RANK[state] <= RANK[before.state]) return;
+    // An older word that arrives late changes nothing. A later one does, also back to `queued`: what nobody confirmed is handed again.
+    if (before && !supersedes(data, before)) return;
     const entry: ReceiverDelivery = { receiver: data.receiver, state, at: data.at };
     if (data.reason !== undefined) entry.reason = data.reason;
     const receivers = [...old.receivers];
@@ -674,9 +747,10 @@ export class ProtocolStore {
       const question = accepts(askDataSchema, elicitation.data) ? elicitation.data : undefined;
       const prompt = question?.prompt ?? old?.prompt;
       if (prompt !== undefined) view.prompt = prompt;
-      const choices = question?.choices ?? old?.choices;
+      // What the hub asks now is the whole question: what it no longer says (its message was deleted) is not kept from before.
+      const choices = question ? question.choices : old?.choices;
       if (choices !== undefined) view.choices = choices;
-      const form = question?.form ?? (where.parts ? formOf(where.parts)?.schema : undefined) ?? old?.form;
+      const form = question?.form ?? (where.parts ? formOf(where.parts)?.schema : undefined) ?? (question ? undefined : old?.form);
       if (form !== undefined) view.form = form;
       const expiresAt = ours?.expiresAt ?? old?.expiresAt;
       if (expiresAt !== undefined) view.expiresAt = expiresAt;
@@ -690,10 +764,19 @@ export class ProtocolStore {
     this.set(this.askPatch(asks));
   }
 
+  /** An ask without the words of a message that was deleted: the one that asked, or a free answer (a choice made stays: a decision is not taken back by deleting). */
+  private withoutDeleted(view: AskView): AskView {
+    const asked = view.messageId ?? this.askMessageOfTask.get(view.taskId);
+    if (asked !== undefined && this.deleted.has(asked)) return forgetAsk(view);
+    if (view.choices === undefined && view.resolvedBy !== undefined && this.deleted.has(view.resolvedBy)) return forgetAnswer(view);
+    return view;
+  }
+
   /** What the store knows beside each ask: the message that asked, and whether its answer was mine. */
   private askPatch(asks: ProtocolState['asks']): Pick<ProtocolState, 'asks' | 'openAsks'> {
     const next: ProtocolState['asks'] = {};
-    for (const [key, view] of Object.entries(asks)) {
+    for (const [key, held] of Object.entries(asks)) {
+      const view = this.withoutDeleted(held);
       const answeredByMe = (view.outcome?.by !== undefined && view.outcome.by === this.me.id)
         || (view.resolvedBy !== undefined && this.sentByMe.has(view.resolvedBy));
       const messageId = view.messageId ?? this.askMessageOfTask.get(view.taskId);
@@ -780,7 +863,7 @@ export class ProtocolStore {
           break;
         }
         case 'read':
-          // How far is the hub's to say (`GetReadState`); the session asks when it was me.
+          // It takes no seq and makes nothing unread. How far is the hub's to say (`GetReadState`); the session asks when it was me.
           break;
       }
       return 'applied';
@@ -820,6 +903,20 @@ export const selectMessages = (contextId: string) => (state: ProtocolState): Mes
 export const selectDeliveryTrail = (messageId: string) => (state: ProtocolState): DeliveryTrail | undefined => state.deliveries[messageId];
 export const selectOpenAsks = (state: ProtocolState): AskView[] => state.openAsks;
 export const selectStream = (state: ProtocolState): StreamState => state.stream;
+
+/**
+ * Whether an ask still takes an answer: it is open, and the time it is open
+ * until has not come. The hub refuses a later answer (`ask_closed`) whether or
+ * not it has marked the ask closed yet, so a screen need not wait for that.
+ */
+export function askTakesAnswer(view: Pick<AskView, 'open' | 'expiresAt'>, nowMs: number): boolean {
+  return view.open && (view.expiresAt === undefined || nowMs < Date.parse(view.expiresAt));
+}
+
+/** The asks I may answer that still take an answer now. */
+export function openAsksNow(state: Pick<ProtocolState, 'openAsks'>, nowMs: number): AskView[] {
+  return state.openAsks.filter((view) => askTakesAnswer(view, nowMs));
+}
 
 /** Who is typing in a thread now: those the hub named within the last `ttlMs`. */
 export function typingNow(view: ThreadView | undefined, nowMs: number, ttlMs = 6000): string[] {

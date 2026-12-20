@@ -1,0 +1,59 @@
+{
+  "$defs": {
+    "DeliveryCounts": {
+      "additionalProperties": false,
+      "description": "How many receivers stand where. An interrupted delivery counts as delivered until it is read.",
+      "properties": {
+        "delivered": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queued": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rejected": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "queued",
+        "delivered",
+        "read",
+        "rejected"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Task.metadata[DELIVERY_URI]`: hub-set.",
+  "properties": {
+    "counts": {
+      "$ref": "#/$defs/DeliveryCounts"
+    },
+    "position": {
+      "description": "For a message to one busy agent: its place in that agent's queue, from 1.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "counts"
+  ],
+  "title": "TaskDelivery",
+  "type": "object"
+}

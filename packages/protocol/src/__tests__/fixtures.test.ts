@@ -29,7 +29,7 @@ function listed<T extends { extensions?: string[] }>(holder: T): T {
   return holder.extensions ? { ...holder, extensions: [...holder.extensions].sort() } : holder;
 }
 
-describe('the fixture format (revision 2, R1)', () => {
+describe('the fixture format', () => {
   it('a value names its type; an exchange holds headers and a body each way; a stream holds events with their SSE ids', () => {
     expect(readFixture('part.x', { about: 'x', type: 'Part', value: { text: 'a' } })).toEqual({ kind: 'Part', unknown: [] });
     expect(() => readFixture('part.x', { about: 'x', value: { text: 'a' } })).toThrow(/a value fixture names its type/);
@@ -249,9 +249,9 @@ describe('what does not fit is refused, naming the path', () => {
     expect(sender.peek({ metadata: { [SENDER_URI]: { id: 'm', kind: 'robot' } } })).toBeUndefined();
     expect(() => readFixture('thread-event.two', { about: 'two', type: 'ThreadEvent', value: { cursor: 'c', contextId: 't', at: 'now', reset: {}, lagged: {} } })).toThrow(/exactly one of a2a, change, reset, lagged/);
     // The second vocabulary is gone: the Names table's old words are not read.
-    expect(() => readFixture('thread.old', { about: 'x', type: 'Thread', value: { id: 't', kind: 'reply', title: 'Re', parent_message: 'm' } })).toThrow(/value\.name/);
-    expect(() => readFixture('participant.old', { about: 'x', type: 'Participant', value: { thread: 't', member: 'm', role: 'reader', level: 'nothing', last_read_seq: 4 } })).toThrow(/value\.role/);
-    expect(() => readFixture('delivery.old', { about: 'x', type: 'Delivery', value: { message: 'm', member: 'm', state: 'handed', attempts: 1, times: {} } })).toThrow(/value\.state/);
+    expect(() => readFixture('thread.old', { about: 'x', type: 'Thread', value: { id: 't', kind: 'reply', title: 'Re', parent_message: 'm' } })).toThrow(/value\.closed: Thread has no "closed"/);
+    expect(() => readFixture('participant.old', { about: 'x', type: 'Participant', value: { thread: 't', member: 'm', role: 'reader', level: 'nothing', last_read_seq: 4 } })).toThrow(/value\.joinedSeq/);
+    expect(() => readFixture('delivery.old', { about: 'x', type: 'Delivery', value: { message: 'm', member: 'm', state: 'handed', attempts: 1, times: {} } })).toThrow(/value\.mode/);
     expect(() => readFixture('error.old', { about: 'x', type: 'Error', value: { word: 'invalid', reason: 'x' } })).toThrow(/value\.try/);
   });
 });

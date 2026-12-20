@@ -9,7 +9,7 @@ import { ana, storyClient, storyHub, storySession } from './story';
 import type { ListMembersResult, ListMessagesResult } from './types';
 
 /**
- * The `change` event, exactly as CONTRACT.md revision 2 (R6) has it:
+ * The `change` event, exactly as CONTRACT.md has it (revision 2, R6):
  * `change{ type, messageId?, memberId?, message?, revisions?, member?, thread? }`.
  * For each type the contract names there is a fixture in the one set, and it
  * goes through the stream with validation on and into the store: it must not
@@ -148,7 +148,7 @@ describe('the change event, one shared fixture per type', () => {
     expect(store.getState().threads.th_eng.thread).toEqual({ id: 'th_eng', kind: 'channel', name: 'engineering (archived)', lastSeq: 420, closed: true, labels: { scope: 'canopy', tags: ['core-3.0', 'protocol'] } });
   });
 
-  it('typing carries memberId and no seq; read carries memberId and no revisions', () => {
+  it('typing and read carry memberId and take no seq: reading a thread makes nothing unread in it (revision 3, 1)', () => {
     const store = seeded();
     const typing = valueOf<ThreadEvent>('thread-event.change-typing');
     expect(typing.seq).toBeUndefined();
@@ -156,9 +156,10 @@ describe('the change event, one shared fixture per type', () => {
     expect(store.getState().threads.th_eng.typing).toEqual([{ memberId: 'm_ravi', at: typing.at }]);
     const read = valueOf<ThreadEvent>('thread-event.change-read');
     expect(read.change).toEqual({ type: 'read', memberId: 'm_ravi' });
+    expect(read.seq).toBeUndefined();
     const before = store.getState().threads.th_eng;
     store.applyEvent(read);
-    expect(store.getState().threads.th_eng).toMatchObject({ unread: before.unread, lastReadSeq: before.lastReadSeq, thread: { lastSeq: 421 } });
+    expect(store.getState().threads.th_eng).toEqual(before);
   });
 
   it('when I read on from elsewhere, the session asks the hub how far', async () => {

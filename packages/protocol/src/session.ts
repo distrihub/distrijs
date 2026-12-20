@@ -10,7 +10,7 @@
  */
 import type { Message, Part, SendMessageRequest, Task } from './a2a';
 import type { ProtocolClient } from './client';
-import { asProtocolError, localError, type ProtocolError } from './errors';
+import { asProtocolError, localError, REASONS, wordOf, type ProtocolError } from './errors';
 import type { ThreadEvent } from './events';
 import {
   addressing, askRequest, deliveryRequest, elicitationReply, labels, structuredInputPart, threadMessage,
@@ -160,9 +160,9 @@ export class ProtocolSession {
       },
       onLagged: (event) => {
         this.options.onLagged?.(event);
-        // The stream is over. Open a new one from now, then read again what the gap hid.
+        // The stream is over. Its last cursor goes on after the newest event there was, so a new one from there misses nothing; what was dropped before it is read again.
         if (!this.stopped) {
-          this.subscribe();
+          this.subscribe(event.cursor);
           void this.resync();
         }
       },
@@ -376,7 +376,8 @@ export class ProtocolSession {
    * Answer an ask: a message in the ask's task (`taskId`) that replies to the
    * message that asked (`replyTo`) and names the ask (`elicitationIds`). It
    * makes no new task: the hub answers with the ask's task. `data` fills its
-   * form.
+   * form. When the hub says the ask is closed, the thread's asks are read again,
+   * so that it closes here too.
    */
   async answer(askKey: string, reply: { text: string; data?: JsonValue; formId?: string }, options: SendOptions = {}): Promise<MessageView | undefined> {
     const view = this.store.getState().asks[askKey];
@@ -385,12 +386,18 @@ export class ProtocolSession {
     const parts: Part[] = [{ text: reply.text }];
     if (reply.data !== undefined) parts.push(structuredInputPart(reply.data, reply.formId));
     const replyTo = view.messageId ?? options.replyTo;
-    return this.send(view.contextId, parts, {
-      ...options,
-      taskId: view.taskId,
-      ...(replyTo !== undefined ? { replyTo } : {}),
-      elicitationIds: [view.elicitationId],
-    });
+    const { contextId } = view;
+    try {
+      return await this.send(contextId, parts, {
+        ...options,
+        taskId: view.taskId,
+        ...(replyTo !== undefined ? { replyTo } : {}),
+        elicitationIds: [view.elicitationId],
+      });
+    } catch (error) {
+      if (asProtocolError(error).word === wordOf(REASONS.ASK_CLOSED) && !this.stopped) void this.loadAsks(contextId);
+      throw error;
+    }
   }
 
   /** Mark a thread read up to a `seq`; default, its newest message. */

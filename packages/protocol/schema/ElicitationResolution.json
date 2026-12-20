@@ -1,0 +1,29 @@
+{
+  "$defs": {
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "How an elicitation was closed.",
+  "properties": {
+    "data": {
+      "description": "For an ask of ours: an `AskOutcome`."
+    },
+    "messageId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The reply that closed it. Absent when the hub closed it."
+    }
+  },
+  "title": "ElicitationResolution",
+  "type": "object"
+}

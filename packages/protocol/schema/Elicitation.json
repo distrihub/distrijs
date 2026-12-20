@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "ElicitationId": {
+      "description": "An ask: the elicitation's id, unique within its task.",
+      "type": "string"
+    },
+    "ElicitationResolution": {
+      "additionalProperties": false,
+      "description": "How an elicitation was closed.",
+      "properties": {
+        "data": {
+          "description": "For an ask of ours: an `AskOutcome`."
+        },
+        "messageId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reply that closed it. Absent when the hub closed it."
+        }
+      },
+      "type": "object"
+    },
+    "ElicitationState": {
+      "description": "The draft's states, spelled as its ProtoJSON spells them.",
+      "oneOf": [
+        {
+          "const": "ELICITATION_STATE_WAITING",
+          "description": "Open; does not hold up the task.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_BLOCKED",
+          "description": "Open; the work that depends on it waits.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_RESOLVED",
+          "description": "Closed, by a reply or by the hub.",
+          "type": "string"
+        }
+      ]
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One elicitation on a task.",
+  "properties": {
+    "data": {
+      "description": "What is asked. For an ask of ours: an `AskData`."
+    },
+    "elicitationId": {
+      "$ref": "#/$defs/ElicitationId"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "description": "Holds `ask/v1` under its URI.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "resolution": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElicitationResolution"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "$ref": "#/$defs/ElicitationState"
+    }
+  },
+  "required": [
+    "elicitationId",
+    "state"
+  ],
+  "title": "Elicitation",
+  "type": "object"
+}
