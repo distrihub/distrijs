@@ -1,7 +1,8 @@
-import { createContext, ReactNode, useContext, useMemo } from 'react';
+import { createContext, ReactNode, useContext, useRef } from 'react';
 import { Platform } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import type { ConversationColors } from './conversation/colors';
+import { same } from './conversation/same';
 
 export type FontWeight = '400' | '500' | '600' | '700';
 
@@ -118,8 +119,10 @@ const ThemeContext = createContext<DistriNativeTheme>(defaultNativeTheme);
 
 /** Supplies a theme to native renderers. `DistriNativeProvider` wraps this for you. */
 export function DistriThemeProvider({ theme, children }: { theme?: DistriNativeThemeInput; children: ReactNode }) {
-  const value = useMemo(() => createNativeTheme(theme), [theme]);
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  // A theme written in place is a new object each time: while it says the same, what reads it is not drawn again.
+  const kept = useRef<{ input?: DistriNativeThemeInput; value: DistriNativeTheme } | null>(null);
+  if (!kept.current || !same(kept.current.input, theme)) kept.current = { input: theme, value: createNativeTheme(theme) };
+  return <ThemeContext.Provider value={kept.current.value}>{children}</ThemeContext.Provider>;
 }
 
 export function useDistriTheme(): DistriNativeTheme {

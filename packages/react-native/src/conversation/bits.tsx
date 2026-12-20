@@ -1,8 +1,9 @@
 // The small pieces the rest is made of: a time, a button, a chip, a dot, a face, a line between two parts.
 import type { ReactNode, Ref } from 'react';
-import { Pressable, Text, View, type View as ViewType } from 'react-native';
+import { View, type View as ViewType } from 'react-native';
 import { useHost, useLook, Words, type Who } from './host';
 import { Icon, type IconName } from './icons';
+import { Pressable, slop, Text } from './text';
 import { clock, exact, type At } from './time';
 
 export type Hover = { pressed: boolean; hovered?: boolean };
@@ -45,7 +46,7 @@ export function Button({
       accessibilityLabel={label}
       aria-disabled={disabled}
       testID={testID}
-      hitSlop={touch ? 6 : 0}
+      hitSlop={slop(touch, 24, undefined, 3)}
       style={({ pressed, hovered }: Hover) => [
         {
           flexDirection: 'row',
@@ -103,7 +104,7 @@ export function IconButton({
         accessibilityLabel={label}
         {...hint?.(label)}
         testID={testID}
-        hitSlop={touch ? 6 : 0}
+        hitSlop={slop(touch, height ?? size, width ?? size)}
         style={({ pressed, hovered }: Hover) => [
           {
             width: width ?? size,
@@ -139,6 +140,7 @@ export function Chip({
   testID?: string;
 }) {
   const { c } = useLook();
+  const { touch } = useHost();
   const color = tone === 'amber' ? c.amber : tone === 'green' ? c.green : tone === 'blue' ? c.accentInk : tone === 'red' ? c.red : c.muted;
   const h = small ? 19 : 22;
   return (
@@ -148,6 +150,7 @@ export function Chip({
       accessibilityRole={onPress ? 'button' : 'text'}
       accessibilityLabel={words}
       testID={testID}
+      hitSlop={onPress ? slop(touch, h, undefined, 4) : undefined}
       style={({ pressed }: Hover) => [
         {
           flexDirection: 'row',

@@ -56,10 +56,15 @@ function Channel({ id, me }) {
 - **Rows.** `conversationRows` makes them from the store; an app may put its own between them: an agent's tool calls (`calls`, from `describeCall`), an agent it started (`agent`), a line of what it did (`activity`), a `note`, or anything it draws itself (`own`). `look="transcript"` draws the same rows as an agent's transcript.
 - **Asks.** An ask stands at the message that asked. The store cannot always tell which one did; such an ask is a card after the last message, never left out. One past its time, or whose message was deleted, takes no answer. `onAnswer` gets what was pressed or typed; a form's `content` has the values as its JSON Schema has them.
 - **`behind`** says that what is shown may be out of date while the session reads it again. Pass it: the store keeps `lagged` or `stale` until every read went well.
+- **What is half written stays.** A question's answer being typed is kept by the ask's key in `ConversationProvider`, above the rows: it outlives the rows moving around it, the question moving to its message, and the conversation being left and opened again. Rows are drawn one by one with their own keys, and each is drawn again only when what it shows changes (rows are compared by value, callbacks may be new each time).
+- **Nothing is left out without a word.** A message of files alone shows its files; a question in a thread is a card that leads there; one of no known conversation, declined, withdrawn or left too long says so; one with no `onAnswer` says it is answered elsewhere; `unsent` marks where a reply of the user's was not sent.
+- **The scroll.** `ConversationScroll` keeps the row one reads in place while older ones load, opens at `mark` a little below the top, and calls `onNewest` once the newest is in sight (not on the way to a marked row): mark the conversation read there.
+- **Threads.** `ThreadPane` always draws the replies. Its root may be a message, a row the app draws (`own`, a run's update), or none while `found` says it is looked for, further back (with "Read on") or failed (with "Try again"); `canWrite` says whether one can write. On Android it takes Back while `inFront`.
+- **On a phone.** Words one may want to copy are selectable, except words kept to some lines on Android, where a selectable text draws no "…". Every press reaches 40 high with its slop (`slop`, `TOUCH`).
 - **Theme.** The one theme of this package: `theme.conversation` takes a wider palette (CSS variables work on the web), `theme.fonts.weight` a font per weight. What is left out is worked out from `theme.colors`.
 - **What the app around it gives**, all optional, is in `ConversationProvider`: names and faces, where a link goes, the clipboard, hover hints, every word (`words`), and the test ids.
 
-`samples/conversation` shows all of it with recorded conversations.
+`samples/conversation` shows all of it with recorded conversations. Its `screens` script checks the pieces against reference pictures of every screen (`screens/*.png`), at a desk's width and a phone's: a change to how anything is drawn fails it until the pictures are taken again with `--update`.
 
 ## Theming
 

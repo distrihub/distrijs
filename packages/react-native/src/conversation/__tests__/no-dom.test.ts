@@ -43,7 +43,7 @@ describe('with no DOM', () => {
     wrapper(module, module.exports, (name) => { throw new Error(`nothing is there to require, it asked for ${name}`); });
     const seen = await (module.exports.run as () => Promise<Record<string, unknown>>)();
     expect(errors).toEqual([]);
-    expect(seen).toMatchObject({ turns: 2, calls: 2, transcript: true, thread: 'Thread', answered: '{"kind":"fields","values":{"region":"eu"},"content":{"region":"eu"}}', menu: ['Reply in a thread', 'Copy link'], opened: ['https://example.com'], working: true, back: 1 });
+    expect(seen).toMatchObject({ turns: 2, calls: 2, transcript: true, thread: 'Thread', answered: '{"kind":"fields","values":{"region":"eu"},"content":{"region":"eu"}}', menu: ['Reply in a thread', 'Copy link'], opened: ['https://example.com'], working: true, back: 1, caught: null, selectable: { said: [true], name: [true], cut: [], pressed: [] }, short: [] });
   });
 
   it('takes from react-native only what React Native and react-native-web both have', () => {

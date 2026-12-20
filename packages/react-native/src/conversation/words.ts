@@ -25,10 +25,16 @@ export const defaultWords = {
   names: (names: readonly string[]) =>
     names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '),
   threadOf: (replies: string, names: string) => `${replies} from ${names}: the thread`,
-  underEarlier: 'a reply to an earlier message',
+  underEarlier: 'a reply in a thread',
+  unsent: 'Your reply was not sent',
+  file: 'a file',
+  data: 'data',
   deleted: 'Taken back by who wrote it.',
   edited: 'edited',
   answeredBy: (who: string) => `Answered by ${who}`,
+  declinedBy: (who: string, why: string) => `Declined${who ? ` by ${who}` : ''}${why ? `: ${why}` : ''}`,
+  withdrawn: (who: string) => `Withdrawn${who ? ` by ${who}` : ''}`,
+  timedOut: 'Nobody answered it in time.',
   startedWith: 'started it with',
 
   // how far a message of mine has got
@@ -56,6 +62,7 @@ export const defaultWords = {
   // what an agent did
   calls: (n: number) => plural(n, 'tool call'),
   running: 'running',
+  idle: 'idle',
   runningInBackground: 'running in the background',
   done: 'done',
   failed: 'failed',
@@ -79,12 +86,22 @@ export const defaultWords = {
   putAside: 'Put aside',
   bringBack: 'Bring back',
   expired: 'The time to answer this is over.',
+  lost: (why: string) => `It was not put aside, and waits for nobody now${why ? `: ${why}` : ''}`,
+  gotIt: 'Got it',
+  notAnsweredHere: 'It waits for an answer, which is not given here.',
+  askedInThread: 'asked in a thread',
+  unplaced: 'It does not say which conversation it is of.',
 
   // a thread
   thread: 'Thread',
   noReplies: 'No replies yet',
   readingThread: 'Reading the thread…',
   threadGone: 'The message this thread is under is not here any more.',
+  threadUnshown: 'It is under something that is not shown here.',
+  threadFurther: 'The message this thread is under is further back than what was read.',
+  threadFailed: (why: string) => `The message this thread is under could not be read: ${why}`,
+  readOn: 'Read on',
+  tryAgain: 'Try again',
 
   back: 'Back',
   close: 'Close',

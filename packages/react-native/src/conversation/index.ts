@@ -16,21 +16,23 @@ export type { ConversationProps } from './Conversation';
 export { ConversationScroll } from './Scroll';
 export type { ConversationScrollProps } from './Scroll';
 export { ThreadPane } from './ThreadPane';
-export type { ThreadPaneProps } from './ThreadPane';
+export type { ThreadFound, ThreadPaneProps } from './ThreadPane';
+export { usePlace } from './Scroll';
 export { WorkingBar, RunningFor } from './WorkingBar';
 export type { WorkingBarProps } from './WorkingBar';
 export { Question } from './Question';
 export type { QuestionProps } from './Question';
-export { deliveryWords } from './Message';
+export { deliveryWords, endedWords, Files } from './Message';
 export type { ConversationActs } from './Message';
 export { ActivityLine, Call, SubAgentLine, ToolCalls } from './steps';
 export { Icon, RunningMark } from './icons';
 export type { IconName } from './icons';
 
-export { arrivals, conversationRows, messageOf, stillQueued, threadRows, turnsOf, withLines } from './rows';
+export { arrivals, conversationRows, filesOf, messageOf, stillQueued, threadRows, turnsOf, withLines } from './rows';
 export type {
   ActivityRow,
   Arrived,
+  AskEnded,
   AskField,
   AskRow,
   CallsRow,
@@ -51,7 +53,8 @@ export type { DiffLine, RawCall, SubAgent, ToolCall } from './calls';
 export { clock, day, duration, exact } from './time';
 export type { At } from './time';
 
-export { CodeBlock, MarkdownView, columnWidths, resolveHref } from './markdown/MarkdownView';
+export { CodeBlock, MarkdownView, Picture, columnWidths, resolveHref } from './markdown/MarkdownView';
+export { selectableOf, slop, TOUCH } from './text';
 export type { MarkdownViewProps } from './markdown/MarkdownView';
 export { parseInline, parseMarkdown, plainText, safeHref } from './markdown/parse';
 export type { Align, Inline, MdBlock } from './markdown/parse';

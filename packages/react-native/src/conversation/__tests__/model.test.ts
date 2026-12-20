@@ -4,7 +4,7 @@ import type { AskView, DeliveryTrail, MessageView } from '@distri/protocol';
 import { contentOf, fieldsOf, readAsk } from '../asks';
 import { callDiff, callStat, describeCall, inputLine, tail, tally, took, type RawCall } from '../calls';
 import type { Who } from '../host';
-import { arrivals, conversationRows, messageOf, sentAt, stillQueued, threadRows, turnsOf, withLines, type MessageRow, type Row } from '../rows';
+import { arrivals, conversationRows, filesOf, messageOf, sentAt, stillQueued, threadRows, turnsOf, withLines, type MessageRow, type Row } from '../rows';
 import { clock, day, duration, exact, sameDay, toMs } from '../time';
 
 const ANA: Who = { id: 'm_ana', kind: 'person', name: 'Ana' }, RAVI: Who = { id: 'm_ravi', kind: 'person', name: 'Ravi' }, SCOUT: Who = { id: 'm_scout', kind: 'agent', name: 'Scout' };
@@ -85,12 +85,34 @@ describe('rows from the protocol', () => {
     expect((conversationRows([msg('2', SCOUT, { deleted: true })], { asks: [ask()] })[0] as MessageRow).ask).toBeNull();
     expect(conversationRows([msg('1', RAVI)], { asks: [ask({ ...gone, messageId: undefined })] })).toHaveLength(1);
   });
-  it('a thread has its message and every reply, each with its own ask; an ask in a thread is not said again in the conversation', () => {
+  it('a thread has its message and every reply, each with its own ask; an ask in a thread is a card in the conversation that leads there', () => {
     const messages = [msg('1', RAVI), msg('2', SCOUT, { replyTo: '1' }), msg('3', ANA, { replyTo: '2' }), msg('4', RAVI)], parts = { asks: [ask()] };
     const t = threadRows(messages, '1', parts);
     expect([t.root?.key, t.replies.map((r) => [r.key, !!r.ask])]).toEqual(['1', [['2', true], ['3', false]]]);
-    expect(conversationRows(messages, parts).map((r) => r.key)).toEqual(['1', '4']);
+    expect(conversationRows(messages, parts).map((r) => [r.key, r.kind === 'ask' ? r.under : null])).toEqual([['1', null], ['4', null], ['ask-t:e', '1']]);
     expect(threadRows(messages, '9', parts)).toEqual({ root: null, replies: [] });
+  });
+  it('an ask that says no conversation is shown in each it is given to, and says so; with no conversation known, every one given is', () => {
+    const rows = (a: AskView, o = {}) => conversationRows([msg('1', RAVI)], { asks: [a], ...o }).flatMap((r) => (r.kind === 'ask' ? [[r.key, !!r.unplaced]] : []));
+    expect(rows(ask({ messageId: undefined, contextId: undefined }))).toEqual([['ask-t:e', true]]);
+    expect(rows(ask({ messageId: undefined }))).toEqual([['ask-t:e', false]]);
+    expect(conversationRows([], { asks: [ask({ messageId: undefined, contextId: 'other' })] }).map((r) => r.kind === 'ask' && r.unplaced)).toEqual([true]);
+    expect(conversationRows([messageOf({ id: '1', from: RAVI, at: AT, text: 'x' })], { asks: [ask({ messageId: undefined })] })).toHaveLength(2);
+  });
+  it('an ask that ended with no answer says how: declined, withdrawn, or nobody answered in time', () => {
+    const at = (a: Partial<AskView>, nowMs?: number) => (conversationRows([msg('2', SCOUT)], { asks: [ask(a)], name: () => 'Ravi', nowMs })[0] as MessageRow).ended;
+    const out = (outcome: 'decline' | 'cancel' | 'timed_out', choice?: string) => ({ open: false, outcome: { outcome, by: 'm_ravi', at: '2026-12-18T10:00:00Z', ...(choice ? { choice } : null) } });
+    expect(at(out('decline', 'tests are red'))).toEqual({ how: 'declined', who: 'Ravi', words: 'tests are red' });
+    expect(at(out('cancel'))).toEqual({ how: 'withdrawn', who: 'Ravi' });
+    expect(at(out('timed_out'))).toEqual({ how: 'timed out' });
+    expect(at({ expiresAt: '2026-12-18T10:00:00Z' }, Date.parse('2026-12-18T10:00:01Z'))).toEqual({ how: 'timed out' });
+    expect(at({})).toBeNull();
+  });
+  it("a message's files are what is not words", () => {
+    const m = msg('1', RAVI);
+    const parts = [{ text: 'see' }, { url: 'https://x/a.png', mediaType: 'image/png', filename: 'a.png' }, { data: { a: 1 } }];
+    expect(filesOf({ ...m, message: { ...m.message, parts } })).toEqual(parts.slice(1));
+    expect(filesOf({ ...m, deleted: true, message: { ...m.message, parts } })).toEqual([]);
   });
   it('a trail is drawn on mine alone', () => {
     const trail: DeliveryTrail = { messageId: '1', state: 'queued', steps: ['queued'], receivers: [] };

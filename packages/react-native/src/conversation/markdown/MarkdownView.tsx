@@ -1,8 +1,9 @@
 // Markdown as native pieces, for words in a conversation and for a document read on its own (`doc`).
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Image, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Linking, Platform, ScrollView, View } from 'react-native';
 import { useHost, useLook, Words } from '../host';
 import { Icon } from '../icons';
+import { Pressable, slop, Text } from '../text';
 import type { ConversationColors } from '../colors';
 import { highlight, langOf, linkify, type Kind } from './highlight';
 import { parseInline, parseMarkdown, plainText, type Align, type Inline, type MdBlock } from './parse';
@@ -24,7 +25,7 @@ export function resolveHref(href: string, base?: string): string {
 }
 
 /** Where a link goes: an #anchor stays on the page, the rest is the app's to open, else the platform's. */
-function useFollow(): (href: string) => void {
+export function useFollow(): (href: string) => void {
   const { onLink } = useHost();
   return (href) => {
     if (href.startsWith('#')) return;
@@ -98,7 +99,7 @@ export interface MarkdownViewProps {
   doc?: boolean;
   /** The document's address, so its relative links and pictures load. */
   base?: string;
-  /** Words one can select and copy on a phone too; a browser always lets one. */
+  /** False: words that cannot be selected. They can be by default, on a phone too; a browser always lets one. */
   selectable?: boolean;
 }
 
@@ -111,7 +112,7 @@ export const MarkdownView = memo(function MarkdownView({ text, doc = false, base
       {list.map((b, i) => (
         // An item follows the one before it closely, as a list does.
         <View key={i} style={b.kind === 'item' && list[i - 1]?.kind === 'item' ? { marginTop: doc ? 4 - gap : 0 } : null}>
-          <Block b={b} first={i === 0} doc={doc} base={base} selectable={Platform.OS === 'web' || !!selectable} />
+          <Block b={b} first={i === 0} doc={doc} base={base} selectable={selectable} />
         </View>
       ))}
     </View>
@@ -121,7 +122,7 @@ export const MarkdownView = memo(function MarkdownView({ text, doc = false, base
 const HEADING = [26, 21, 17.5, 15.5, 14, 13];
 const BULLET = ['•', '◦', '▪'];
 
-function Block({ b, first, doc, base, selectable }: { b: MdBlock; first: boolean; doc: boolean; base?: string; selectable: boolean }) {
+function Block({ b, first, doc, base, selectable }: { b: MdBlock; first: boolean; doc: boolean; base?: string; selectable?: boolean }) {
   const { c } = useLook();
   const body = { fontSize: doc ? 15 : 13, lineHeight: doc ? 24 : 19, color: c.body } as const;
   const link = doc ? c.blue : undefined;
@@ -251,7 +252,7 @@ function Table({ head, rows, align, doc, base }: { head: string[]; rows: string[
 }
 
 /** A picture in the text: as wide as its own size or the page, whichever is less; its words where it fails to load. */
-function Picture({ src, alt }: { src: string; alt: string }) {
+export function Picture({ src, alt }: { src: string; alt: string }) {
   const { c } = useLook();
   const follow = useFollow();
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -312,7 +313,7 @@ const toneOf = (c: ConversationColors, kind: Kind): string =>
  *  Copy where the app gave a way to copy. */
 export function CodeBlock({ text, lang = '', maxHeight }: { text: string; lang?: string; maxHeight?: number }) {
   const { c, mono } = useLook();
-  const { copy, words } = useHost();
+  const { copy, words, touch } = useHost();
   const follow = useFollow();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -346,7 +347,7 @@ export function CodeBlock({ text, lang = '', maxHeight }: { text: string; lang?:
             accessibilityRole="button"
             accessibilityLabel={words.copy}
             testID="code-copy"
-            hitSlop={8}
+            hitSlop={slop(touch, 16, undefined, 12) ?? 8}
           >
             <Text style={{ color: copied ? c.green : c.muted, fontSize: 12, fontFamily: mono }}>{copied ? words.copied : words.copy}</Text>
           </Pressable>

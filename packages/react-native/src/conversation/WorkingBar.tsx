@@ -1,10 +1,11 @@
 // The one bar over the box while an agent works: for how long, the agents it started, what runs now, and the way to interrupt it.
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import { Button, Chip, WorkingDot } from './bits';
 import type { SubAgent } from './calls';
 import { useHost, useLook, Words } from './host';
 import { Menu, useAnchor } from './menu';
+import { Text } from './text';
 import { duration, toMs, type At } from './time';
 
 export interface WorkingBarProps {
@@ -35,7 +36,7 @@ export function WorkingBar({ working, since, now, agents = [], name, onInterrupt
   if (!working && !on.length) return null;
   const stateOf = (x: SubAgent) => (x.state === 'running' ? w.running : x.state === 'failed' ? w.failed : w.done);
   const items = [
-    ...(name ? [{ icon: 'term' as const, label: name, end: working ? w.running : undefined }] : []),
+    ...(name ? [{ icon: 'term' as const, label: name, end: working ? w.running : w.idle }] : []),
     ...agents.map((x) => ({ icon: 'cpu' as const, label: x.about || x.kind, end: stateOf(x), testID: id(`agents-${x.key}`) })),
   ];
   return (

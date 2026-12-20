@@ -8,6 +8,7 @@ import {
   type AskView,
   type DeliveryTrail,
   type MessageView,
+  type Part,
 } from '@distri/protocol';
 import type { ReactNode } from 'react';
 import type { SubAgent, ToolCall } from './calls';
@@ -46,6 +47,17 @@ export interface OpenAsk {
   aside?: { words: string; back?(): void } | null;
   /** Whether it can be put aside at all. */
   canPutAside?: boolean;
+  /** Putting it aside was refused and it is closed now all the same: it waits for nobody. `ok` takes the words away. */
+  lost?: { why: string; ok(): void } | null;
+}
+
+/** How a question raised by a message ended, when that was no answer: declined (with the words why, when there are some), withdrawn, or
+ *  left until its time was over. */
+export interface AskEnded {
+  how: 'declined' | 'withdrawn' | 'timed out';
+  /** Who, as they are called. */
+  who?: string;
+  words?: string;
 }
 
 export interface MessageRow {
@@ -59,6 +71,8 @@ export interface MessageRow {
   ask?: OpenAsk | null;
   /** How an ask it raised was answered: "Ana: Ship". */
   answered?: string | null;
+  /** How an ask it raised ended otherwise. */
+  ended?: AskEnded | null;
   /** It answers an ask; `quote`: what was asked. */
   answers?: boolean;
   quote?: string | null;
@@ -122,12 +136,15 @@ export interface OwnRow {
   at: At;
   render(): ReactNode;
 }
-/** A question that stands at no message among the rows. */
+/** A question that stands at no message among the rows: its message is not known or not read, or it is in a thread (`under`, the message
+ *  the thread is under). `unplaced`: nothing says which conversation it is of. */
 export interface AskRow {
   kind: 'ask';
   key: string;
   at: At;
   ask: OpenAsk;
+  under?: string;
+  unplaced?: boolean;
 }
 /** The line before a new day, and the one before what is new to the reader. */
 export interface LineRow {
@@ -146,9 +163,9 @@ export interface Arrived {
   messages: MessageRow[];
 }
 
-/** One writer's turn: what they did and said, one after another. A note, a row of the app's and a line are nobody's. */
+/** One writer's turn: what they did and said, one after another. A note, a row of the app's and a line are nobody's. A turn has no key of
+ *  its own: its rows are drawn by theirs, so that nothing in them is drawn anew when an older one joins it or a line cuts it in two. */
 export interface Turn {
-  key: string;
   by: 'member' | 'note' | 'own' | 'line';
   who: Who;
   name: string;
@@ -158,6 +175,9 @@ export interface Turn {
 }
 
 export const isAsk = (r: MessageRow): boolean => r.message.kind === 'ask';
+
+/** What a message has beside its words: files, pictures, data. */
+export const filesOf = (m: MessageView): Part[] => (m.deleted ? [] : m.message.parts.filter((p) => p.text === undefined));
 
 const NOBODY: Who = { id: '', kind: 'system', name: '' };
 
@@ -238,6 +258,15 @@ function rowMaker({ asks = [], trails = {}, name, open = (ask) => ({ ask }), now
   // A question whose message was deleted has no words left: there is nothing to answer.
   const takes = (ask: AskView | undefined): OpenAsk | null =>
     ask && ask.mine && ask.prompt !== '' && askTakesAnswer(ask, nowMs) ? open(ask) : null;
+  const who = (id: string | undefined) => (id ? (name?.(id) ?? id) : undefined);
+  const endOf = (ask: AskView | undefined): AskEnded | null => {
+    if (!ask) return null;
+    const o = ask.outcome;
+    if (o?.outcome === 'decline') return { how: 'declined', who: who(o.by), words: o.choice };
+    if (o?.outcome === 'cancel') return { how: 'withdrawn', who: who(o.by) };
+    if (o?.outcome === 'timed_out' || (!o && ask.open && !askTakesAnswer(ask, nowMs))) return { how: 'timed out' };
+    return null;
+  };
   const rowOf = (m: MessageView): MessageRow => {
     const ask = askOf.get(m.id),
       by = ask?.outcome?.by;
@@ -250,6 +279,7 @@ function rowMaker({ asks = [], trails = {}, name, open = (ask) => ({ ask }), now
       message: m,
       ask: m.deleted ? null : takes(ask),
       answered,
+      ended: m.deleted ? null : endOf(ask),
       trail: m.mine ? (trails[m.id] ?? null) : null,
     };
   };
@@ -272,10 +302,12 @@ function rootsOf(messages: readonly MessageView[]): (m: MessageView) => string |
 }
 
 /** The rows of a conversation from the protocol's store: each message with its ask, its trail and its thread. An ask that waits on me and
- *  stands at no message here (the store cannot always tell which one asked, or it is further back) comes after them all as a row of its own:
- *  it is never left out. Make them again when `useOpenAsks` changes: one leaves it as its time ends. */
+ *  stands at no row here comes after them all as a row of its own: the store cannot always tell which message asked, the message may be
+ *  further back, or a reply in a thread (said with `under`), and an ask may not say which conversation it is of (`unplaced`; also all of them
+ *  when the conversation's id is not known). It is never left out. Make them again when `useOpenAsks` changes: one leaves it as its time
+ *  ends. */
 export function conversationRows(messages: readonly MessageView[], parts: ConversationParts = {}): (MessageRow | AskRow)[] {
-  const { asks = [], threads = true, thread = messages[0]?.contextId, nowMs = Date.now() } = parts;
+  const { asks = [], threads = true, thread = messages[0]?.contextId || undefined, nowMs = Date.now() } = parts;
   const { rowOf, takes } = rowMaker({ ...parts, nowMs });
   const here = new Set(messages.map((m) => m.id)),
     root = rootsOf(messages);
@@ -286,13 +318,17 @@ export function conversationRows(messages: readonly MessageView[], parts: Conver
     if (to != null && here.has(to)) replies.set(to, [...(replies.get(to) ?? []), m]);
     else rows.push({ ...rowOf(m), ...(to != null ? { under: to } : null) });
   }
-  const foot = rows[rows.length - 1]?.at ?? nowMs;
-  const loose = asks.filter((a) => thread !== undefined && a.contextId === thread && (a.messageId === undefined || !here.has(a.messageId)));
+  const foot = rows[rows.length - 1]?.at ?? nowMs,
+    drawn = new Set(rows.map((r) => r.key));
+  const unplaced = (a: AskView) => thread === undefined || !a.contextId;
+  const loose = asks.filter((a) => (unplaced(a) || a.contextId === thread) && (a.messageId === undefined || !drawn.has(a.messageId)));
   return [
     ...rows.map((r) => ({ ...r, replies: replies.get(r.key) ?? [] })),
     ...loose.flatMap((a): AskRow[] => {
-      const ask = a.prompt ? takes(a) : null;
-      return ask ? [{ kind: 'ask', key: `ask-${a.key}`, at: foot, ask }] : [];
+      const ask = a.prompt ? takes(a) : null,
+        to = a.messageId !== undefined && here.has(a.messageId) ? root(messages.find((m) => m.id === a.messageId)!) : null;
+      if (!ask) return [];
+      return [{ kind: 'ask', key: `ask-${a.key}`, at: foot, ask, ...(to != null ? { under: to } : null), ...(unplaced(a) ? { unplaced: true } : null) }];
     }),
   ];
 }
@@ -389,7 +425,7 @@ export function turnsOf(
       (toMs(r.at) ?? 0) - end < gap * 1000
     )
       last.rows.push(r);
-    else out.push({ key: `t-${r.key}`, by, who, name, at: r.at, brief, rows: [r] });
+    else out.push({ by, who, name, at: r.at, brief, rows: [r] });
   }
   return out;
 }

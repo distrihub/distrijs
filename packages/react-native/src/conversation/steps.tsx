@@ -1,12 +1,13 @@
 // What an agent did between its words: a run of calls folded into one line, one call with its diff or its output, an agent it started,
 // a line of what it did.
 import { useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { Chip, Face, Time, type Hover } from './bits';
 import { took, tally, type SubAgent, type ToolCall } from './calls';
 import { useHost, useLook, Words } from './host';
 import { Icon, RunningMark, type IconName } from './icons';
 import type { ActivityRow } from './rows';
+import { Pressable, slop, Text } from './text';
 import type { At } from './time';
 
 /** One line of what was done, in a thin box. A press may open what is under it. */
@@ -32,6 +33,9 @@ export function ActivityLine({
   testID?: string;
 }) {
   const { c } = useLook();
+  const { touch } = useHost();
+  // A finger has 40 to press: lines that stand 4 apart are 36 high, and reach 2 past each side.
+  const finger = touch && !!onPress;
   return (
     <Pressable
       onPress={onPress}
@@ -39,11 +43,13 @@ export function ActivityLine({
       accessibilityRole={onPress ? 'button' : 'text'}
       aria-expanded={onPress && open !== undefined ? open : undefined}
       testID={testID}
+      hitSlop={finger ? slop(touch, 36) : undefined}
       style={({ pressed, hovered }: Hover) => [
         {
           flexDirection: 'row',
           alignItems: 'center',
           gap: 8,
+          minHeight: finger ? 36 : undefined,
           paddingVertical: 5,
           paddingHorizontal: 9,
           marginTop: 4,
@@ -86,7 +92,7 @@ export function Activity({ row: r }: { row: ActivityRow }) {
  *  conversation; else on its own, in a transcript. */
 export function ToolCalls({ calls, at, thin }: { calls: readonly ToolCall[]; at: At; thin?: boolean }) {
   const { c, mono, sans } = useLook();
-  const { words, testID: id } = useHost();
+  const { words, testID: id, touch } = useHost();
   const [open, setOpen] = useState(false);
   const failed = calls.some((x) => x.state === 'failed'),
     running = calls.find((x) => x.state === 'running');
@@ -132,6 +138,7 @@ export function ToolCalls({ calls, at, thin }: { calls: readonly ToolCall[]; at:
             flexDirection: 'row',
             alignItems: 'center',
             gap: 8,
+            minHeight: touch ? 40 : undefined,
             paddingVertical: 6,
             paddingHorizontal: 10,
             borderWidth: 1,
@@ -158,7 +165,7 @@ export function ToolCalls({ calls, at, thin }: { calls: readonly ToolCall[]; at:
 /** One call: its tool, what it was run on, what came back in a few words; a press opens its diff, or its input and output. */
 export function Call({ call }: { call: ToolCall }) {
   const { c, mono, sans } = useLook();
-  const id = useHost().testID;
+  const { testID: id, touch } = useHost();
   const [open, setOpen] = useState(false);
   const code = { fontFamily: mono, fontSize: 11, lineHeight: 16 } as const;
   return (
@@ -168,7 +175,7 @@ export function Call({ call }: { call: ToolCall }) {
         accessibilityRole="button"
         aria-expanded={open}
         style={({ hovered }: Hover) => [
-          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, paddingLeft: 30, paddingRight: 10 },
+          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, paddingLeft: 30, paddingRight: 10, minHeight: touch ? 40 : undefined },
           hovered && { backgroundColor: c.raised },
         ]}
       >
@@ -210,7 +217,7 @@ export function Call({ call }: { call: ToolCall }) {
 /** An agent started inside the work: its kind, what it was asked, whether it runs; a press opens the call that started it. */
 export function SubAgentLine({ agent: a, thin }: { agent: SubAgent; thin?: boolean }) {
   const { c, sans } = useLook();
-  const { words, testID: id } = useHost();
+  const { words, testID: id, touch } = useHost();
   const [open, setOpen] = useState(false);
   const state =
     a.state === 'done'
@@ -226,8 +233,9 @@ export function SubAgentLine({ agent: a, thin }: { agent: SubAgent; thin?: boole
         onPress={() => setOpen(!open)}
         accessibilityRole="button"
         aria-expanded={open}
+        hitSlop={touch && thin ? slop(touch, 36) : undefined}
         style={[
-          { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 },
+          { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: touch ? (thin ? 36 : 40) : 24 },
           thin && {
             paddingHorizontal: 9,
             paddingVertical: 4,

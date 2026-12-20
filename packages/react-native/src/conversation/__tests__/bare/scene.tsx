@@ -17,6 +17,18 @@ const draw = async (el: ReactElement): Promise<ReactTestRenderer> => { let r!: R
 const at = (r: ReactTestRenderer, id: string): ReactTestInstance[] => r.root.findAll((n) => typeof n.type === 'string' && n.props.testID === `conversation-${id}`);
 const press = async (n: ReactTestInstance) => { await act(async () => { await n.props.onPress(); }); };
 const words = (n: ReactTestInstance | string): string => (typeof n === 'string' ? n : n.children.map(words).join(''));
+type Style = Record<string, number | string | undefined>;
+const flat = (s: unknown): Style => (Array.isArray(s) ? Object.assign({}, ...s.map(flat)) : s && typeof s === 'object' ? (s as Style) : {});
+const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+/** How high a press reaches, as near as one can tell without a layout: its height, else its padding and its tallest line, and its slop. */
+function reach(n: ReactTestInstance): number {
+  const s = flat(n.props.style), slop = n.props.hitSlop as { top?: number; bottom?: number } | number | undefined;
+  const lines = n.findAll((x) => x.type === 'Text').map((t) => { const f = flat(t.props.style); return num(f.lineHeight) || Math.round((num(f.fontSize) || 14) * 1.3); });
+  const inner = n.findAll((x) => x !== n && (x.type === 'View' || x.type === 'Pressable')).map((x) => { const f = flat(x.props.style); return num(f.height) || num(f.minHeight); });
+  const pad = (num(s.paddingTop) || num(s.paddingVertical) || num(s.padding)) + (num(s.paddingBottom) || num(s.paddingVertical) || num(s.padding));
+  const high = num(s.height) || Math.max(num(s.minHeight), pad + Math.max(0, ...lines, ...inner));
+  return high + (typeof slop === 'number' ? 2 * slop : num(slop?.top) + num(slop?.bottom));
+}
 
 export async function run() {
   let answered = '', closed = 0;
@@ -34,9 +46,27 @@ export async function run() {
   const transcript = await draw(<Conversation rows={[...rows, said('5', ANA, 'Elsewhere', { place: '#app' }), said('6', SCOUT, 'From there', { place: '#app' })]} look="transcript" days unreadAfter={0} />);
   const thread = await draw(<ThreadPane root={said('1', ANA, 'Go')} replies={[said('2', SCOUT, 'Yes')]} full onClose={() => { closed += 1; }} onCopyLink={() => undefined} />);
   await act(async () => { pressBack(); });
+  const header = words(thread.root.findAll((n) => n.type === 'Text' && n.props.accessibilityRole === 'header')[0]);
+  await act(async () => thread.unmount());
+  // Behind another page, Back is that page's.
+  const behind = await draw(<ThreadPane root={said('1', ANA, 'Go')} replies={[]} full inFront={false} onClose={() => { closed += 10; }} />);
+  let caught: boolean | undefined;
+  await act(async () => { caught = pressBack(); });
+  await act(async () => behind.unmount());
   const bar = await draw(<WorkingBar working since={AT} agents={[agent]} name="Scout" onInterrupt={() => undefined} />);
   await press(at(bar, 'agents')[0]);
-  const seen = { turns, calls, transcript: at(transcript, 'transcript').length === 1, thread: words(thread.root.findAll((n) => n.type === 'Text' && n.props.accessibilityRole === 'header')[0]), answered, menu, opened: [...opened], working: at(bar, 'working').length === 1, back: closed };
-  await act(async () => { for (const r of [talk, transcript, thread, bar]) r.unmount(); });
+  // On Android: words one may copy are selectable, words kept to some lines are not (Android draws no "…" then), nor the words of a press.
+  const texts = talk.root.findAll((n) => n.type === 'Text');
+  const inPress = (n: ReactTestInstance) => { for (let p = n.parent; p; p = p.parent) if (p.type === 'Pressable') return true; return false; };
+  const selectable = {
+    said: [...new Set(texts.filter((n) => words(n) === 'Go').map((n) => n.props.selectable))],
+    name: [...new Set(texts.filter((n) => words(n) === 'Scout' && !inPress(n)).map((n) => n.props.selectable))],
+    cut: texts.filter((n) => n.props.numberOfLines && n.props.selectable).map(words),
+    pressed: texts.filter((n) => inPress(n) && n.props.selectable).map(words),
+  };
+  // Every press on a phone reaches 40 high with its slop; a menu's backdrop is the whole screen.
+  const short = [talk, transcript, bar].flatMap((r) => r.root.findAll((n) => n.type === 'Pressable' && !!n.props.onPress && !n.props.disabled && !String(n.props.testID).endsWith('-scrim'))).filter((n) => reach(n) < 40).map((n) => `${n.props.testID ?? n.props.accessibilityLabel ?? words(n).slice(0, 30)}: ${reach(n)}`);
+  const seen = { turns, calls, transcript: at(transcript, 'transcript').length === 1, thread: header, answered, menu, opened: [...opened], working: at(bar, 'working').length === 1, back: closed, caught: caught ?? null, selectable, short };
+  await act(async () => { for (const r of [talk, transcript, bar]) r.unmount(); });
   return seen;
 }

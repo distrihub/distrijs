@@ -197,13 +197,40 @@ describe('a thread', () => {
     expect(query('reply-3')).toBeNull();
     expect(get('message-3')).toBeTruthy();
   });
-  it('looked for, it says it is read; gone, that it is not here; and there is no box to write in', () => {
+  it('with no message drawn, its replies are, and it says why; further back or failed, it reads on or tries again; a box when one may write', async () => {
+    const again = vi.fn();
     pane({ root: null });
     expect(get('thread-none').textContent).toBe('Reading the thread…');
+    expect(screen.getByText('Words 3')).toBeTruthy();
+    expect(get('thread-sub').textContent).toBe('# app · 2 replies');
     expect(screen.queryByText('the box')).toBeNull();
+    expect(query('thread-again')).toBeNull();
     cleanup();
-    pane({ root: null, gone: true });
+    pane({ root: null, found: { state: 'gone' } });
     expect(get('thread-none').textContent).toBe('The message this thread is under is not here any more.');
+    cleanup();
+    pane({ root: null, found: { state: 'further' }, onAgain: again });
+    expect(get('thread-again').textContent).toBe('Read on');
+    await tap('thread-again');
+    cleanup();
+    pane({ root: null, found: { state: 'failed', why: 'the hub is away' }, onAgain: again });
+    expect(get('thread-none').textContent).toBe('The message this thread is under could not be read: the hub is away');
+    await tap('thread-again');
+    expect(again).toHaveBeenCalledTimes(2);
+    cleanup();
+    pane({ root: null, found: { state: 'there' }, message: '1' });
+    expect(get('thread-none').textContent).toBe('It is under something that is not shown here.');
+    expect(screen.getByText('the box')).toBeTruthy();
+    expect(get('thread-link')).toBeTruthy();
+    cleanup();
+    pane({ canWrite: false });
+    expect(screen.queryByText('the box')).toBeNull();
+  });
+  it("under a row the app draws, that row is the thread's head", () => {
+    pane({ root: { kind: 'own', key: 'u1', at: AT, render: () => <Text>release #41 failed</Text> }, message: 'u1' });
+    expect(screen.getByText('release #41 failed')).toBeTruthy();
+    expect(query('thread-none')).toBeNull();
+    expect(screen.getByText('the box')).toBeTruthy();
   });
 });
 

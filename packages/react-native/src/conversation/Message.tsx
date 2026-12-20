@@ -1,16 +1,17 @@
-// A message as it stands in a conversation: its words, what became of it, its ask, who replied, and what may be done with it.
+// A message as it stands in a conversation: its words and files, what became of it, its ask, who replied, and what may be done with it.
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { deliveryStep, textOf, type DeliveryTrail, type MessageView } from '@distri/protocol';
+import { Platform, useWindowDimensions, View } from 'react-native';
+import { deliveryStep, textOf, type DeliveryTrail, type MessageView, type Part } from '@distri/protocol';
 import type { AskAnswer } from './asks';
 import { card, Chip, Face, IconButton, Time, type Hover } from './bits';
 import { useHost, useLook, Words, type Who } from './host';
 import { Icon } from './icons';
-import { MarkdownView } from './markdown/MarkdownView';
+import { MarkdownView, Picture, useFollow } from './markdown/MarkdownView';
 import { MoreButton, RightClick, type MenuItem } from './menu';
 import { Question } from './Question';
-import { isAsk, sentAt, whoOf, type Arrived, type MessageRow, type OpenAsk } from './rows';
+import { filesOf, isAsk, sentAt, whoOf, type Arrived, type AskEnded, type AskRow, type MessageRow, type OpenAsk } from './rows';
 import { ActivityLine } from './steps';
+import { Pressable, slop, Text } from './text';
 import { clock, type At } from './time';
 import type { ConversationWords } from './words';
 
@@ -54,6 +55,101 @@ export function deliveryWords(
   return (step === 'read' ? w.read : w.handed)(clock(at));
 }
 
+/** How a question ended, when it was not answered. */
+export function endedWords(e: AskEnded, w: ConversationWords): string {
+  return e.how === 'declined' ? w.declinedBy(e.who ?? '', e.words ?? '') : e.how === 'withdrawn' ? w.withdrawn(e.who ?? '') : w.timedOut;
+}
+
+/** A few words that are pressed, in a row of their own: a finger has room round them. */
+export function Link({
+  words,
+  onPress,
+  color,
+  size = 12,
+  top = 2,
+  testID,
+}: {
+  words: string;
+  onPress(): void;
+  color?: string;
+  size?: number;
+  top?: number;
+  testID?: string;
+}) {
+  const { c } = useLook();
+  const { touch } = useHost();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      hitSlop={slop(touch, Math.round(size * 1.3))}
+      testID={testID}
+      style={{ alignSelf: 'flex-start', marginTop: top }}
+    >
+      <Words style={{ fontSize: size, color: color ?? c.accentInk }}>{words}</Words>
+    </Pressable>
+  );
+}
+
+/** What a message has beside its words: each file by its name, a picture drawn, and a press opens what has an address. */
+export function Files({ parts }: { parts: readonly Part[] }) {
+  const { c } = useLook();
+  const { words: w, testID: id, touch } = useHost();
+  const follow = useFollow();
+  if (!parts.length) return null;
+  return (
+    <View style={{ gap: 6, marginTop: 4 }} testID={id('files')}>
+      {parts.map((p, i) => {
+        const name = p.filename || p.mediaType || (p.data !== undefined ? w.data : w.file);
+        if (p.url && p.mediaType?.startsWith('image/')) return <Picture key={i} src={p.url} alt={name} />;
+        return (
+          <Pressable
+            key={i}
+            onPress={p.url ? () => follow(p.url!) : undefined}
+            disabled={!p.url}
+            accessibilityRole={p.url ? 'link' : 'text'}
+            hitSlop={p.url ? slop(touch, 28) : undefined}
+            testID={id('file')}
+            style={({ hovered }: Hover) => [
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                alignSelf: 'flex-start',
+                maxWidth: '100%',
+                gap: 7,
+                minHeight: 28,
+                paddingHorizontal: 9,
+                borderWidth: 1,
+                borderColor: hovered && p.url ? c.faint : c.hair,
+                borderRadius: 7,
+                backgroundColor: c.surface,
+              },
+            ]}
+          >
+            <Icon name="file" size={14} />
+            <Words numberOfLines={1} style={{ flexShrink: 1, fontSize: 12.5, color: p.url ? c.accentInk : c.body }}>
+              {name}
+            </Words>
+            {p.filename && p.mediaType ? <Words style={{ fontSize: 11.5, color: c.muted }}>{p.mediaType}</Words> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** A message's words and files. */
+export function Body({ message: m }: { message: MessageView }) {
+  const text = textOf(m.message),
+    files = filesOf(m);
+  return (
+    <>
+      {text || !files.length ? <Md text={text} /> : null}
+      <Files parts={files} />
+    </>
+  );
+}
+
 /** A message's line about its thread: who replied, how many, when the last did. */
 export function Replies({ replies, onPress, testID }: { replies: readonly MessageView[]; onPress?(): void; testID: string }) {
   const { c, sans } = useLook();
@@ -79,7 +175,7 @@ export function Replies({ replies, onPress, testID }: { replies: readonly Messag
       accessibilityRole="button"
       accessibilityLabel={w.threadOf(n, names)}
       testID={testID}
-      hitSlop={touch ? 6 : 0}
+      hitSlop={onPress ? slop(touch, 26) : undefined}
       style={({ pressed, hovered }: Hover) => [
         {
           flexDirection: 'row',
@@ -163,59 +259,78 @@ function Doable({ row: r, name, children }: { row: MessageRow; name: string; chi
   );
 }
 
-/** A question in its place among the rows, answered there. */
+/** A question in its place among the rows, answered there. Where no answer can be given, it says so. */
 export function AskHere({ ask }: { ask: OpenAsk }) {
   const { onAnswer, onPutAside } = useContext(ActsContext);
-  if (!onAnswer) return null;
-  return <Question ask={ask} onAnswer={(x) => onAnswer(ask, x)} onPutAside={onPutAside ? () => onPutAside(ask) : undefined} />;
+  const { c } = useLook();
+  const { words: w, testID: id } = useHost();
+  if (!onAnswer)
+    return (
+      <Words style={{ fontSize: 12.5, color: c.muted }} testID={id(`ask-elsewhere-${ask.ask.key}`)}>
+        {w.notAnsweredHere}
+      </Words>
+    );
+  return (
+    <Question key={ask.ask.key} ask={ask} onAnswer={(x) => onAnswer(ask, x)} onPutAside={onPutAside ? () => onPutAside(ask) : undefined} />
+  );
 }
 
-/** A question that stands at no message here: what is asked, and its answer. */
-export function AskCard({ ask }: { ask: OpenAsk }) {
+/** A question that stands at no message here: what is asked, where it was asked, and its answer. */
+export function AskCard({ row }: { row: Pick<AskRow, 'ask' | 'under' | 'unplaced'> }) {
   const { c, sans } = useLook();
-  const { testID: id } = useHost();
+  const { words: w, testID: id } = useHost();
+  const { onOpenThread } = useContext(ActsContext);
+  const { ask, under, unplaced } = row;
   return (
     <View
       style={[card, { paddingVertical: 10, paddingHorizontal: 12, gap: 8, borderColor: c.amberLine, backgroundColor: c.amberBg }]}
       testID={id('ask-card')}
     >
       <Text style={{ ...sans('700'), fontSize: 13, color: c.amber }}>{`◆ ${ask.ask.prompt ?? ''}`}</Text>
+      {under && onOpenThread ? (
+        <Link words={w.askedInThread} onPress={() => onOpenThread(under)} testID={id(`ask-thread-${ask.ask.key}`)} />
+      ) : null}
+      {unplaced ? (
+        <Words style={{ fontSize: 12, color: c.muted }} testID={id(`ask-unplaced-${ask.ask.key}`)}>
+          {w.unplaced}
+        </Words>
+      ) : null}
       <AskHere ask={ask} />
     </View>
   );
 }
 
+/** What it quotes: two lines. On Android a text kept to some lines cannot be selected; a press there shows it whole, to be copied. */
+function Quote({ text, testID }: { text: string; testID: string }) {
+  const { c } = useLook();
+  const [whole, setWhole] = useState(false);
+  const cut = !whole && Platform.OS === 'android';
+  return (
+    <Words
+      numberOfLines={whole ? undefined : 2}
+      onPress={cut ? () => setWhole(true) : undefined}
+      style={{ fontSize: 12, color: c.muted, borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 8, marginTop: 2 }}
+      testID={testID}
+    >
+      {text}
+    </Words>
+  );
+}
+
 /** A message's words and all that belongs to them, under its writer's name. `time`: its own, when it was not said at the time beside the
- *  name. */
-export function Message({ row: r, name, time }: { row: MessageRow; name: string; time?: boolean }) {
+ *  name. `unsent`: a reply of mine in its thread was not sent. */
+export function Message({ row: r, name, time, unsent }: { row: MessageRow; name: string; time?: boolean; unsent?: boolean }) {
   const { c } = useLook();
   const { words: w, testID: id } = useHost();
   const { onOpenThread: open, onSendAgain } = useContext(ActsContext);
-  const m = r.message,
-    text = textOf(m.message);
+  const m = r.message;
   const trail = m.mine ? deliveryWords(m, r.trail, w) : null;
+  const under = r.under && !r.answered && !r.answers;
   return (
     <Doable row={r} name={name}>
       <View style={{ gap: 2 }}>
-        {r.under && open && !r.answered && !r.answers ? (
-          <Words
-            onPress={() => open(r.under!)}
-            accessibilityRole="button"
-            style={{ alignSelf: 'flex-start', fontSize: 12, color: c.accentInk, marginTop: 2 }}
-            testID={id(`under-${r.key}`)}
-          >
-            {w.underEarlier}
-          </Words>
-        ) : null}
-        {r.quote ? (
-          <Words
-            numberOfLines={2}
-            style={{ fontSize: 12, color: c.muted, borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 8, marginTop: 2 }}
-            testID={id('quote')}
-          >
-            {r.quote}
-          </Words>
-        ) : null}
+        {under && open ? <Link words={w.underEarlier} onPress={() => open(r.under!)} testID={id(`under-${r.key}`)} /> : null}
+        {r.quote ? <Quote text={r.quote} testID={id('quote')} /> : null}
         {r.note ? (
           <Words style={{ fontSize: 12, color: c.muted, marginTop: 4 }} testID={id('aside')}>
             {r.note}
@@ -226,14 +341,14 @@ export function Message({ row: r, name, time }: { row: MessageRow; name: string;
         ) : time ? (
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Md text={text} />
+              <Body message={m} />
             </View>
             <View style={{ paddingTop: 4, paddingRight: 10 }}>
               <Time at={r.at} size={10.5} />
             </View>
           </View>
         ) : (
-          <Md text={text} />
+          <Body message={m} />
         )}
         {m.editedAt && !m.deleted ? <Words style={{ fontSize: 11, color: c.faint }}>{w.edited}</Words> : null}
         {r.ask ? (
@@ -245,9 +360,16 @@ export function Message({ row: r, name, time }: { row: MessageRow; name: string;
           <Words style={{ fontSize: 12, color: c.muted }} testID={id('answered')}>
             {w.answeredBy(r.answered)}
           </Words>
+        ) : r.ended ? (
+          <Words style={{ fontSize: 12, color: c.muted }} testID={id('ended')}>
+            {endedWords(r.ended, w)}
+          </Words>
         ) : null}
         {r.replies?.length ? (
           <Replies replies={r.replies} onPress={open && !r.loose ? () => open(m.id) : undefined} testID={id(`replies-${r.key}`)} />
+        ) : null}
+        {unsent && open ? (
+          <Link words={w.unsent} color={c.red} onPress={() => open(under ? r.under! : m.id)} testID={id(`unsent-${r.key}`)} />
         ) : null}
         {trail ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
@@ -255,14 +377,7 @@ export function Message({ row: r, name, time }: { row: MessageRow; name: string;
               {trail}
             </Words>
             {m.status === 'failed' && onSendAgain ? (
-              <Words
-                onPress={() => onSendAgain(m)}
-                accessibilityRole="button"
-                style={{ fontSize: 11, color: c.accentInk }}
-                testID={id(`again-${m.id}`)}
-              >
-                {w.sendAgain}
-              </Words>
+              <Link words={w.sendAgain} size={11} top={0} onPress={() => onSendAgain(m)} testID={id(`again-${m.id}`)} />
             ) : null}
           </View>
         ) : null}
@@ -272,7 +387,7 @@ export function Message({ row: r, name, time }: { row: MessageRow; name: string;
 }
 
 /** My words at the right in a tinted box, as a transcript has them. `note`: under them, where they stand. */
-export function Mine({ text, at, note, testID }: { text: string; at?: At; note?: string | null; testID?: string }) {
+export function Mine({ text, message, at, note, testID }: { text: string; message?: MessageView; at?: At; note?: string | null; testID?: string }) {
   const { c } = useLook();
   return (
     <View style={{ alignSelf: 'flex-end', maxWidth: '78%' }} testID={testID}>
@@ -288,9 +403,7 @@ export function Mine({ text, at, note, testID }: { text: string; at?: At; note?:
           opacity: at ? 1 : 0.7,
         }}
       >
-        <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Md text={text} />
-        </View>
+        <View style={{ flexShrink: 1, minWidth: 0 }}>{message ? <Body message={message} /> : <Md text={text} />}</View>
         {at ? <Time at={at} size={10.5} /> : null}
       </View>
       {note ? <Words style={{ alignSelf: 'flex-end', fontSize: 11, color: c.muted, marginTop: 2 }}>{note}</Words> : null}
@@ -301,7 +414,7 @@ export function Mine({ text, at, note, testID }: { text: string; at?: At; note?:
 /** The messages handed to an agent together at one turn: how many, from how many places; a press opens them. */
 export function ArrivedTogether({ arrived: a, thin }: { arrived: Arrived; thin?: boolean }) {
   const { c, sans } = useLook();
-  const { words: w, testID: id, callName, member } = useHost();
+  const { words: w, testID: id, callName, member, touch } = useHost();
   const [open, setOpen] = useState(false);
   const nameOf = (r: MessageRow) => {
     const who = whoOf(r.message);
@@ -325,7 +438,7 @@ export function ArrivedTogether({ arrived: a, thin }: { arrived: Arrived; thin?:
             </Text>
             <Words style={{ fontSize: 12, color: c.muted }}>{r.place}</Words>
           </View>
-          <Md text={textOf(r.message.message)} />
+          <Body message={r.message} />
         </View>
       ))
     : null;
@@ -348,7 +461,7 @@ export function ArrivedTogether({ arrived: a, thin }: { arrived: Arrived; thin?:
         accessibilityRole="button"
         aria-expanded={open}
         testID={id('arrived')}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 10 }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 10, minHeight: touch ? 40 : undefined }}
       >
         <Icon name="chat" size={14} color={c.accentInk} />
         <Text style={{ ...sans('700'), fontSize: 12, color: c.body }}>{w.newMessages(n)}</Text>

@@ -1,13 +1,10 @@
 // The one menu: beside its button, or at the pointer of a right click; on a phone a sheet from the foot of the screen.
 import { useRef, useState, type ReactNode } from 'react';
 import {
-  Modal,
   Platform,
-  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type View as ViewType,
@@ -16,6 +13,7 @@ import {
 import { IconButton, type Hover } from './bits';
 import { useHost, useLook, Words } from './host';
 import { Icon, type IconName } from './icons';
+import { Modal, Pressable, Text } from './text';
 
 export interface MenuItem {
   icon?: IconName;
@@ -93,7 +91,7 @@ export function Menu({
   testID: string;
 }) {
   const { c, sans } = useLook();
-  const { words } = useHost();
+  const { words, touch } = useHost();
   const win = useWindowDimensions();
   const [high, setHigh] = useState(0);
   const rows = (
@@ -122,7 +120,7 @@ export function Menu({
               paddingVertical: 6,
               paddingHorizontal: 8,
               borderRadius: 7,
-              minHeight: 29,
+              minHeight: touch ? 40 : 29,
             },
             (pressed || hovered) && !!i.onPress && { backgroundColor: c.press },
           ]}

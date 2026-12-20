@@ -1,12 +1,15 @@
 // What a question put to me is answered with, wherever it stands: yes or no with a word why, one of its options, its fields, or words.
-// The app sends the answer; answered, the question leaves the rows by itself.
+// The app sends the answer; answered, the question leaves the rows by itself. What is half written in it is kept by its key above the rows
+// (./drafts): it stays when the question moves, and is shown the same wherever the question is.
 import { useEffect, useState } from 'react';
 import { askTakesAnswer, type AskView } from '@distri/protocol';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
 import { contentOf, readAsk, type AskAnswer } from './asks';
 import { Button } from './bits';
+import { useDraft } from './drafts';
 import { useHost, useLook, Words } from './host';
 import type { AskField, OpenAsk } from './rows';
+import { Pressable, slop, Text } from './text';
 import { useDistriTheme } from '../theme';
 
 export interface QuestionProps {
@@ -24,26 +27,30 @@ export interface QuestionProps {
 
 export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: QuestionProps) {
   const { c, sans } = useLook();
-  const { words: w, testID: id } = useHost();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [writing, setWriting] = useState<'decline' | 'words' | null>(null);
-  const [words, setWords] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
-  const { kind, options, fields } = readAsk(a),
-    key = a.ask.key;
+  const { words: w, testID: id, touch } = useHost();
+  const key = a.ask.key;
+  const [draft, set] = useDraft(key);
+  const { busy, writing, words, values, focus } = draft;
+  const { kind, options, fields } = readAsk(a);
   const input = useInput();
   const over = useOver(a.ask);
   const t = (name: string, part?: string) => id(`ask-${name}-${key}${part === undefined ? '' : `-${part}`}`);
+  const row = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: right ? 'flex-end' : 'flex-start', gap: 10 } as const;
   if (a.aside) {
     const { words: said, back } = a.aside;
     return (
-      <View
-        style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: right ? 'flex-end' : 'flex-start', gap: 10 }}
-        testID={t('put-aside')}
-      >
+      <View style={row} testID={t('put-aside')}>
         <Words style={{ flexShrink: 1, fontSize: 12.5, lineHeight: 17, color: c.muted }}>{said}</Words>
         {back ? <Button label={w.bringBack} onPress={back} testID={t('back')} /> : null}
+      </View>
+    );
+  }
+  if (a.lost) {
+    const { why, ok } = a.lost;
+    return (
+      <View style={row} testID={t('lost')}>
+        <Words style={{ flexShrink: 1, fontSize: 12.5, lineHeight: 17, color: c.red }}>{w.lost(why)}</Words>
+        <Button label={w.gotIt} onPress={ok} testID={t('lost-ok')} />
       </View>
     );
   }
@@ -55,14 +62,12 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
     );
   }
   const send = async (x: AskAnswer) => {
-    setBusy(true);
-    setError(null);
+    set({ busy: true, error: null });
     // Sent, it stays busy until the question leaves: a second press would answer twice.
     try {
-      if ((await onAnswer(x)) === false) setBusy(false);
+      if ((await onAnswer(x)) === false) set({ busy: false });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
+      set({ busy: false, error: e instanceof Error ? e.message : String(e) });
     }
   };
   const filled = Object.fromEntries(fields.map((f) => [f.key, values[f.key] ?? f.value ?? '']));
@@ -72,21 +77,28 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
         label={w.putAside}
         disabled={busy}
         onPress={() => {
-          setError(null);
+          set({ error: null });
           onPutAside();
         }}
         testID={t('aside')}
       />
     ) : null;
-  const why = error ?? a.refused;
+  const why = draft.error ?? a.refused;
+  const keys = (name: string) => ({
+    autoFocus: focus === name,
+    onFocus: () => set({ focus: name }),
+    onBlur: () => set((d) => (d.focus === name ? { focus: null } : {})),
+  });
+  // Buttons that wrap stand far enough apart for a finger.
+  const gaps = touch ? { columnGap: 6, rowGap: 16 } : { gap: 6 };
   return (
     <View style={[{ gap: 6 }, right && { alignItems: 'flex-end' }, busy && { opacity: 0.6 }]} testID={id(`ask-${key}`)}>
       {writing ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, width: right ? 360 : undefined, maxWidth: 520 }}>
           <TextInput
-            autoFocus
+            {...keys('words')}
             value={words}
-            onChangeText={setWords}
+            onChangeText={(v) => set({ words: v })}
             editable={!busy}
             placeholder={writing === 'decline' ? w.whyNotHint : w.yourAnswer}
             placeholderTextColor={c.faint}
@@ -114,15 +126,7 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
               testID={t('words-send')}
             />
           )}
-          <Button
-            label={w.cancel}
-            disabled={busy}
-            onPress={() => {
-              setWriting(null);
-              setWords('');
-            }}
-            testID={t('cancel')}
-          />
+          <Button label={w.cancel} disabled={busy} onPress={() => set({ writing: null, words: '', focus: null })} testID={t('cancel')} />
         </View>
       ) : kind === 'form' && !onOpen ? (
         <View style={{ gap: 6, maxWidth: 520 }} testID={t('form')}>
@@ -132,11 +136,12 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
               field={f}
               value={filled[f.key]}
               busy={busy}
-              onChange={(v) => setValues((was) => ({ ...was, [f.key]: v }))}
+              keys={keys(`field:${f.key}`)}
+              onChange={(v) => set((d) => ({ values: { ...d.values, [f.key]: v } }))}
               testID={t('field', f.key)}
             />
           ))}
-          <View style={{ flexDirection: 'row', gap: 6 }}>
+          <View style={[{ flexDirection: 'row' }, gaps]}>
             <Button
               label={w.send}
               primary
@@ -149,19 +154,21 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
         </View>
       ) : (
         <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            flexWrap: 'wrap',
-            justifyContent: right ? 'flex-end' : 'flex-start',
-            maxWidth: right ? 420 : undefined,
-          }}
+          style={[
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: right ? 'flex-end' : 'flex-start',
+              maxWidth: right ? 420 : undefined,
+            },
+            gaps,
+          ]}
         >
           {kind === 'approval' ? (
             <>
               <Button label={w.approve} primary disabled={busy} onPress={() => void send({ kind: 'approve' })} testID={t('approve')} />
-              <Button label={`${w.decline}…`} disabled={busy} onPress={() => setWriting('decline')} testID={t('decline')} />
+              <Button label={`${w.decline}…`} disabled={busy} onPress={() => set({ writing: 'decline', focus: 'words' })} testID={t('decline')} />
             </>
           ) : kind === 'form' ? (
             <Button label={w.fill(fields.length)} primary disabled={busy} onPress={() => onOpen?.()} testID={t('fill')} />
@@ -177,7 +184,7 @@ export function Question({ ask: a, onAnswer, onPutAside, onOpen, right }: Questi
               />
             ))
           ) : (
-            <Button label={`${w.send}…`} primary disabled={busy} onPress={() => setWriting('words')} testID={t('answer')} />
+            <Button label={`${w.send}…`} primary disabled={busy} onPress={() => set({ writing: 'words', focus: 'words' })} testID={t('answer')} />
           )}
           {onOpen ? <Button label={w.reply} disabled={busy} onPress={onOpen} testID={t('reply')} /> : null}
           {aside}
@@ -215,12 +222,13 @@ function useOver(ask: AskView): boolean {
 
 function useInput() {
   const { c } = useLook();
+  const { touch } = useHost();
   const body = useDistriTheme().fonts.body;
   // The browser's own ring round a field; a phone has none.
   const bare: object = { outlineStyle: 'none' };
   return [
     {
-      height: 26,
+      height: touch ? 40 : 26,
       borderWidth: 1,
       borderColor: c.border,
       borderRadius: 7,
@@ -239,16 +247,19 @@ function Field({
   field: f,
   value,
   busy,
+  keys,
   onChange,
   testID,
 }: {
   field: AskField;
   value: string;
   busy: boolean;
+  keys: { autoFocus: boolean; onFocus(): void; onBlur(): void };
   onChange(v: string): void;
   testID: string;
 }) {
   const { c } = useLook();
+  const { touch } = useHost();
   const input = useInput();
   return (
     <View style={{ flexDirection: 'row', alignItems: f.kind === 'long' ? 'flex-start' : 'center', gap: 10 }}>
@@ -284,6 +295,7 @@ function Field({
               accessibilityRole="radio"
               aria-checked={x === value}
               testID={`${testID}-${x}`}
+              hitSlop={slop(touch, 26, undefined, 0)}
               style={{
                 height: 26,
                 paddingHorizontal: 11,
@@ -297,6 +309,7 @@ function Field({
         </View>
       ) : (
         <TextInput
+          {...keys}
           value={value}
           onChangeText={onChange}
           editable={!busy}
