@@ -2,17 +2,20 @@
  * A member's conversation, live: a client, a store, and the one thread stream
  * that keeps the store current.
  *
- * It does what a chat screen needs and nothing a hub should decide: it loads,
- * subscribes, sends with a message shown at once, and reads again what it
- * missed when the hub says it lagged.
+ * It does what a chat screen needs and nothing a hub should decide: it loads
+ * (threads, read state, the asks open for me), subscribes, sends with a message
+ * shown at once, and reads again what it may have missed: when the hub says it
+ * lagged or reset its cursor, when a frame could not be read, and when a
+ * change arrives that this version does not know.
  */
-import type { Message, Part, SendMessageRequest } from './a2a';
+import type { Message, Part, SendMessageRequest, Task } from './a2a';
 import type { ProtocolClient } from './client';
-import { asProtocolError, type ProtocolError } from './errors';
+import { asProtocolError, localError, type ProtocolError } from './errors';
 import type { ThreadEvent } from './events';
 import {
-  addressing, deliveryRequest, elicitationReply, labels, structuredInputPart, threadMessage,
-  type AddressingData, type DeliveryMode, type LabelsData, type MessageKind, type Mention, type NotifyMode, type Target,
+  addressing, askRequest, deliveryRequest, elicitationReply, labels, structuredInputPart, threadMessage,
+  type AddressingData, type AskRequest, type DeliveryMode, type LabelsData, type MessageKind, type Mention,
+  type NotifyMode, type Target,
 } from './extensions';
 import type { JsonValue } from './schema';
 import { createProtocolStore, type Me, type MessageView, type ProtocolStore } from './store';
@@ -45,12 +48,20 @@ export interface SendOptions {
   kind?: MessageKind;
   mode?: DeliveryMode;
   notify?: NotifyMode;
-  /** The asks this message answers. */
+  /** The asks this message answers. With them goes `taskId`, the ask's task, and `replyTo`, the message that asked. */
   elicitationIds?: string[];
+  /** The task this message belongs to: only for a reply that answers an ask. Every other message gets a task of its own. */
+  taskId?: string;
+  /** Raise an ask with this message: its kind becomes `ask`. A form goes beside it as an `input_schema` data part. */
+  ask?: AskRequest;
   /** Honoured by the hub only on the message that opens a thread. */
   labels?: LabelsData;
-  /** Wait for the receiver's task to finish before the call returns. Default: no, the hub answers as soon as it has the message. */
-  wait?: boolean;
+  /**
+   * A2A's `configuration.returnImmediately`, for a plain A2A agent that would
+   * otherwise hold the call until its task ends. Default: not sent. The hub
+   * answers a member's send as soon as it has the message, with its one task.
+   */
+  returnImmediately?: boolean;
 }
 
 export function newId(): string {
@@ -67,18 +78,21 @@ export function newId(): string {
 export function buildSendRequest(contextId: string | undefined, parts: Part[], options: SendOptions & { messageId: string; tenant?: string }): SendMessageRequest {
   let message: Message = { messageId: options.messageId, role: 'ROLE_USER', parts };
   if (contextId !== undefined) message.contextId = contextId;
+  if (options.taskId !== undefined) message.taskId = options.taskId;
   if (options.replyTo !== undefined) message = threadMessage.write(message, { replyTo: options.replyTo });
   const address: AddressingData = {};
   if (options.to !== undefined) address.to = options.to;
   if (options.mentions !== undefined) address.mentions = options.mentions;
-  if (options.kind !== undefined) address.kind = options.kind;
+  const kind = options.ask !== undefined ? 'ask' : options.kind;
+  if (kind !== undefined) address.kind = kind;
   if (Object.keys(address).length > 0) message = addressing.write(message, address);
+  if (options.ask !== undefined) message = askRequest.write(message, options.ask);
   if (options.elicitationIds !== undefined && options.elicitationIds.length > 0) {
     message = elicitationReply.write(message, { elicitationIds: options.elicitationIds });
   }
   let request: SendMessageRequest = { message };
   if (options.tenant !== undefined) request.tenant = options.tenant;
-  if (!options.wait) request.configuration = { returnImmediately: true };
+  if (options.returnImmediately !== undefined) request.configuration = { returnImmediately: options.returnImmediately };
   if (options.mode !== undefined || options.notify !== undefined) {
     request = deliveryRequest.write(request, {
       ...(options.mode !== undefined ? { mode: options.mode } : {}),
@@ -100,6 +114,8 @@ export class ProtocolSession {
   /** Threads whose messages are loaded, and so are read again after a lag. */
   private readonly opened = new Set<string>();
   private readonly fetching = new Set<string>();
+  private resyncing = false;
+  private resyncAgain = false;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -109,11 +125,16 @@ export class ProtocolSession {
     this.newMessageId = options.newMessageId ?? newId;
   }
 
-  /** Subscribe, then load my threads and what I have not read. Subscribing first means nothing falls between the two. */
+  /**
+   * Subscribe, then load my threads, what I have not read, and the asks open
+   * in each thread that is not closed. Subscribing first means nothing falls
+   * between the two.
+   */
   async start(): Promise<void> {
     this.stopped = false;
     this.subscribe(this.options.cursor);
     await this.loadThreads();
+    await this.loadOpenAsks();
   }
 
   stop(): void {
@@ -132,6 +153,11 @@ export class ProtocolSession {
       onEvent: (event) => this.onEvent(event),
       onStatus: (status) => this.store.setStreamStatus(status),
       onError: (error) => this.options.onError?.(error),
+      // A frame that could not be read, or an event the store could not take: say so, and read again as after a reset.
+      onProblem: (error) => {
+        this.options.onError?.(error);
+        if (!this.stopped) void this.resync();
+      },
       onLagged: (event) => {
         this.options.onLagged?.(event);
         // The stream is over. Open a new one from now, then read again what the gap hid.
@@ -145,26 +171,79 @@ export class ProtocolSession {
   }
 
   private onEvent(event: ThreadEvent): void {
-    this.store.applyEvent(event);
+    const outcome = this.store.applyEvent(event);
     if (event.lagged || event.reset) return;
     const known = event.contextId in this.store.getState().threads;
-    const foreign = event.change !== undefined && !['message_edited', 'message_deleted', 'reaction', 'pin', 'typing'].includes(event.change.type);
-    // A thread I did not know, or a change this version cannot apply: ask the hub what the thread is now.
-    if (!known || foreign) void this.refreshThread(event.contextId);
+    // A thread I did not know, or a change this version cannot apply: skip it, and ask the hub what the thread is now.
+    if (!known || outcome === 'reread') void this.refreshThread(event.contextId, outcome === 'reread');
+    // I read on (here or on another device): how far is the hub's to say.
+    else if (event.change?.type === 'read' && event.change.memberId === this.store.me.id) void this.refreshReadState(event.contextId);
+    // An ask the stream brought does not say whether I may answer it: the thread's tasks do.
+    for (const contextId of this.store.threadsWithUnsaidAsks()) void this.loadAsks(contextId);
   }
 
-  private async refreshThread(contextId: string): Promise<void> {
+  /** The thread as the hub has it now. `whole`: also its messages, when they are held, since a change to them was skipped. */
+  private async refreshThread(contextId: string, whole = false): Promise<void> {
     if (this.fetching.has(contextId)) return;
     this.fetching.add(contextId);
     try {
       this.store.upsertThread(await this.client.getThread({ contextId }));
       const { states } = await this.client.getReadState({ contextIds: [contextId] });
       this.store.setReadStates(states);
-      if (this.opened.has(contextId)) await this.loadMembers(contextId);
+      if (this.opened.has(contextId)) {
+        await this.loadMembers(contextId);
+        if (whole) {
+          await this.rereadMessages(contextId);
+          await this.loadAsks(contextId);
+        }
+      }
     } catch (error) {
       this.options.onError?.(asProtocolError(error));
     } finally {
       this.fetching.delete(contextId);
+    }
+  }
+
+  private async refreshReadState(contextId: string): Promise<void> {
+    try {
+      const { states } = await this.client.getReadState({ contextIds: [contextId] });
+      this.store.setReadStates(states);
+    } catch (error) {
+      this.options.onError?.(asProtocolError(error));
+    }
+  }
+
+  /**
+   * The asks of a thread, from `ListTasks`: each task with its elicitations as
+   * I may see them, and for each whether I may answer it. An ask that was open
+   * here and is no longer listed is dropped. A failure is told to `onError`
+   * and leaves what is held: the threads and their messages still load.
+   */
+  async loadAsks(contextId: string): Promise<void> {
+    const key = `asks:${contextId}`;
+    if (this.fetching.has(key)) return;
+    this.fetching.add(key);
+    try {
+      const tasks: Task[] = [];
+      let pageToken = '';
+      do {
+        const page = await this.client.listTasks(pageToken ? { contextId, pageSize: this.pageSize, pageToken } : { contextId, pageSize: this.pageSize });
+        tasks.push(...page.tasks);
+        pageToken = page.nextPageToken;
+      } while (pageToken);
+      this.store.setThreadTasks(contextId, tasks);
+    } catch (error) {
+      this.options.onError?.(asProtocolError(error, 'ListTasks'));
+    } finally {
+      this.fetching.delete(key);
+    }
+  }
+
+  /** The asks of every thread of mine that is not closed. */
+  private async loadOpenAsks(): Promise<void> {
+    const threads = this.store.getState().threads;
+    for (const contextId of this.store.getState().threadOrder) {
+      if (threads[contextId] && !threads[contextId].thread.closed) await this.loadAsks(contextId);
     }
   }
 
@@ -197,13 +276,14 @@ export class ProtocolSession {
     this.store.setMembers(contextId, members);
   }
 
-  /** Open a thread: who is in it, and its newest messages. */
+  /** Open a thread: who is in it, its newest messages, and its asks. */
   async openThread(contextId: string): Promise<void> {
     this.opened.add(contextId);
     if (!(contextId in this.store.getState().threads)) this.store.upsertThread(await this.client.getThread({ contextId }));
     const [, page] = await Promise.all([
       this.loadMembers(contextId),
       this.client.listMessages({ contextId, pageSize: this.pageSize }),
+      this.loadAsks(contextId),
     ]);
     this.store.addMessages(contextId, page.messages);
   }
@@ -217,28 +297,42 @@ export class ProtocolSession {
     return page.messages.length > 0 && page.nextPageToken !== '';
   }
 
+  /** A thread's messages from its oldest held one on, every page: edits and deletes made meanwhile are seen, not only new messages. */
+  private async rereadMessages(contextId: string): Promise<void> {
+    const held = this.store.getState().messages[contextId] ?? [];
+    const afterSeq = (held.find((m) => m.seq !== undefined)?.seq ?? 1) - 1;
+    let pageToken = '';
+    do {
+      // A pageToken continues the same query, and wins over afterSeq.
+      const page = await this.client.listMessages(pageToken ? { contextId, pageSize: this.pageSize, pageToken } : { contextId, afterSeq, pageSize: this.pageSize });
+      this.store.addMessages(contextId, page.messages);
+      pageToken = page.messages.length === 0 ? '' : page.nextPageToken;
+    } while (pageToken);
+  }
+
   /**
-   * Read again what a lag or a reset may have hidden: the thread list, the read
-   * state, and every opened thread from its oldest held message on (so edits
-   * and deletes made meanwhile are seen, not only new messages).
+   * Read again what a lag, a reset or a skipped frame may have hidden: the
+   * thread list, the read state, the asks (one resolved meanwhile must close
+   * for me), and every opened thread from its oldest held message on.
    */
   async resync(): Promise<void> {
+    if (this.resyncing) {
+      this.resyncAgain = true;
+      return;
+    }
+    this.resyncing = true;
     try {
-      await this.loadThreads();
-      for (const contextId of this.opened) {
-        const held = this.store.getState().messages[contextId] ?? [];
-        let afterSeq = (held.find((m) => m.seq !== undefined)?.seq ?? 1) - 1;
-        for (;;) {
-          const page = await this.client.listMessages({ contextId, afterSeq, pageSize: this.pageSize });
-          this.store.addMessages(contextId, page.messages);
-          const last = page.messages.map((m) => threadMessage.peek(m)?.seq ?? 0).reduce((a, b) => Math.max(a, b), afterSeq);
-          if (page.messages.length === 0 || page.nextPageToken === '' || last === afterSeq) break;
-          afterSeq = last;
-        }
-      }
+      do {
+        this.resyncAgain = false;
+        await this.loadThreads();
+        await this.loadOpenAsks();
+        for (const contextId of this.opened) await this.rereadMessages(contextId);
+      } while (this.resyncAgain);
       this.store.caughtUp();
     } catch (error) {
       this.options.onError?.(asProtocolError(error));
+    } finally {
+      this.resyncing = false;
     }
   }
 
@@ -278,14 +372,25 @@ export class ProtocolSession {
     return contextId || undefined;
   }
 
-  /** Answer an ask: a reply to its thread that names it. `data` fills its form. */
+  /**
+   * Answer an ask: a message in the ask's task (`taskId`) that replies to the
+   * message that asked (`replyTo`) and names the ask (`elicitationIds`). It
+   * makes no new task: the hub answers with the ask's task. `data` fills its
+   * form.
+   */
   async answer(askKey: string, reply: { text: string; data?: JsonValue; formId?: string }, options: SendOptions = {}): Promise<MessageView | undefined> {
     const view = this.store.getState().asks[askKey];
-    if (!view || view.ask.thread === undefined) throw asProtocolError(new Error(`no such ask: ${askKey}`));
+    if (!view || view.contextId === undefined) throw localError('invalid', `no such ask: ${askKey}`);
     // Always a text part: a client that draws no form still reads the answer.
     const parts: Part[] = [{ text: reply.text }];
     if (reply.data !== undefined) parts.push(structuredInputPart(reply.data, reply.formId));
-    return this.send(view.ask.thread, parts, { ...options, elicitationIds: [view.ask.id] });
+    const replyTo = view.messageId ?? options.replyTo;
+    return this.send(view.contextId, parts, {
+      ...options,
+      taskId: view.taskId,
+      ...(replyTo !== undefined ? { replyTo } : {}),
+      elicitationIds: [view.elicitationId],
+    });
   }
 
   /** Mark a thread read up to a `seq`; default, its newest message. */

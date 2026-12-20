@@ -66,13 +66,13 @@ export function useMessages(contextId: string, store?: ProtocolStore): MessageVi
   return useProtocolState(selector, store);
 }
 
-/** How far a message I sent has got: accepted, handed, read or failed. */
+/** How far a message I sent has got, in delivery/v1's states (`deliveryStep` gives a screen's word for one). */
 export function useDeliveryTrail(messageId: string, store?: ProtocolStore): DeliveryTrail | undefined {
   const selector = useMemo(() => selectDeliveryTrail(messageId), [messageId]);
   return useProtocolState(selector, store);
 }
 
-/** The asks I may answer that nobody has answered yet. */
+/** The asks the hub says I may answer that nobody has answered yet. */
 export function useOpenAsks(store?: ProtocolStore): AskView[] {
   return useProtocolState(selectOpenAsks, store);
 }

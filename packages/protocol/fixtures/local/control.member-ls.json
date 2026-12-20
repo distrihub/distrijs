@@ -1,0 +1,36 @@
+{
+  "about": "A control method is resource.verb, and ls is paged. No A2A header: control is not A2A.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "member.ls",
+      "params": {
+        "pageSize": 2
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "members": [
+          {
+            "id": "m_ana",
+            "handle": "ana",
+            "kind": "person",
+            "name": "Ana Lima"
+          },
+          {
+            "id": "m_ravi",
+            "handle": "ravi",
+            "kind": "person",
+            "name": "Ravi Shah"
+          }
+        ],
+        "nextPageToken": ""
+      }
+    }
+  }
+}

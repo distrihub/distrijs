@@ -17,10 +17,10 @@ import {
   type TaskPushNotificationConfig,
 } from './a2a';
 import { threadEventSchema, type ThreadEvent } from './events';
-import { DELIVERY_URI, REVISIONS_URI, THREAD_URI } from './extensions';
+import { deliveryUpdateSchema, DELIVERY_URI, REVISIONS_URI, THREAD_URI, type DeliveryUpdate } from './extensions';
 import {
-  deliveryRecordSchema, memberObjectSchema, readStateSchema, threadObjectSchema, THREAD_KINDS, WIRE_ROLES,
-  type DeliveryRecord, type MemberObject, type ReadState, type ThreadKind, type ThreadObject, type WireRole,
+  LEVELS, readStateSchema, threadMemberSchema, threadSchema, THREAD_KINDS, THREAD_ROLES,
+  type Level, type ReadState, type Thread, type ThreadKind, type ThreadMember, type ThreadRole,
 } from './model';
 import { arr, bool, int, obj, oneOf, opt, str, struct, type JsonObject, type JsonValue, type Schema } from './schema';
 
@@ -33,14 +33,15 @@ export interface Page {
 
 // thread/v1
 export interface ListThreadsParams extends Page { kind?: ThreadKind }
-export interface ListThreadsResult { threads: ThreadObject[]; nextPageToken: string }
+export interface ListThreadsResult { threads: Thread[]; nextPageToken: string }
 export interface GetThreadParams { contextId: string }
 export interface ListMembersParams extends Page { contextId: string }
-export interface ListMembersResult { members: MemberObject[]; nextPageToken: string }
-export interface AddMemberParams { contextId: string; memberId: string; role?: WireRole }
-export interface RemoveMemberParams { contextId: string; memberId: string }
-/** `afterSeq` or `beforeSeq`, never both. */
-export interface ListMessagesParams { contextId: string; afterSeq?: number; beforeSeq?: number; replyTo?: string; pageSize?: number }
+export interface ListMembersResult { members: ThreadMember[]; nextPageToken: string }
+/**
+ * `afterSeq` reads forward, `beforeSeq` back, never both; with neither, the
+ * newest page. A `pageToken` continues the same query and wins over both.
+ */
+export interface ListMessagesParams extends Page { contextId: string; afterSeq?: number; beforeSeq?: number; replyTo?: string }
 export interface ListMessagesResult { messages: Message[]; nextPageToken: string }
 export interface LeaveThreadParams { contextId: string }
 export interface SetTypingParams { contextId: string }
@@ -53,7 +54,7 @@ export interface MarkReadResult { lastReadSeq: number; unread: number }
 export interface GetReadStateParams { contextIds: string[] }
 export interface GetReadStateResult { states: ReadState[] }
 export interface ListDeliveriesParams extends Page { messageId: string }
-export interface ListDeliveriesResult { deliveries: DeliveryRecord[]; nextPageToken: string }
+export interface ListDeliveriesResult { deliveries: DeliveryUpdate[]; nextPageToken: string }
 
 // revisions/v1
 export interface EditMessageParams { messageId: string; parts: Part[]; ifRev?: number }
@@ -75,10 +76,8 @@ export interface CommsMethods {
   GetExtendedAgentCard: [GetExtendedAgentCardRequest, AgentCard];
   // thread/v1
   ListThreads: [ListThreadsParams, ListThreadsResult];
-  GetThread: [GetThreadParams, ThreadObject];
+  GetThread: [GetThreadParams, Thread];
   ListMembers: [ListMembersParams, ListMembersResult];
-  AddMember: [AddMemberParams, Empty];
-  RemoveMember: [RemoveMemberParams, Empty];
   ListMessages: [ListMessagesParams, ListMessagesResult];
   LeaveThread: [LeaveThreadParams, Empty];
   SetTyping: [SetTypingParams, Empty];
@@ -108,8 +107,6 @@ export const METHOD_EXTENSION: Partial<Record<CommsMethod | StreamMethod, string
   ListThreads: THREAD_URI,
   GetThread: THREAD_URI,
   ListMembers: THREAD_URI,
-  AddMember: THREAD_URI,
-  RemoveMember: THREAD_URI,
   ListMessages: THREAD_URI,
   LeaveThread: THREAD_URI,
   SetTyping: THREAD_URI,
@@ -127,7 +124,8 @@ export const METHOD_EXTENSION: Partial<Record<CommsMethod | StreamMethod, string
  * Control methods, `resource.verb`: `[params, result]`.
  *
  * The shared ones are named here with what CONTRACT.md fixes about them (`ls`
- * is paged, `set` and `rm` take `ids[]`); their other inputs and their results
+ * is paged, `set` and `rm` take `ids[]`, `thread.add` and `thread.drop` put
+ * members in a thread and take them out); their other inputs and their results
  * are not fixed yet and stay open. A product adds its own:
  *
  * ```ts
@@ -150,6 +148,8 @@ export interface ControlMethods {
   'thread.new': [JsonObject, JsonObject];
   'thread.set': [ControlSetParams, JsonObject];
   'thread.rm': [ControlRemoveParams, JsonObject];
+  'thread.add': [ThreadAddParams, JsonObject];
+  'thread.drop': [ThreadDropParams, JsonObject];
   'tag.ls': [ControlListParams, JsonObject];
   'tag.show': [ControlShowParams, JsonObject];
   'tag.new': [JsonObject, JsonObject];
@@ -163,6 +163,13 @@ export interface ControlListParams extends Page { [key: string]: JsonValue | und
 export interface ControlShowParams { id: string; [key: string]: JsonValue | undefined }
 export interface ControlSetParams { ids: string[]; [key: string]: JsonValue | undefined }
 export interface ControlRemoveParams { ids: string[]; [key: string]: JsonValue | undefined }
+
+/** One member to put in a thread. */
+export interface ThreadAddMember { member: string; role?: ThreadRole; level?: Level }
+/** `thread.add`: `id` is the thread. thread/v1 has no `AddMember`: who is in a thread is control. */
+export interface ThreadAddParams { id: string; members: ThreadAddMember[] }
+/** `thread.drop`: `id` is the thread, `members` the ids to take out. */
+export interface ThreadDropParams { id: string; members: string[] }
 
 export type ControlMethod = keyof ControlMethods;
 
@@ -203,17 +210,15 @@ export const METHOD_SCHEMAS: Record<CommsMethod | StreamMethod, MethodSchema> = 
 
   ListThreads: unary(
     obj<ListThreadsParams>('ListThreads', { kind: opt(oneOf('thread kind', THREAD_KINDS)), ...page }),
-    obj<ListThreadsResult>('ListThreads result', { threads: arr(threadObjectSchema), nextPageToken: str }),
+    obj<ListThreadsResult>('ListThreads result', { threads: arr(threadSchema), nextPageToken: str }),
   ),
-  GetThread: unary(obj<GetThreadParams>('GetThread', { contextId: str }), threadObjectSchema),
+  GetThread: unary(obj<GetThreadParams>('GetThread', { contextId: str }), threadSchema),
   ListMembers: unary(
     obj<ListMembersParams>('ListMembers', { contextId: str, ...page }),
-    obj<ListMembersResult>('ListMembers result', { members: arr(memberObjectSchema), nextPageToken: str }),
+    obj<ListMembersResult>('ListMembers result', { members: arr(threadMemberSchema), nextPageToken: str }),
   ),
-  AddMember: unary(obj<AddMemberParams>('AddMember', { contextId: str, memberId: str, role: opt(oneOf('role', WIRE_ROLES)) }), emptySchema),
-  RemoveMember: unary(obj<RemoveMemberParams>('RemoveMember', { contextId: str, memberId: str }), emptySchema),
   ListMessages: unary(
-    obj<ListMessagesParams>('ListMessages', { contextId: str, afterSeq: opt(int), beforeSeq: opt(int), replyTo: opt(str), pageSize: opt(int) }, { atMostOne: [['afterSeq', 'beforeSeq']] }),
+    obj<ListMessagesParams>('ListMessages', { contextId: str, afterSeq: opt(int), beforeSeq: opt(int), replyTo: opt(str), ...page }, { atMostOne: [['afterSeq', 'beforeSeq']] }),
     obj<ListMessagesResult>('ListMessages result', { messages: arr(messageSchema), nextPageToken: str }),
   ),
   LeaveThread: unary(obj<LeaveThreadParams>('LeaveThread', { contextId: str }), emptySchema),
@@ -229,7 +234,7 @@ export const METHOD_SCHEMAS: Record<CommsMethod | StreamMethod, MethodSchema> = 
   ),
   ListDeliveries: unary(
     obj<ListDeliveriesParams>('ListDeliveries', { messageId: str, ...page }),
-    obj<ListDeliveriesResult>('ListDeliveries result', { deliveries: arr(deliveryRecordSchema), nextPageToken: str }),
+    obj<ListDeliveriesResult>('ListDeliveries result', { deliveries: arr(deliveryUpdateSchema), nextPageToken: str }),
   ),
 
   EditMessage: unary(obj<EditMessageParams>('EditMessage', { messageId: str, parts: arr(partSchema), ifRev: opt(int) }), messageSchema),
@@ -254,3 +259,19 @@ export function methodSchema(method: string): MethodSchema | undefined {
 
 /** The schema of a control method's params and result: any JSON object, until CONTRACT.md fixes them. */
 export const CONTROL_SCHEMA: MethodSchema = { params: struct, result: struct };
+
+/** The control methods whose params the contract fixes. */
+export const CONTROL_SCHEMAS: { [method: string]: MethodSchema } = {
+  'thread.add': {
+    params: obj<ThreadAddParams>('thread.add', {
+      id: str,
+      members: arr(obj<ThreadAddMember>('thread.add member', { member: str, role: opt(oneOf('thread role', THREAD_ROLES)), level: opt(oneOf('level', LEVELS)) })),
+    }),
+    result: struct,
+  },
+  'thread.drop': { params: obj<ThreadDropParams>('thread.drop', { id: str, members: arr(str) }), result: struct },
+};
+
+export function controlSchema(method: string): MethodSchema {
+  return Object.prototype.hasOwnProperty.call(CONTROL_SCHEMAS, method) ? CONTROL_SCHEMAS[method] : CONTROL_SCHEMA;
+}

@@ -1,0 +1,12 @@
+{
+  "about": "The same task without delivery/v1: ordinary task states only.",
+  "type": "Task",
+  "value": {
+    "id": "task-eng-414",
+    "contextId": "th_eng",
+    "status": {
+      "state": "TASK_STATE_SUBMITTED",
+      "timestamp": "2026-12-20T10:00:00Z"
+    }
+  }
+}

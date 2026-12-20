@@ -1,0 +1,27 @@
+{
+  "about": "set takes ids[].",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.set",
+      "params": {
+        "ids": [
+          "th_eng"
+        ],
+        "name": "engineering (3.0)"
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "changed": [
+          "th_eng"
+        ]
+      }
+    }
+  }
+}

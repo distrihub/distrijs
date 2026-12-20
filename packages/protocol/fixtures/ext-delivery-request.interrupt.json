@@ -1,7 +1,0 @@
-{
-  "about": "delivery/v1 on the request.",
-  "value": {
-    "mode": "interrupt",
-    "notify": "silent"
-  }
-}

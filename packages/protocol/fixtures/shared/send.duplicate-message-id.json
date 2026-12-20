@@ -1,0 +1,55 @@
+{
+  "about": "The same messageId from the same sender within 24 hours: the hub answers the first result (the same task, as it now stands) and makes no second message, task or delivery.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-d-3",
+          "contextId": "th_ana_ravi",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Lunch at one?"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-d-3",
+          "contextId": "th_ana_ravi",
+          "status": {
+            "state": "TASK_STATE_COMPLETED",
+            "timestamp": "2026-12-20T10:00:09Z"
+          },
+          "metadata": {
+            "https://distri.dev/a2a/extensions/delivery/v1": {
+              "counts": {
+                "queued": 0,
+                "delivered": 0,
+                "read": 1,
+                "rejected": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

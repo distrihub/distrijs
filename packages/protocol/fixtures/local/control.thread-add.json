@@ -1,0 +1,35 @@
+{
+  "about": "thread.add puts members in a thread, each with a role and a level if not the defaults. thread/v1 has no AddMember.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.add",
+      "params": {
+        "id": "th_eng",
+        "members": [
+          {
+            "member": "m_ravi"
+          },
+          {
+            "member": "m_guest",
+            "role": "guest",
+            "level": "mentions"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "added": [
+          "m_ravi",
+          "m_guest"
+        ]
+      }
+    }
+  }
+}

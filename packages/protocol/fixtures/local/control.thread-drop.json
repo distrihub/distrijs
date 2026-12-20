@@ -1,0 +1,27 @@
+{
+  "about": "thread.drop takes members out of a thread. thread/v1 has no RemoveMember.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.drop",
+      "params": {
+        "id": "th_eng",
+        "members": [
+          "m_guest"
+        ]
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "dropped": [
+          "m_guest"
+        ]
+      }
+    }
+  }
+}

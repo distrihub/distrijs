@@ -1,0 +1,142 @@
+{
+  "about": "A member raises an ask: a message of kind ask with ask/v1 on it (the question, the choices, who may answer, people only, when it expires, and that the asker's work waits). The hub makes the elicitation on that message's task, blocked because the request says blocking, and keeps who may answer in the elicitation's own ask/v1.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-ask-1",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/addressing/v1": {
+              "kind": "ask"
+            },
+            "https://distri.dev/a2a/extensions/ask/v1": {
+              "prompt": "Ship 0.12.0 to production?",
+              "choices": [
+                "Ship",
+                "Hold"
+              ],
+              "mayAnswer": [
+                {
+                  "kind": "team",
+                  "id": "team_release"
+                }
+              ],
+              "peopleOnly": true,
+              "expiresAt": "2026-12-20T12:00:00Z",
+              "blocking": true
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/addressing/v1",
+            "https://distri.dev/a2a/extensions/ask/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-ask-1",
+          "contextId": "th_eng",
+          "status": {
+            "state": "TASK_STATE_WORKING",
+            "timestamp": "2026-12-20T10:00:00Z",
+            "message": {
+              "messageId": "msg-ask-1-status",
+              "contextId": "th_eng",
+              "role": "ROLE_AGENT",
+              "parts": [
+                {
+                  "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+                }
+              ],
+              "taskId": "task-ask-1",
+              "metadata": {
+                "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                  "elicitations": [
+                    {
+                      "elicitationId": "e1",
+                      "state": "ELICITATION_STATE_BLOCKED",
+                      "data": {
+                        "prompt": "Ship 0.12.0 to production?",
+                        "choices": [
+                          "Ship",
+                          "Hold"
+                        ]
+                      },
+                      "metadata": {
+                        "https://distri.dev/a2a/extensions/ask/v1": {
+                          "mayAnswer": [
+                            {
+                              "kind": "team",
+                              "id": "team_release"
+                            }
+                          ],
+                          "peopleOnly": true,
+                          "expiresAt": "2026-12-20T12:00:00Z"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "extensions": [
+                "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+              ]
+            }
+          },
+          "metadata": {
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+              "elicitations": [
+                {
+                  "elicitationId": "e1",
+                  "state": "ELICITATION_STATE_BLOCKED",
+                  "data": {
+                    "prompt": "Ship 0.12.0 to production?",
+                    "choices": [
+                      "Ship",
+                      "Hold"
+                    ]
+                  },
+                  "metadata": {
+                    "https://distri.dev/a2a/extensions/ask/v1": {
+                      "mayAnswer": [
+                        {
+                          "kind": "team",
+                          "id": "team_release"
+                        }
+                      ],
+                      "peopleOnly": true,
+                      "expiresAt": "2026-12-20T12:00:00Z"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

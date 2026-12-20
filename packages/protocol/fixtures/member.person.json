@@ -1,9 +1,0 @@
-{
-  "about": "A person. The id never changes; the handle can be renamed.",
-  "value": {
-    "id": "m_asha",
-    "handle": "asha",
-    "kind": "person",
-    "name": "Asha Rao"
-  }
-}

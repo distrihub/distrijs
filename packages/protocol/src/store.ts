@@ -7,9 +7,14 @@
  * something the hub sent (a method's result, a stream event) or something the
  * app is about to send (a pending message). Applying the same input twice
  * changes nothing, and inputs that arrive out of order settle to the same
- * state: a message is placed by its `seq`, a change wins by its `rev`, a
- * delete is final, a delivery only moves forward, a resolved ask stays
- * resolved.
+ * state: a message is placed by its `seq`, the higher `rev` wins (every edit,
+ * delete, reaction and pin adds one), a delete is final, a delivery only moves
+ * forward, a resolved ask stays resolved. Who may answer an ask is the hub's
+ * word (`mine`), never worked out here.
+ *
+ * An event it cannot apply (a change of a type this version does not know, or
+ * one that does not carry what its type carries) is skipped, never thrown on:
+ * `applyEvent` says so, and the session reads the thread again.
  *
  * No framework: `subscribe` and `getState` are all a view layer needs (they
  * are the two arguments of React's `useSyncExternalStore`). State objects are
@@ -18,25 +23,20 @@
  */
 import type { Message, StreamResponse, Task, TaskStatusUpdateEvent } from './a2a';
 import type { ErrorShape } from './errors';
-import { isMessageChange, isTypingChange, type MessageChange, type ThreadEvent } from './events';
+import { knownChange, type MessageRevisedChange, type ThreadEvent } from './events';
 import {
-  addressing, deliveryStatus, deliveryTask, elicitationTask, messageKindOf, revisions, sender, threadMessage,
-  type DeliveryCounts, type DeliveryStatusData, type DeliveryWireState, type Elicitation, type MessageKind,
-  type Reaction, type RevisionsData, type SenderData, type Target,
+  addressing, ask as askExt, askDataSchema, deliveryTask, deliveryUpdate, elicitationReply, elicitationTask, formOf,
+  messageKindOf, outcomeOf, revisions, sender, threadMessage,
+  type AskOutcome, type DeliveryCounts, type DeliveryState, type DeliveryUpdate, type Elicitation,
+  type ElicitationState, type MessageKind, type Reaction, type RevisionsData, type SenderData, type Target,
 } from './extensions';
-import {
-  askFromElicitation, deliveryStateFromWire,
-  type Ask, type DeliveryRecord, type DeliveryState, type MemberObject, type ReadState, type ThreadObject,
-} from './model';
+import type { ReadState, Thread, ThreadMember } from './model';
+import { accepts, type JsonValue } from './schema';
 import type { StreamStatus } from './stream';
 
-/** Who is looking. Asks and unread counts are relative to this member. */
+/** Who is looking. `mine` on a message and `answeredByMe` on an ask are relative to this member. */
 export interface Me {
   id: string;
-  kind?: 'person' | 'agent';
-  /** Ids of my teams and roles, for asks addressed to one. */
-  teams?: string[];
-  roles?: string[];
 }
 
 export interface TypingMember {
@@ -46,10 +46,15 @@ export interface TypingMember {
 }
 
 export interface ThreadView {
-  thread: ThreadObject;
+  thread: Thread;
   /** The participants, once listed. */
-  members?: MemberObject[];
+  members?: ThreadMember[];
   lastReadSeq: number;
+  /**
+   * The hub's count (`GetReadState`, `MarkRead`). Between two reads of it, a
+   * message that arrives on the stream from someone else adds one: a guess to
+   * draw with, which the hub's next number replaces.
+   */
   unread: number;
   /** Unread messages that mention me. */
   mentions: number;
@@ -90,23 +95,21 @@ export interface MessageView {
 export interface ReceiverDelivery {
   receiver: string;
   state: DeliveryState;
-  /** The state as the wire spelt it. */
-  wire: DeliveryWireState;
   at: string;
   reason?: string;
 }
 
-/** How far a message I sent has got. */
+/** How far a message I sent has got, in delivery/v1's states. `deliveryStep` gives a screen's word for one. */
 export interface DeliveryTrail {
   messageId: string;
   taskId?: string;
   /**
    * Where it stands as a whole: the least far of its receivers, leaving out
-   * those it failed for; `failed` when it failed for all of them or the hub
-   * refused the send.
+   * those it was rejected for; `rejected` when it was rejected for all of
+   * them.
    */
   state: DeliveryState;
-  /** Why, when a receiver was rejected or the send was refused. */
+  /** Why, when a receiver was rejected. */
   reason?: string;
   /** Each state the trail has stood at, in the order it got there. */
   steps: DeliveryState[];
@@ -115,15 +118,38 @@ export interface DeliveryTrail {
   counts?: DeliveryCounts;
 }
 
+/** An ask as the hub's elicitation says it, with what the store knows beside it. */
 export interface AskView {
   /** `<taskId>:<elicitationId>`. */
   key: string;
-  ask: Ask;
+  elicitationId: string;
+  /** The task of the message that asked: a reply carries it as its `taskId`. */
+  taskId: string;
+  contextId?: string;
+  /** The message that asked, once the store has seen it: a reply names it as `replyTo`. */
+  messageId?: string;
+  state: ElicitationState;
   open: boolean;
-  /** Whether I am one of those who may answer. */
+  /** An open ask that holds its task's work until it is answered. */
+  blocking: boolean;
+  /** The question, in words. */
+  prompt?: string;
+  choices?: string[];
+  /** The JSON Schema of its form. */
+  form?: JsonValue;
+  mayAnswer: Target[];
+  peopleOnly: boolean;
+  expiresAt?: string;
+  /** Whether I may answer: the hub's word. `false` until the hub has said. */
   mine: boolean;
-  /** Resolved by a message I sent. */
+  /** How it ended, when it is resolved. */
+  outcome?: AskOutcome;
+  /** The reply that resolved it; absent when the hub closed it. */
+  resolvedBy?: string;
+  /** Resolved by me. */
   answeredByMe: boolean;
+  /** The elicitation as the hub last sent it. */
+  elicitation: Elicitation;
 }
 
 /** The thread stream, as far as a screen cares. Its cursor is not here (it moves with every event): ask the session. */
@@ -150,7 +176,7 @@ export interface ProtocolState {
   stream: StreamState;
 }
 
-const RANK: Record<DeliveryState, number> = { accepted: 0, handed: 1, read: 2, failed: 3 };
+const RANK: Record<DeliveryState, number> = { queued: 0, delivered: 1, interrupted: 1, read: 2, rejected: 3 };
 const NO_MESSAGES: MessageView[] = [];
 
 function placeOf(view: MessageView): number {
@@ -162,34 +188,31 @@ function sortViews(views: MessageView[]): MessageView[] {
   return views.map((v, i) => ({ v, i })).sort((a, b) => placeOf(a.v) - placeOf(b.v) || a.i - b.i).map((x) => x.v);
 }
 
-function mayAnswer(me: Me, ask: Ask): boolean {
-  if (ask.people_only && me.kind === 'agent') return false;
-  if (ask.may_answer.length === 0) return true;
-  return ask.may_answer.some((t: Target) => {
-    if (t.kind === 'everyone') return true;
-    if (t.kind === 'member') return t.id === me.id;
-    if (t.kind === 'team') return t.id !== undefined && (me.teams ?? []).includes(t.id);
-    return t.id !== undefined && (me.roles ?? []).includes(t.id);
-  });
-}
-
 function summarise(trail: DeliveryTrail): Pick<DeliveryTrail, 'state' | 'reason'> {
-  const live = trail.receivers.filter((r) => r.state !== 'failed');
-  const failed = trail.receivers.find((r) => r.state === 'failed');
+  const live = trail.receivers.filter((r) => r.state !== 'rejected');
+  const rejected = trail.receivers.find((r) => r.state === 'rejected');
   if (trail.receivers.length > 0) {
-    if (live.length === 0) return { state: 'failed', reason: failed?.reason };
+    if (live.length === 0) return { state: 'rejected', reason: rejected?.reason };
     const least = live.reduce((a, b) => (RANK[b.state] < RANK[a.state] ? b : a));
-    return { state: least.state, reason: failed?.reason };
+    return { state: least.state, reason: rejected?.reason };
   }
   const c = trail.counts;
   if (c && c.queued + c.delivered + c.read + c.rejected > 0) {
-    if (c.queued > 0) return { state: 'accepted' };
-    if (c.delivered > 0) return { state: 'handed' };
+    if (c.queued > 0) return { state: 'queued' };
+    if (c.delivered > 0) return { state: 'delivered' };
     if (c.read > 0) return { state: 'read' };
-    return { state: 'failed' };
+    return { state: 'rejected' };
   }
   return { state: trail.state, reason: trail.reason };
 }
+
+/** A deleted message: its id, its place and its sender, and nothing of what it said or of how it was revised. */
+function tombstoneOf(message: Message): Message {
+  return { ...revisions.remove(message), parts: [] };
+}
+
+/** What the store did with an event: applied it, or could not and the thread must be read again. */
+export type EventOutcome = 'applied' | 'reread';
 
 export class ProtocolStore {
   readonly me: Me;
@@ -206,12 +229,16 @@ export class ProtocolStore {
   /** Where each message is. */
   private readonly threadOfMessage = new Map<string, string>();
   private readonly messageOfTask = new Map<string, string>();
+  /** The message that asked, by its task: the one whose kind is `ask`. */
+  private readonly askMessageOfTask = new Map<string, string>();
+  /** Asks whose `mine` the hub has said. */
+  private readonly mineSaid = new Set<string>();
   /** Ids of messages I sent, to know my own reply when it resolves an ask. */
   private readonly sentByMe = new Set<string>();
   /** Changes that arrived before their message. */
-  private readonly earlyChanges = new Map<string, MessageChange[]>();
+  private readonly earlyChanges = new Map<string, MessageRevisedChange[]>();
   /** Delivery states that arrived before the task was tied to its message. */
-  private readonly earlyDeliveries = new Map<string, DeliveryStatusData[]>();
+  private readonly earlyDeliveries = new Map<string, DeliveryUpdate[]>();
 
   constructor(me: Me) {
     this.me = me;
@@ -232,13 +259,13 @@ export class ProtocolStore {
   // ── Threads ────────────────────────────────────────────────────────────────
 
   /** The hub's list of my threads, in its order. Threads it no longer lists are dropped. */
-  setThreads(threads: ThreadObject[]): void {
+  setThreads(threads: Thread[]): void {
     const next: ProtocolState['threads'] = {};
     for (const thread of threads) next[thread.id] = this.threadView(thread);
     this.set({ threads: next, threadOrder: threads.map((t) => t.id) });
   }
 
-  upsertThread(thread: ThreadObject): void {
+  upsertThread(thread: Thread): void {
     const known = thread.id in this.state.threads;
     this.set({
       threads: { ...this.state.threads, [thread.id]: this.threadView(thread) },
@@ -246,7 +273,7 @@ export class ProtocolStore {
     });
   }
 
-  private threadView(thread: ThreadObject): ThreadView {
+  private threadView(thread: Thread): ThreadView {
     const old = this.state.threads[thread.id];
     if (!old) return { thread, lastReadSeq: 0, unread: 0, mentions: 0, typing: [] };
     // A message may already have moved lastSeq past what this listing saw.
@@ -259,8 +286,24 @@ export class ProtocolStore {
     return { ...this.state.threads, [contextId]: patch(view) };
   }
 
-  setMembers(contextId: string, members: MemberObject[]): void {
+  setMembers(contextId: string, members: ThreadMember[]): void {
     this.set({ threads: this.patchThread(contextId, (v) => ({ ...v, members })) });
+  }
+
+  /** One member joined, left or changed. Only a list that was loaded is kept current: the rest is read when the thread is opened. */
+  private putMember(contextId: string, member: ThreadMember): void {
+    const view = this.state.threads[contextId];
+    if (!view?.members) return;
+    const at = view.members.findIndex((m) => m.id === member.id);
+    const members = at === -1 ? [...view.members, member] : view.members.map((m, i) => (i === at ? member : m));
+    this.set({ threads: this.patchThread(contextId, (v) => ({ ...v, members })) });
+  }
+
+  /** An event that takes a seq moves the thread's newest seq, whatever it is: an edit has one of its own. */
+  private sawSeq(contextId: string, seq: number | undefined): void {
+    const view = this.state.threads[contextId];
+    if (seq === undefined || !view || seq <= view.thread.lastSeq) return;
+    this.set({ threads: this.patchThread(contextId, (v) => ({ ...v, thread: { ...v.thread, lastSeq: seq } })) });
   }
 
   /** The hub's read state (`GetReadState`, or the result of `MarkRead`). */
@@ -301,7 +344,13 @@ export class ProtocolStore {
       if (old) list[at] = view;
       else list.push(view);
       this.threadOfMessage.set(view.id, contextId);
-      if (view.taskId !== undefined) this.tie(view.taskId, view.id);
+      // A reply that answers an ask is a message in the ask's task: the task stays tied to the message that asked.
+      const answers = elicitationReply.peek(message) !== undefined;
+      if (view.taskId !== undefined && !answers) this.tie(view.taskId, view.id);
+      if (view.taskId !== undefined && view.kind === 'ask' && !answers && !this.askMessageOfTask.has(view.taskId)) {
+        this.askMessageOfTask.set(view.taskId, view.id);
+        asks = true;
+      }
       if (view.mine) {
         this.sentByMe.add(view.id);
         asks = true;
@@ -342,7 +391,8 @@ export class ProtocolStore {
     const base: MessageView = {
       id: message.messageId,
       contextId,
-      message: deleted ? { ...message, parts: [] } : newer && old ? { ...message, parts: old.message.parts } : message,
+      // The copy of the higher rev is the message; a tombstone is the same whichever copy it was made from.
+      message: deleted ? tombstoneOf(message) : newer && old ? old.message : message,
       mine: (old?.mine ?? false) || (who !== undefined && who.id === this.me.id),
       kind: messageKindOf(message),
       status: 'sent',
@@ -367,25 +417,28 @@ export class ProtocolStore {
     return base;
   }
 
-  /** One change to one message. The higher `rev` wins whatever the order of arrival, and a delete is final. */
-  private settle(view: MessageView, change: MessageChange): MessageView {
+  /**
+   * One change to one message. The higher `rev` wins whatever the order of
+   * arrival, and a delete is final. Equal revs are the same revision, so the
+   * one held stays: a change replayed late never rolls anything back.
+   */
+  private settle(view: MessageView, change: MessageRevisedChange): MessageView {
     const r: RevisionsData = change.revisions;
     const deletes = change.type === 'message_deleted' || r.deleted === true;
     if (deletes) {
       if (view.deleted && view.rev >= r.rev) return view;
       // A tombstone keeps its place and its sender, and nothing of what it was.
-      const tombstone: MessageView = { ...view, deleted: true, rev: Math.max(view.rev, r.rev), message: { ...view.message, parts: [] }, reactions: [], pinned: false };
+      const tombstone: MessageView = { ...view, deleted: true, rev: Math.max(view.rev, r.rev), message: tombstoneOf(view.message), reactions: [], pinned: false };
       delete tombstone.editedAt;
       return tombstone;
     }
-    if (view.deleted || r.rev < view.rev) return view;
+    if (view.deleted || r.rev <= view.rev) return view;
     const next: MessageView = { ...view, rev: r.rev, reactions: r.reactions ?? [], pinned: r.pinned ?? false };
     if (r.editedAt !== undefined) next.editedAt = r.editedAt;
-    if (change.type === 'message_edited' && change.parts !== undefined) next.message = { ...view.message, parts: change.parts };
     return next;
   }
 
-  private applyChange(contextId: string, change: MessageChange): void {
+  private applyChange(contextId: string, change: MessageRevisedChange): void {
     const list = this.state.messages[contextId] ?? NO_MESSAGES;
     const at = list.findIndex((v) => v.id === change.messageId);
     if (at === -1) {
@@ -425,37 +478,41 @@ export class ProtocolStore {
     this.set({ messages: { ...this.state.messages, [contextId]: [...(this.state.messages[contextId] ?? NO_MESSAGES), view] } });
   }
 
-  /** The hub took the message: its one task, or (from a plain agent) a bare reply. */
+  /**
+   * The hub took the message: its one task, or (from a plain agent) a bare
+   * reply. A reply that answers an ask comes back with the ask's task, which
+   * is not this message's: it gets no delivery trail of its own.
+   */
   sendAccepted(messageId: string, response: { task?: Task; message?: Message }): void {
     this.sentByMe.add(messageId);
+    const sent = this.messageById(messageId);
+    const answers = sent !== undefined && elicitationReply.peek(sent.message) !== undefined;
     this.patchMessage(messageId, (v) => {
       const next: MessageView = { ...v, status: 'sent' };
       delete next.error;
       if (response.task) next.taskId = response.task.id;
       return next;
     });
-    const old = this.state.deliveries[messageId];
-    const trail: DeliveryTrail = old ?? { messageId, state: 'accepted', steps: ['accepted'], receivers: [] };
-    this.putTrail(response.task ? { ...trail, taskId: response.task.id } : trail);
+    if (!answers) {
+      const old = this.state.deliveries[messageId];
+      const trail: DeliveryTrail = old ?? { messageId, state: 'queued', steps: ['queued'], receivers: [] };
+      this.putTrail(response.task ? { ...trail, taskId: response.task.id } : trail);
+    }
     if (response.task) {
-      this.tie(response.task.id, messageId);
+      if (!answers) this.tie(response.task.id, messageId, true);
+      if (!answers && sent?.kind === 'ask') this.askMessageOfTask.set(response.task.id, messageId);
       this.applyTask(response.task);
     }
     if (response.message?.contextId) this.mergeMessages(response.message.contextId, [response.message], true);
   }
 
-  /** The send did not go through. The message stays, marked, with the reason. */
+  /**
+   * The send did not go through. The message stays, marked, with the error.
+   * There is no delivery trail to show: a refused send made no message, task
+   * or delivery on the hub (an interrupt is all or nothing).
+   */
   sendFailed(messageId: string, error: ErrorShape): void {
     this.patchMessage(messageId, (v) => ({ ...v, status: 'failed', error }));
-    const old = this.state.deliveries[messageId];
-    this.putTrail({
-      messageId,
-      taskId: old?.taskId,
-      state: 'failed',
-      reason: error.reason,
-      steps: [...(old?.steps ?? []), 'failed'],
-      receivers: old?.receivers ?? [],
-    });
   }
 
   /** Take a failed message out (the app is about to send it again, or the person gave up). */
@@ -484,8 +541,14 @@ export class ProtocolStore {
 
   // ── Deliveries ─────────────────────────────────────────────────────────────
 
-  private tie(taskId: string, messageId: string): void {
-    if (this.messageOfTask.get(taskId) === messageId) return;
+  /**
+   * A task is its sent message's. A later message in the same task (an agent's
+   * reply carries the task's id too) does not take it over: the first tie
+   * stands, unless the hub itself answered my send with the task (`mine`).
+   */
+  private tie(taskId: string, messageId: string, mine = false): void {
+    const tied = this.messageOfTask.get(taskId);
+    if (tied === messageId || (tied !== undefined && !mine)) return;
     this.messageOfTask.set(taskId, messageId);
     const waiting = this.earlyDeliveries.get(taskId);
     if (waiting) {
@@ -504,14 +567,14 @@ export class ProtocolStore {
     this.set({ deliveries: { ...this.state.deliveries, [trail.messageId]: next } });
   }
 
-  private moveDelivery(messageId: string, taskId: string | undefined, data: DeliveryStatusData | DeliveryRecord): void {
-    const old = this.state.deliveries[messageId] ?? { messageId, taskId, state: 'accepted' as const, steps: [], receivers: [] };
-    const state = deliveryStateFromWire(data.state);
+  private moveDelivery(messageId: string, taskId: string | undefined, data: DeliveryUpdate): void {
+    const old = this.state.deliveries[messageId] ?? { messageId, taskId, state: 'queued' as const, steps: [], receivers: [] };
+    const state = data.state;
     const at = old.receivers.findIndex((r) => r.receiver === data.receiver);
     const before = at === -1 ? undefined : old.receivers[at];
     // A delivery only moves forward: an older state that arrives late changes nothing.
     if (before && RANK[state] <= RANK[before.state]) return;
-    const entry: ReceiverDelivery = { receiver: data.receiver, state, wire: data.state, at: data.at };
+    const entry: ReceiverDelivery = { receiver: data.receiver, state, at: data.at };
     if (data.reason !== undefined) entry.reason = data.reason;
     const receivers = [...old.receivers];
     if (at === -1) receivers.push(entry);
@@ -520,26 +583,55 @@ export class ProtocolStore {
   }
 
   /** The rows of `ListDeliveries` for a message. */
-  setDeliveries(messageId: string, records: DeliveryRecord[]): void {
+  setDeliveries(messageId: string, records: DeliveryUpdate[]): void {
     for (const record of records) this.moveDelivery(messageId, this.state.deliveries[messageId]?.taskId, record);
   }
 
   // ── Tasks and asks ─────────────────────────────────────────────────────────
 
-  /** A task as the hub has it now (`SendMessage`'s result, `GetTask`, or a stream's snapshot). */
-  applyTask(task: Task): void {
+  /**
+   * A task as the hub has it now (`SendMessage`'s result, `GetTask`, a stream's
+   * snapshot). `listed`: it came from `ListTasks`, where the hub says for each
+   * elicitation whether the caller may answer it; one that says nothing there
+   * is not the caller's.
+   */
+  applyTask(task: Task, listed = false): void {
     const messageId = this.messageOfTask.get(task.id);
     const counts = deliveryTask.peek(task)?.counts;
     if (messageId !== undefined && counts) {
-      const old = this.state.deliveries[messageId] ?? { messageId, taskId: task.id, state: 'accepted' as const, steps: [], receivers: [] };
+      const old = this.state.deliveries[messageId] ?? { messageId, taskId: task.id, state: 'queued' as const, steps: [], receivers: [] };
       this.putTrail({ ...old, counts });
     }
+    // The message that asked is in the task's history, when the hub sends one.
+    const asking = (task.history ?? []).find((m) => messageKindOf(m) === 'ask' && elicitationReply.peek(m) === undefined);
+    if (asking && !this.askMessageOfTask.has(task.id)) this.askMessageOfTask.set(task.id, asking.messageId);
     const found = elicitationTask.peek(task)?.elicitations;
-    if (found) this.putAsks(found, { taskId: task.id, contextId: task.contextId, parts: task.status.message?.parts });
+    if (found) this.putAsks(found, { taskId: task.id, contextId: task.contextId, parts: task.status.message?.parts ?? asking?.parts }, listed);
+  }
+
+  /**
+   * Every task of a thread, as `ListTasks` listed them. An ask that was open
+   * here and that the hub no longer lists is gone: it is dropped, so nothing
+   * resolved or removed while the reader was away stays open for ever.
+   */
+  setThreadTasks(contextId: string, tasks: Task[]): void {
+    for (const task of tasks) this.applyTask(task, true);
+    const listed = new Set<string>();
+    for (const task of tasks) for (const e of elicitationTask.peek(task)?.elicitations ?? []) listed.add(`${task.id}:${e.elicitationId}`);
+    const asks = { ...this.state.asks };
+    let dropped = false;
+    for (const view of Object.values(asks)) {
+      if (view.contextId === contextId && view.open && !listed.has(view.key)) {
+        delete asks[view.key];
+        this.mineSaid.delete(view.key);
+        dropped = true;
+      }
+    }
+    if (dropped) this.set(this.askPatch(asks));
   }
 
   private applyStatus(update: TaskStatusUpdateEvent): void {
-    const delivery = deliveryStatus.peek(update);
+    const delivery = deliveryUpdate.peek(update);
     if (delivery) {
       const messageId = this.messageOfTask.get(update.taskId);
       if (messageId === undefined) {
@@ -550,34 +642,78 @@ export class ProtocolStore {
     }
     // Elicitation puts what changed on the status message, since a status has no metadata of its own.
     const changed = elicitationTask.peek(update.status.message)?.elicitations;
-    if (changed) this.putAsks(changed, { taskId: update.taskId, contextId: update.contextId, parts: update.status.message?.parts });
+    if (changed) this.putAsks(changed, { taskId: update.taskId, contextId: update.contextId, parts: update.status.message?.parts }, false);
   }
 
-  private putAsks(elicitations: Elicitation[], where: { taskId: string; contextId?: string; parts?: Message['parts'] }): void {
+  private putAsks(elicitations: Elicitation[], where: { taskId: string; contextId?: string; parts?: Message['parts'] }, listed: boolean): void {
     const asks = { ...this.state.asks };
     for (const elicitation of elicitations) {
       const key = `${where.taskId}:${elicitation.elicitationId}`;
       const old = asks[key];
+      const resolved = elicitation.state === 'ELICITATION_STATE_RESOLVED';
       // Resolved once: a late copy of the open ask does not reopen it.
-      if (old && !old.open && elicitation.state !== 'ELICITATION_STATE_RESOLVED') continue;
-      const ask = askFromElicitation(elicitation, where);
-      if (ask.form === undefined && old?.ask.form !== undefined) ask.form = old.ask.form;
-      asks[key] = { key, ask, open: ask.state === 'open', mine: mayAnswer(this.me, ask), answeredByMe: false };
+      if (old && !old.open && !resolved) continue;
+      const ours = askExt.peek(elicitation);
+      // Who may answer is the hub's word. Where it does not say (a stream's delta), what it said before stands.
+      if (ours?.mine !== undefined || listed) this.mineSaid.add(key);
+      const view: AskView = {
+        key,
+        elicitationId: elicitation.elicitationId,
+        taskId: where.taskId,
+        state: elicitation.state,
+        open: !resolved,
+        blocking: elicitation.state === 'ELICITATION_STATE_BLOCKED',
+        mayAnswer: ours?.mayAnswer ?? old?.mayAnswer ?? [],
+        peopleOnly: ours?.peopleOnly ?? old?.peopleOnly ?? false,
+        mine: ours?.mine ?? (listed ? false : old?.mine ?? false),
+        answeredByMe: false,
+        elicitation,
+      };
+      const contextId = where.contextId ?? old?.contextId;
+      if (contextId !== undefined && contextId !== '') view.contextId = contextId;
+      const question = accepts(askDataSchema, elicitation.data) ? elicitation.data : undefined;
+      const prompt = question?.prompt ?? old?.prompt;
+      if (prompt !== undefined) view.prompt = prompt;
+      const choices = question?.choices ?? old?.choices;
+      if (choices !== undefined) view.choices = choices;
+      const form = question?.form ?? (where.parts ? formOf(where.parts)?.schema : undefined) ?? old?.form;
+      if (form !== undefined) view.form = form;
+      const expiresAt = ours?.expiresAt ?? old?.expiresAt;
+      if (expiresAt !== undefined) view.expiresAt = expiresAt;
+      if (resolved) {
+        const outcome = outcomeOf(elicitation.resolution);
+        if (outcome !== undefined) view.outcome = outcome;
+        if (elicitation.resolution?.messageId !== undefined) view.resolvedBy = elicitation.resolution.messageId;
+      }
+      asks[key] = view;
     }
     this.set(this.askPatch(asks));
   }
 
+  /** What the store knows beside each ask: the message that asked, and whether its answer was mine. */
   private askPatch(asks: ProtocolState['asks']): Pick<ProtocolState, 'asks' | 'openAsks'> {
     const next: ProtocolState['asks'] = {};
     for (const [key, view] of Object.entries(asks)) {
-      const by = view.ask.resolution?.message;
-      const answeredByMe = by !== undefined && this.sentByMe.has(by);
-      next[key] = answeredByMe === view.answeredByMe ? view : { ...view, answeredByMe };
+      const answeredByMe = (view.outcome?.by !== undefined && view.outcome.by === this.me.id)
+        || (view.resolvedBy !== undefined && this.sentByMe.has(view.resolvedBy));
+      const messageId = view.messageId ?? this.askMessageOfTask.get(view.taskId);
+      next[key] = answeredByMe === view.answeredByMe && messageId === view.messageId
+        ? view
+        : { ...view, answeredByMe, ...(messageId !== undefined ? { messageId } : {}) };
     }
     const open = Object.values(next).filter((a) => a.open && a.mine);
     const old = this.state.openAsks;
     const same = open.length === old.length && open.every((a, i) => a === old[i]);
     return { asks: next, openAsks: same ? old : open };
+  }
+
+  /** Threads that hold an ask whose `mine` the hub has not said yet: the session reads their tasks. */
+  threadsWithUnsaidAsks(): string[] {
+    const found = new Set<string>();
+    for (const view of Object.values(this.state.asks)) {
+      if (view.open && view.contextId !== undefined && !this.mineSaid.has(view.key)) found.add(view.contextId);
+    }
+    return [...found];
   }
 
   // ── The stream ─────────────────────────────────────────────────────────────
@@ -595,27 +731,63 @@ export class ProtocolStore {
     // An artifact update is the agent's work, not the conversation's state: the app reads it from the task.
   }
 
-  /** One event of `SubscribeToThread`. */
-  applyEvent(event: ThreadEvent): void {
+  /**
+   * One event of `SubscribeToThread`. It never throws: an event that cannot be
+   * applied (a change this version does not know, or anything malformed) is
+   * skipped and answered `reread`, and whoever feeds the store reads the
+   * thread again.
+   */
+  applyEvent(event: ThreadEvent): EventOutcome {
+    try {
+      return this.applyEventUnguarded(event);
+    } catch {
+      return 'reread';
+    }
+  }
+
+  private applyEventUnguarded(event: ThreadEvent): EventOutcome {
     if (event.a2a) {
       const item = event.a2a;
       // The event's contextId and seq are the hub's; a message that carries neither still lands in its place.
       if (item.message) this.mergeMessages(item.message.contextId || event.contextId, [item.message], true, event.seq);
       else this.applyStreamResponse(item);
-    } else if (event.change) {
-      const change = event.change;
-      if (isMessageChange(change)) {
-        this.applyChange(event.contextId, change);
-      } else if (isTypingChange(change)) {
-        const typing: TypingMember = { memberId: change.memberId, at: event.at };
-        this.set({ threads: this.patchThread(event.contextId, (v) => ({ ...v, typing: [...v.typing.filter((t) => t.memberId !== typing.memberId), typing] })) });
-      }
-      // Any other change is one this version does not know: the session reads the thread again.
-    } else if (event.lagged) {
-      this.set({ stream: { ...this.state.stream, lagged: true } });
-    } else if (event.reset) {
-      this.set({ stream: { ...this.state.stream, stale: true } });
+      return 'applied';
     }
+    if (event.change) {
+      const change = knownChange(event.change);
+      if (change === undefined) return 'reread';
+      this.sawSeq(event.contextId, event.seq);
+      switch (change.type) {
+        case 'message_edited':
+          // The message as it now is. Its own seq is the place it always had; the event's seq is the edit's.
+          this.mergeMessages(change.message.contextId || event.contextId, [change.message], false);
+          break;
+        case 'message_deleted':
+        case 'reaction':
+        case 'pin':
+          this.applyChange(event.contextId, change);
+          break;
+        case 'member_joined':
+        case 'member_left':
+          this.putMember(event.contextId, change.member);
+          break;
+        case 'thread_updated':
+          this.upsertThread(change.thread);
+          break;
+        case 'typing': {
+          const typing: TypingMember = { memberId: change.memberId, at: event.at };
+          this.set({ threads: this.patchThread(event.contextId, (v) => ({ ...v, typing: [...v.typing.filter((t) => t.memberId !== typing.memberId), typing] })) });
+          break;
+        }
+        case 'read':
+          // How far is the hub's to say (`GetReadState`); the session asks when it was me.
+          break;
+      }
+      return 'applied';
+    }
+    if (event.lagged) this.set({ stream: { ...this.state.stream, lagged: true } });
+    else if (event.reset) this.set({ stream: { ...this.state.stream, stale: true } });
+    return 'applied';
   }
 
   setStreamStatus(status: StreamState['status']): void {

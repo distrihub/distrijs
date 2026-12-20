@@ -1,0 +1,11 @@
+{
+  "about": "An agent, with the address of its own A2A card: a plain A2A client names it by that.",
+  "type": "Member",
+  "value": {
+    "id": "m_builder",
+    "handle": "canopy/builder",
+    "kind": "agent",
+    "name": "Builder",
+    "cardUrl": "https://hub.example.com/a2a/canopy/builder/.well-known/agent-card.json"
+  }
+}

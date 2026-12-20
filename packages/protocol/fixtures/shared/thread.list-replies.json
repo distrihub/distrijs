@@ -1,0 +1,64 @@
+{
+  "about": "ListMessages for the replies to one message, read backwards from a sequence number.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/sender/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "ListMessages",
+      "params": {
+        "contextId": "th_eng",
+        "beforeSeq": 420,
+        "replyTo": "msg-eng-412",
+        "pageSize": 50,
+        "pageToken": "p_1"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/sender/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "messages": [
+          {
+            "messageId": "msg-eng-413",
+            "contextId": "th_eng",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Good. Ship it."
+              }
+            ],
+            "taskId": "task-eng-413",
+            "metadata": {
+              "https://distri.dev/a2a/extensions/sender/v1": {
+                "id": "m_ravi",
+                "kind": "person",
+                "name": "Ravi Shah",
+                "handle": "ravi",
+                "standing": "member",
+                "sentAt": "2026-12-20T10:00:01Z"
+              },
+              "https://distri.dev/a2a/extensions/thread/v1": {
+                "seq": 413,
+                "replyTo": "msg-eng-412"
+              }
+            },
+            "extensions": [
+              "https://distri.dev/a2a/extensions/sender/v1",
+              "https://distri.dev/a2a/extensions/thread/v1"
+            ]
+          }
+        ],
+        "nextPageToken": ""
+      }
+    }
+  }
+}

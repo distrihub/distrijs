@@ -1,0 +1,12 @@
+{
+  "about": "A reply thread hangs off the message it answers, and this one is closed.",
+  "type": "Thread",
+  "value": {
+    "id": "th_eng_r_411",
+    "kind": "reply",
+    "name": "",
+    "parentMessageId": "msg-eng-411",
+    "lastSeq": 3,
+    "closed": true
+  }
+}

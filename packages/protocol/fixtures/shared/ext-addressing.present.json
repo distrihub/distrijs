@@ -1,0 +1,40 @@
+{
+  "about": "addressing/v1 on what a client sends: two targets, a mention by code point offsets in part 0, and the kind.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-414",
+    "contextId": "th_eng",
+    "role": "ROLE_USER",
+    "parts": [
+      {
+        "text": "@Builder please rebase on main."
+      }
+    ],
+    "metadata": {
+      "https://distri.dev/a2a/extensions/addressing/v1": {
+        "to": [
+          {
+            "kind": "member",
+            "id": "m_builder"
+          },
+          {
+            "kind": "team",
+            "id": "team_release"
+          }
+        ],
+        "mentions": [
+          {
+            "id": "m_builder",
+            "part": 0,
+            "start": 0,
+            "end": 8
+          }
+        ],
+        "kind": "work"
+      }
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/addressing/v1"
+    ]
+  }
+}

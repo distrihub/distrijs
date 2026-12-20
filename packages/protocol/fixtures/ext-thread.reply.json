@@ -1,7 +1,0 @@
-{
-  "about": "thread/v1 on a message: seq from the hub, replyTo from the client.",
-  "value": {
-    "seq": 8,
-    "replyTo": "msg_c_7"
-  }
-}

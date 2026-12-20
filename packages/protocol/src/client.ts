@@ -3,7 +3,8 @@
  * the extensions') and the control methods (`resource.verb`).
  *
  * It holds no logic: a method is its params out and its result back. A failure
- * is always a `ProtocolError`, the one shape `{ word, reason, try }`.
+ * is always a `ProtocolError`, the one shape `{ word, reason, try }`. Every
+ * comms call is one request; only control calls can share one (`batch`).
  */
 import {
   A2A_EXTENSIONS_HEADER, A2A_VERSION, A2A_VERSION_HEADER, streamResponseSchema,
@@ -13,7 +14,7 @@ import { asProtocolError, errorFromJsonRpc, localError, ProtocolError, type Json
 import { threadEventSchema, type ThreadEvent } from './events';
 import { ALL_EXTENSIONS, extensionsHeader, parseExtensionsHeader } from './extensions';
 import {
-  isControlMethod, methodSchema,
+  controlSchema, isControlMethod, methodSchema,
   type CommsMethod, type CommsMethods, type ControlMethod, type ControlMethods, type SubscribeToThreadParams,
 } from './methods';
 import { parse, ShapeError } from './schema';
@@ -120,30 +121,32 @@ export class ProtocolClient {
   call<M extends ControlMethod>(method: M, params: ControlMethods[M][0], options?: CallOptions): Promise<ControlMethods[M][1]>;
   call<R = unknown>(method: `${string}.${string}`, params?: unknown, options?: CallOptions): Promise<R>;
   async call(method: string, params: unknown = {}, options: CallOptions = {}): Promise<unknown> {
-    return this.send(method, params, options);
+    return this.checked(method, await this.send(method, params, options));
   }
 
   // ── A batch ────────────────────────────────────────────────────────────────
 
-  /** A call to put in a batch. */
-  prepare<M extends CommsMethod>(method: M, params: CommsMethods[M][0]): PreparedCall<CommsMethods[M][1]>;
+  /** A control call to put in a batch. */
   prepare<M extends ControlMethod>(method: M, params: ControlMethods[M][0]): PreparedCall<ControlMethods[M][1]>;
-  prepare<R = unknown>(method: string, params?: unknown): PreparedCall<R>;
+  prepare<R = unknown>(method: `${string}.${string}`, params?: unknown): PreparedCall<R>;
   prepare(method: string, params: unknown = {}): PreparedCall<unknown> {
     return { method, params };
   }
 
   /**
-   * Several calls in one request. Each has its own outcome, in the order
-   * given: one failing does not fail the others. Rejects only when the request
-   * as a whole fails (a hub may refuse batches altogether).
+   * Several control calls in one request. Each has its own outcome, in the
+   * order given: one failing does not fail the others. Rejects only when the
+   * request as a whole fails. Control methods only: a comms method (A2A's or an
+   * extension's) is never batched, the hub refuses it, so a batch that holds
+   * one is refused here before anything is sent.
    */
   async batch<const T extends readonly PreparedCall<unknown>[]>(calls: T, options: CallOptions = {}): Promise<OutcomesOf<T>> {
     if (calls.length === 0) return [] as unknown as OutcomesOf<T>; // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    const comms = calls.find((call) => !isControlMethod(call.method));
+    if (comms) throw localError('invalid', `${comms.method} is a comms method: only control methods (resource.verb) go in a batch`, { method: 'batch' });
     const ids = calls.map(() => this.nextId());
     const body = calls.map((call, i) => ({ jsonrpc: '2.0', id: ids[i], method: call.method, params: call.params }));
-    const comms = calls.some((call) => !isControlMethod(call.method));
-    const answer = await this.post(body, comms, 'batch', options);
+    const answer = await this.post(body, false, 'batch', options);
     if (!Array.isArray(answer)) {
       if (isEnvelope(answer) && answer.error) throw errorFromJsonRpc(answer.error, 'batch');
       throw localError('malformed', 'the answer to a batch is not a list', { method: 'batch' });
@@ -182,8 +185,6 @@ export class ProtocolClient {
   listThreads(params: CommsMethods['ListThreads'][0] = {}, options?: CallOptions) { return this.request('ListThreads', params, options); }
   getThread(params: CommsMethods['GetThread'][0], options?: CallOptions) { return this.request('GetThread', params, options); }
   listMembers(params: CommsMethods['ListMembers'][0], options?: CallOptions) { return this.request('ListMembers', params, options); }
-  addMember(params: CommsMethods['AddMember'][0], options?: CallOptions) { return this.request('AddMember', params, options); }
-  removeMember(params: CommsMethods['RemoveMember'][0], options?: CallOptions) { return this.request('RemoveMember', params, options); }
   listMessages(params: CommsMethods['ListMessages'][0], options?: CallOptions) { return this.request('ListMessages', params, options); }
   leaveThread(params: CommsMethods['LeaveThread'][0], options?: CallOptions) { return this.request('LeaveThread', params, options); }
   setTyping(params: CommsMethods['SetTyping'][0], options?: CallOptions) { return this.request('SetTyping', params, options); }
@@ -224,7 +225,7 @@ export class ProtocolClient {
    */
   subscribeToThread(params: SubscribeToThreadParams, handlers: ThreadStreamHandlers): StreamHandle {
     const method = 'SubscribeToThread';
-    const plan = threadPlan(method, this.validate ? threadEventSchema : undefined);
+    const plan = threadPlan(method, this.validate ? threadEventSchema : undefined, params.cursor);
     return runStream<ThreadEvent>({
       ...plan,
       connect: (cursor, sink) => {
@@ -235,6 +236,7 @@ export class ProtocolClient {
     }, {
       onStatus: handlers.onStatus,
       onError: handlers.onError,
+      onProblem: handlers.onProblem,
       onEvent: (event) => {
         handlers.onEvent(event);
         if (event.reset !== undefined) handlers.onReset?.(event);
@@ -347,7 +349,7 @@ export class ProtocolClient {
 
   private checked(method: string, result: unknown): unknown {
     if (!this.validate) return result;
-    const schema = methodSchema(method);
+    const schema = methodSchema(method) ?? (isControlMethod(method) ? controlSchema(method) : undefined);
     if (!schema) return result;
     try {
       return parse(schema.result, result);

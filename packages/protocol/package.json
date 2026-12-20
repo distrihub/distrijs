@@ -25,11 +25,13 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "lint": "eslint src --ext ts",
+    "lint": "eslint src --ext ts && tsc --noEmit -p tsconfig.test.json",
     "lint:fix": "eslint src --ext ts --fix",
-    "type-check": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "node scripts/fetch-fixtures.mjs --check && vitest run",
+    "test:watch": "vitest",
+    "fixtures:fetch": "node scripts/fetch-fixtures.mjs",
+    "fixtures:check": "node scripts/fetch-fixtures.mjs --check"
   },
   "files": [
     "dist",

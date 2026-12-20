@@ -7,13 +7,14 @@
  * them). Each view below reads and writes exactly there, and a message or an
  * artifact that carries one also lists the URI in its `extensions`.
  *
- * Who may write what: `sender`, `seq`, the revisions and every delivery state
- * are the hub's; a client that sends them has them dropped or is refused. The
- * views say which is which.
+ * Who may write what: only the hub writes `sender`, `seq`, the revisions,
+ * delivery counts and states, and an elicitation's state. A value a client sends
+ * for any of them is dropped before anything is stored, the send goes on, and
+ * the client's value appears nowhere. The views say which is which.
  */
 import type { AgentCard, AgentExtension, Metadata, Part } from './a2a';
 import {
-  accepts, arr, bool, int, json, obj, oneOf, opt, parse, str, struct,
+  accepts, arr, bool, int, json, obj, oneOf, opt, parse, record, str, struct,
   type JsonObject, type JsonValue, type Schema,
 } from './schema';
 
@@ -25,7 +26,7 @@ export const ADDRESSING_URI = 'https://distri.dev/a2a/extensions/addressing/v1';
 export const DELIVERY_URI = 'https://distri.dev/a2a/extensions/delivery/v1';
 export const REVISIONS_URI = 'https://distri.dev/a2a/extensions/revisions/v1';
 export const LABELS_URI = 'https://distri.dev/a2a/extensions/labels/v1';
-/** Ours, but it lives inside an Elicitation's own `metadata`, not on a message. */
+/** Ours. On a message it raises an ask; inside an Elicitation's own `metadata` it says who may answer. */
 export const ASK_URI = 'https://distri.dev/a2a/extensions/ask/v1';
 
 /** Adopted. A draft: the URI changes when it graduates, so name it only through this constant. */
@@ -268,15 +269,15 @@ export interface DeliveryTaskData {
   position?: number;
 }
 
-/** The delivery states as the wire spells them. */
-export const DELIVERY_WIRE_STATES = ['queued', 'delivered', 'interrupted', 'read', 'rejected'] as const;
-export type DeliveryWireState = (typeof DELIVERY_WIRE_STATES)[number];
+/** The delivery states. In the plan's words: accepted is `queued`, handed over is `delivered` (or `interrupted`, when it went in at once), failed is `rejected` with its reason. */
+export const DELIVERY_STATES = ['queued', 'delivered', 'interrupted', 'read', 'rejected'] as const;
+export type DeliveryState = (typeof DELIVERY_STATES)[number];
 
-/** Hub-set, on `TaskStatusUpdateEvent.metadata`: one receiver's delivery moved. */
-export interface DeliveryStatusData {
+/** Hub-set: one receiver's delivery. On `TaskStatusUpdateEvent.metadata` when it moved, and a row of `ListDeliveries`. */
+export interface DeliveryUpdate {
   /** The receiving member's id. */
   receiver: string;
-  state: DeliveryWireState;
+  state: DeliveryState;
   reason?: string;
   /** RFC 3339. */
   at: string;
@@ -287,27 +288,28 @@ export interface DeliveryCardParams {
   interrupt: boolean;
 }
 
+export const deliveryModeSchema = oneOf('delivery mode', DELIVERY_MODES);
 export const deliveryRequestSchema = obj<DeliveryRequestData>('delivery/v1 (request)', {
-  mode: opt(oneOf('delivery mode', DELIVERY_MODES)),
+  mode: opt(deliveryModeSchema),
   notify: opt(oneOf('notify', NOTIFY_MODES)),
 });
 export const deliveryCountsSchema = obj<DeliveryCounts>('delivery counts', { queued: int, delivered: int, read: int, rejected: int });
 export const deliveryTaskSchema = obj<DeliveryTaskData>('delivery/v1 (task)', { counts: deliveryCountsSchema, position: opt(int) });
-export const deliveryWireStateSchema = oneOf('delivery state', DELIVERY_WIRE_STATES);
-export const deliveryStatusSchema = obj<DeliveryStatusData>('delivery/v1 (status)', {
+export const deliveryStateSchema = oneOf('delivery state', DELIVERY_STATES);
+export const deliveryUpdateSchema = obj<DeliveryUpdate>('DeliveryUpdate', {
   receiver: str,
-  state: deliveryWireStateSchema,
+  state: deliveryStateSchema,
   reason: opt(str),
   at: str,
 });
-export const deliveryCardParamsSchema = obj<DeliveryCardParams>('delivery/v1 (card)', { interrupt: bool });
+export const deliveryCardParamsSchema = obj<DeliveryCardParams>('DeliveryParams', { interrupt: bool });
 
 /** On `SendMessageRequest.metadata`. Client-set. */
 export const deliveryRequest = defineExtension(DELIVERY_URI, deliveryRequestSchema);
 /** On `Task.metadata`. Hub-set. */
 export const deliveryTask = defineExtension(DELIVERY_URI, deliveryTaskSchema);
 /** On `TaskStatusUpdateEvent.metadata`. Hub-set. */
-export const deliveryStatus = defineExtension(DELIVERY_URI, deliveryStatusSchema);
+export const deliveryUpdate = defineExtension(DELIVERY_URI, deliveryUpdateSchema);
 
 // ── revisions/v1 ─────────────────────────────────────────────────────────────
 
@@ -320,7 +322,7 @@ export interface Reaction {
 
 /** Hub-set, on `Message.metadata`. */
 export interface RevisionsData {
-  /** From 1; one more on each change. */
+  /** From 1. Every edit, delete, reaction and pin adds one, so a reader keeps the higher. */
   rev: number;
   editedAt?: string;
   /** A tombstone: the message keeps its seq and its sender, and has no content. */
@@ -344,9 +346,10 @@ export const revisions = defineExtension(REVISIONS_URI, revisionsSchema);
 // ── labels/v1 ────────────────────────────────────────────────────────────────
 
 /**
- * On the Thread object and on `Task.metadata`, read from the thread and never
- * copied to each message. On `SendMessageRequest.metadata` it is honoured only
- * on the message that opens a thread.
+ * The Thread object's `labels` (a typed field: the Thread is ours), and under
+ * the URI on `Task.metadata`, read from the thread and never copied to each
+ * message. On `SendMessageRequest.metadata` it is honoured only on the message
+ * that opens a thread.
  */
 export interface LabelsData {
   /** Opaque. A product puts its own id here (a project's, for one). */
@@ -354,8 +357,9 @@ export interface LabelsData {
   tags?: string[];
 }
 
-export const labelsSchema = obj<LabelsData>('labels/v1', { scope: opt(str), tags: opt(arr(str)) });
+export const labelsSchema = obj<LabelsData>('Labels', { scope: opt(str), tags: opt(arr(str)) });
 
+/** On `Task.metadata` and `SendMessageRequest.metadata`. A thread's are its own `labels` field. */
 export const labels = defineExtension(LABELS_URI, labelsSchema);
 
 // ── Elicitation (adopted), with ask/v1 inside it and Structured Input for the form ──
@@ -395,17 +399,54 @@ export interface ElicitationReplyData {
   elicitationIds: string[];
 }
 
-export const ASK_OUTCOMES = ['accept', 'decline', 'cancel', 'timed_out'] as const;
-/** `resolution.data.outcome`. */
-export type AskOutcome = (typeof ASK_OUTCOMES)[number];
+export const OUTCOMES = ['accept', 'decline', 'cancel', 'timed_out'] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+/** What an elicitation of ours asks: `Elicitation.data`. Hub-set, from the message that raised it. */
+export interface AskData {
+  /** The question, in words: what a client that knows no extension is shown. */
+  prompt: string;
+  /** The answers offered. */
+  choices?: string[];
+  /** The form, as a JSON Schema (the Structured Input draft's `input_schema`). */
+  form?: JsonValue;
+}
+
+/** How an elicitation of ours ended: `ElicitationResolution.data`. Hub-set. */
+export interface AskOutcome {
+  outcome: Outcome;
+  /** Who answered, as the hub stamped the reply's sender. */
+  by?: string;
+  choice?: string;
+  /** The form's values. */
+  content?: JsonValue;
+  at: string;
+}
 
 /** Ours, in `Elicitation.metadata[ASK_URI]`. Hub-set. */
-export interface AskData {
+export interface AskExt {
   /** Who may answer, named as addressing names its targets. */
   mayAnswer: Target[];
   /** Only a person's reply resolves it. */
   peopleOnly: boolean;
   expiresAt?: string;
+  /** Whether the caller may answer it. The hub's rule, said per caller where it lists a task's elicitations (`ListTasks`). */
+  mine?: boolean;
+}
+
+/**
+ * Ours, in `Message.metadata[ASK_URI]` of a message whose addressing `kind` is
+ * `ask`: how a member raises an ask. Client-set. The form, if any, travels as an
+ * `input_schema` data part.
+ */
+export interface AskRequest {
+  prompt: string;
+  choices?: string[];
+  mayAnswer: Target[];
+  peopleOnly: boolean;
+  expiresAt?: string;
+  /** Hold the task's work until it is answered (`ELICITATION_STATE_BLOCKED`); default, it waits beside it. */
+  blocking?: boolean;
 }
 
 export const elicitationStateSchema = oneOf('ElicitationState', ELICITATION_STATES);
@@ -418,20 +459,32 @@ export const elicitationSchema = obj<Elicitation>('Elicitation', {
 });
 export const elicitationTaskSchema = obj<ElicitationTaskData>('elicitation (task)', { elicitations: arr(elicitationSchema) });
 export const elicitationReplySchema = obj<ElicitationReplyData>('elicitation (reply)', { elicitationIds: arr(str) });
-export const askSchema = obj<AskData>('ask/v1', { mayAnswer: arr(targetSchema), peopleOnly: bool, expiresAt: opt(str) });
+export const outcomeSchema = oneOf('outcome', OUTCOMES);
+export const askDataSchema = obj<AskData>('AskData', { prompt: str, choices: opt(arr(str)), form: opt(json) });
+export const askOutcomeSchema = obj<AskOutcome>('AskOutcome', { outcome: outcomeSchema, by: opt(str), choice: opt(str), content: opt(json), at: str });
+export const askExtSchema = obj<AskExt>('AskExt', { mayAnswer: arr(targetSchema), peopleOnly: bool, expiresAt: opt(str), mine: opt(bool) });
+export const askRequestSchema = obj<AskRequest>('ask/v1 (request)', {
+  prompt: str,
+  choices: opt(arr(str)),
+  mayAnswer: arr(targetSchema),
+  peopleOnly: bool,
+  expiresAt: opt(str),
+  blocking: opt(bool),
+});
 
 /** On `Task.metadata`, and on a status message's metadata. Hub-set. */
 export const elicitationTask = defineExtension(ELICITATION_URI, elicitationTaskSchema);
 /** On a reply's `Message.metadata`. Client-set. */
 export const elicitationReply = defineExtension(ELICITATION_URI, elicitationReplySchema);
 /** On `Elicitation.metadata`. Hub-set. */
-export const ask = defineExtension(ASK_URI, askSchema);
+export const ask = defineExtension(ASK_URI, askExtSchema);
+/** On the `Message.metadata` of a message that raises an ask. Client-set. */
+export const askRequest = defineExtension(ASK_URI, askRequestSchema);
 
-/** The outcome of a resolved elicitation, when its resolution carries one of ours. */
+/** What a resolved elicitation says, when its resolution is one of ours. */
 export function outcomeOf(resolution: ElicitationResolution | undefined): AskOutcome | undefined {
   const data = resolution?.data;
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return undefined;
-  return ASK_OUTCOMES.find((o) => o === data.outcome);
+  return accepts(askOutcomeSchema, data) ? data : undefined;
 }
 
 export const STRUCTURED_INPUT_TYPES = ['input_schema', 'structured_input', 'validation_error'] as const;
@@ -478,12 +531,20 @@ export const A2UI_RENDERER_CAPABILITIES_KEY = 'a2uiRendererCapabilities';
 /** One A2UI message. Its inside is A2UI's own and is carried as it came. */
 export type A2uiMessage = JsonObject;
 
-/** On the member's card, in the extension's `params`. */
-export interface A2uiCardParams {
-  supportedCatalogIds: string[];
+/** The A2UI version these types speak: the key of `a2uiRendererCapabilities`. */
+export const A2UI_VERSION = '1.0';
+
+/** What a renderer can show. On the member's card it is the extension's `params`, alone. */
+export interface A2uiParams {
+  supportedCatalogIds?: string[];
+  acceptsInlineCatalogs?: boolean;
 }
 
-export const a2uiCardParamsSchema = obj<A2uiCardParams>('a2ui (card)', { supportedCatalogIds: arr(str) });
+/** The value of `a2uiRendererCapabilities`: A2UI's version-keyed object, `{ "1.0": { supportedCatalogIds, ... } }`. */
+export type A2uiRendererCapabilities = { [version: string]: A2uiParams };
+
+export const a2uiParamsSchema = obj<A2uiParams>('A2uiParams', { supportedCatalogIds: opt(arr(str)), acceptsInlineCatalogs: opt(bool) });
+export const a2uiRendererCapabilitiesSchema: Schema<A2uiRendererCapabilities> = record('A2uiRendererCapabilities', a2uiParamsSchema);
 
 /** Whether a part is an A2UI card. The media type decides; `metadata.mimeType` repeats it. */
 export function isA2uiPart(part: Part): boolean {
@@ -501,12 +562,16 @@ export function a2uiPart(messages: A2uiMessage[]): Part {
   return { data: messages, mediaType: A2UI_MEDIA_TYPE, metadata: { mimeType: A2UI_MEDIA_TYPE } };
 }
 
-export function readRendererCapabilities(holder: Holder | undefined): JsonValue | undefined {
-  return holder?.metadata?.[A2UI_RENDERER_CAPABILITIES_KEY];
+/** What the renderer that sent a message can show, for this A2UI version; `undefined` when it says nothing or it does not fit. */
+export function readRendererCapabilities(holder: Holder | undefined, version: string = A2UI_VERSION): A2uiParams | undefined {
+  const raw = holder?.metadata?.[A2UI_RENDERER_CAPABILITIES_KEY];
+  return accepts(a2uiRendererCapabilitiesSchema, raw) ? raw[version] : undefined;
 }
 
-export function writeRendererCapabilities<H extends Holder>(holder: H, capabilities: JsonValue): H {
-  return { ...holder, metadata: { ...(holder.metadata ?? {}), [A2UI_RENDERER_CAPABILITIES_KEY]: capabilities } };
+/** A copy of the holder that says what its renderer can show, keyed by the A2UI version. */
+export function writeRendererCapabilities<H extends Holder>(holder: H, capabilities: A2uiParams, version: string = A2UI_VERSION): H {
+  const value: JsonObject = { [version]: { ...capabilities } };
+  return { ...holder, metadata: { ...(holder.metadata ?? {}), [A2UI_RENDERER_CAPABILITIES_KEY]: value } };
 }
 
 // ── What a card declares ─────────────────────────────────────────────────────
@@ -525,5 +590,5 @@ export function takesInterrupt(card: Pick<AgentCard, 'capabilities'> | undefined
 /** The A2UI catalogs a member can draw; none when its card does not declare A2UI. */
 export function supportedCatalogs(card: Pick<AgentCard, 'capabilities'> | undefined): string[] {
   const params = declaredExtension(card, A2UI_URI)?.params;
-  return accepts(a2uiCardParamsSchema, params) ? params.supportedCatalogIds : [];
+  return accepts(a2uiParamsSchema, params) ? params.supportedCatalogIds ?? [] : [];
 }

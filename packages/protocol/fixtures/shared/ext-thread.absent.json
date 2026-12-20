@@ -1,0 +1,15 @@
+{
+  "about": "The same message without thread/v1: the contextId is opaque and there is no place in a thread.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-413",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Good. Ship it."
+      }
+    ],
+    "taskId": "task-eng-413"
+  }
+}

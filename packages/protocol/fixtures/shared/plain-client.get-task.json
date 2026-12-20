@@ -1,0 +1,42 @@
+{
+  "about": "The same plain client polls its task with GetTask.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "GetTask",
+      "params": {
+        "id": "task-pc-1",
+        "historyLength": 0
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "id": "task-pc-1",
+        "contextId": "th_pc_1",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "timestamp": "2026-12-20T10:00:02Z"
+        },
+        "artifacts": [
+          {
+            "artifactId": "art-pc-1",
+            "name": "reply",
+            "parts": [
+              {
+                "text": "main is green at 4c2daffab."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

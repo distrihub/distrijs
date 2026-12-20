@@ -1,8 +1,0 @@
-{
-  "about": "Bytes, base64.",
-  "value": {
-    "raw": "aGVsbG8=",
-    "filename": "hello.txt",
-    "mediaType": "text/plain"
-  }
-}

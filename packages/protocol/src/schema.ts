@@ -131,6 +131,18 @@ export function arr<T>(item: Schema<T>): Schema<T[]> {
   };
 }
 
+/** A JSON object whose every value is of one type (a proto `map<string, T>`). */
+export function record<T>(name: string, item: Schema<T>): Schema<{ [key: string]: T }> {
+  return {
+    name,
+    read(value, path, ctx) {
+      if (!isRecord(value)) throw new ShapeError(path, `expected ${name}, got ${describe(value)}`);
+      for (const [key, v] of Object.entries(value)) item.read(v, path ? `${path}.${key}` : key, ctx);
+      return value as { [key: string]: T }; // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    },
+  };
+}
+
 export function opt<T>(schema: Schema<T>): OptionalField<T> {
   return { optional: schema };
 }

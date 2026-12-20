@@ -1,0 +1,46 @@
+{
+  "about": "ListThreads, filtered by kind and paged.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "ListThreads",
+      "params": {
+        "kind": "channel",
+        "pageSize": 20
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "threads": [
+          {
+            "id": "th_eng",
+            "kind": "channel",
+            "name": "engineering",
+            "lastSeq": 412,
+            "closed": false,
+            "labels": {
+              "scope": "canopy",
+              "tags": [
+                "core-3.0",
+                "protocol"
+              ]
+            }
+          }
+        ],
+        "nextPageToken": ""
+      }
+    }
+  }
+}

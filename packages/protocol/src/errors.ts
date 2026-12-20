@@ -1,24 +1,25 @@
 /**
  * The one error shape: `{ word, reason, try }`.
  *
- * - `word`: what kind of failure, in one word a program can switch on.
- * - `reason`: why. When the hub names a reason code (`NOT_A_MEMBER`,
- *   `INTERRUPT_UNAVAILABLE`, `STALE_REV`), it is that code; otherwise it is the
- *   hub's sentence.
- * - `try`: what to do next, when the hub says.
+ * - `word`: a stable lower-case word a program matches (`not_a_member`).
+ * - `reason`: one sentence saying what happened.
+ * - `try`: what to do next. Always written; empty when there is nothing to try.
  *
- * On the wire a failure is a JSON-RPC error. Its `data` may be the shape
- * itself, or A2A's array of typed details (`google.rpc.ErrorInfo` for the
- * reason, `google.rpc.Help` for what to try). Both are read into the one
- * shape, and a failure that never reached the hub (no network, a response that
- * is not JSON-RPC) takes the same shape with a word of its own.
+ * On the wire, on both layers, a failure is a JSON-RPC error whose `data` is an
+ * array holding one `google.rpc.ErrorInfo` with `domain` `distri.dev`: its
+ * `reason` is the word in capitals (`NOT_A_MEMBER`), and its `metadata` is
+ * `{ reason, try }`, the sentence and what to try. An A2A method keeps A2A's
+ * code and A2A's `message`. A failure with no `ErrorInfo` of ours (a bare A2A
+ * error, another server) and one that never reached the hub (no network, a
+ * response that is not JSON-RPC) take the same shape with a word from the code
+ * or a word of their own.
  */
 import type { JsonValue } from './schema';
 
 export interface ErrorShape {
   word: string;
   reason: string;
-  try?: string;
+  try: string;
 }
 
 export interface JsonRpcError {
@@ -26,6 +27,10 @@ export interface JsonRpcError {
   message: string;
   data?: JsonValue;
 }
+
+/** The `domain` of our `ErrorInfo`s. A2A's own is `a2a-protocol.org`. */
+export const ERROR_DOMAIN = 'distri.dev';
+export const ERROR_INFO_TYPE = 'type.googleapis.com/google.rpc.ErrorInfo';
 
 /** JSON-RPC's own codes and A2A 1.0's (-32001 to -32009). */
 export const ERROR_CODES = {
@@ -45,12 +50,28 @@ export const ERROR_CODES = {
   VERSION_NOT_SUPPORTED: -32009,
 } as const;
 
-/** Reason codes CONTRACT.md names. */
+/**
+ * The words the contract names, as an `ErrorInfo.reason` spells them. The
+ * shape's `word` is the same word in lower case.
+ */
 export const REASONS = {
+  /** A target that is not in the thread. With -32602. */
   NOT_A_MEMBER: 'NOT_A_MEMBER',
-  INTERRUPT_UNAVAILABLE: 'INTERRUPT_UNAVAILABLE',
+  /** `EditMessage` with an `ifRev` that is not the message's. With -32602. */
   STALE_REV: 'STALE_REV',
+  /** A reply to an ask that is already resolved. With -32602. */
+  ASK_CLOSED: 'ASK_CLOSED',
+  /** An interrupt when any receiver takes none (every person). With -32004. */
+  INTERRUPT_UNAVAILABLE: 'INTERRUPT_UNAVAILABLE',
+  /** A send whose unit of work failed: nothing of it exists. With -32603. */
+  SEND_FAILED: 'SEND_FAILED',
 } as const;
+export type Reason = (typeof REASONS)[keyof typeof REASONS];
+
+/** The shape's word for a reason: the same word in lower case. */
+export function wordOf(reason: string): string {
+  return reason.toLowerCase();
+}
 
 const WORD_BY_CODE: Record<number, string> = {
   [-32700]: 'malformed',
@@ -70,12 +91,12 @@ const WORD_BY_CODE: Record<number, string> = {
 };
 
 /** Words for a failure that never reached a method. */
-export type LocalWord = 'network' | 'http' | 'malformed' | 'aborted' | 'dropped';
+export type LocalWord = 'network' | 'http' | 'malformed' | 'aborted' | 'dropped' | 'invalid' | 'handler';
 
 export class ProtocolError extends Error implements ErrorShape {
   readonly word: string;
   readonly reason: string;
-  readonly try?: string;
+  readonly try: string;
   /** The JSON-RPC code, when the hub answered. */
   readonly code?: number;
   /** The method that failed. */
@@ -90,7 +111,7 @@ export class ProtocolError extends Error implements ErrorShape {
     this.name = 'ProtocolError';
     this.word = shape.word;
     this.reason = shape.reason;
-    if (shape.try !== undefined) this.try = shape.try;
+    this.try = shape.try;
     if (more.code !== undefined) this.code = more.code;
     if (more.method !== undefined) this.method = more.method;
     if (more.data !== undefined) this.data = more.data;
@@ -99,7 +120,7 @@ export class ProtocolError extends Error implements ErrorShape {
 
   /** The one shape, as plain data. */
   toShape(): ErrorShape {
-    return this.try === undefined ? { word: this.word, reason: this.reason } : { word: this.word, reason: this.reason, try: this.try };
+    return { word: this.word, reason: this.reason, try: this.try };
   }
 }
 
@@ -111,49 +132,46 @@ function text(value: JsonValue | undefined): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-function typed(details: JsonValue[], name: string): JsonValue | undefined {
-  return details.find((d) => {
-    const type = text(field(d, '@type'));
-    return type !== undefined && (type === name || type.endsWith(`/${name}`));
-  });
+function isErrorInfo(detail: JsonValue): boolean {
+  const type = text(field(detail, '@type'));
+  return type !== undefined && (type === ERROR_INFO_TYPE || type.endsWith('/google.rpc.ErrorInfo') || type === 'google.rpc.ErrorInfo');
 }
 
-/** Read a JSON-RPC error into the one shape. */
+/** Our `ErrorInfo` in an error's `data`: the one whose domain is ours, else the only one there is. */
+function errorInfo(data: JsonValue | undefined): JsonValue | undefined {
+  if (!Array.isArray(data)) return undefined;
+  const infos = data.filter(isErrorInfo);
+  return infos.find((d) => field(d, 'domain') === ERROR_DOMAIN) ?? (infos.length === 1 ? infos[0] : undefined);
+}
+
+/**
+ * Read a JSON-RPC error into the one shape: the word from `ErrorInfo.reason`
+ * in lower case, the sentence from `metadata.reason`, what to try from
+ * `metadata.try`.
+ */
 export function shapeOf(error: JsonRpcError): ErrorShape {
   const fallbackWord = WORD_BY_CODE[error.code] ?? 'error';
-  let word: string | undefined;
-  let reason: string | undefined;
-  let attempt: string | undefined;
+  const info = errorInfo(error.data);
+  const code = text(field(info, 'reason'));
+  const metadata = field(info, 'metadata');
+  return {
+    word: code === undefined ? fallbackWord : wordOf(code),
+    reason: text(field(metadata, 'reason')) ?? (error.message || fallbackWord),
+    try: text(field(metadata, 'try')) ?? '',
+  };
+}
 
-  const data = error.data;
-  if (Array.isArray(data)) {
-    const info = typed(data, 'google.rpc.ErrorInfo');
-    reason = text(field(info, 'reason'));
-    const metadata = field(info, 'metadata');
-    word = text(field(metadata, 'word'));
-    attempt = text(field(metadata, 'try'));
-    if (attempt === undefined) {
-      const links = field(typed(data, 'google.rpc.Help'), 'links');
-      const first = Array.isArray(links) ? links[0] : undefined;
-      attempt = text(field(first, 'description')) ?? text(field(first, 'url'));
-    }
-  } else {
-    word = text(field(data, 'word'));
-    reason = text(field(data, 'reason'));
-    attempt = text(field(data, 'try'));
-  }
-
-  const shape: ErrorShape = { word: word ?? fallbackWord, reason: reason ?? (error.message || fallbackWord) };
-  if (attempt !== undefined) shape.try = attempt;
-  return shape;
+/** The `data` of a JSON-RPC error for a shape: what a hub (and the mock) writes. */
+export function errorData(shape: ErrorShape): JsonValue {
+  return [{ '@type': ERROR_INFO_TYPE, reason: shape.word.toUpperCase(), domain: ERROR_DOMAIN, metadata: { reason: shape.reason, try: shape.try } }];
 }
 
 export function errorFromJsonRpc(error: JsonRpcError, method?: string): ProtocolError {
-  return new ProtocolError(shapeOf(error), { message: error.message || undefined, code: error.code, method, data: error.data });
+  return new ProtocolError(shapeOf(error), { code: error.code, method, data: error.data });
 }
 
 export function localError(word: LocalWord, reason: string, more: { method?: string; status?: number } = {}): ProtocolError {
-  return new ProtocolError({ word, reason }, more);
+  return new ProtocolError({ word, reason, try: '' }, more);
 }
 
 export function isProtocolError(value: unknown): value is ProtocolError {

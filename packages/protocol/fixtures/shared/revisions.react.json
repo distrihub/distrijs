@@ -1,0 +1,28 @@
+{
+  "about": "React adds the caller's emoji to a message; others get a reaction change with a seq of its own.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "React",
+      "params": {
+        "messageId": "msg-eng-412",
+        "emoji": "👍"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {}
+    }
+  }
+}

@@ -1,0 +1,228 @@
+{
+  "about": "SubscribeToThread with the last cursor seen: every kept event after it, once, in the order first sent, and never the event of that cursor itself. Each event has a cursor no other has, which is its SSE id. A message and a change take the next seq of their thread; the status update (kept and replayed) and the typing (live, not kept) take none. No contextIds: all the caller's threads.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SubscribeToThread",
+      "params": {
+        "cursor": "c_000000001000"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1",
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "c_000000001001",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001001",
+            "contextId": "th_eng",
+            "seq": 412,
+            "at": "2026-12-20T10:00:00Z",
+            "a2a": {
+              "message": {
+                "messageId": "msg-eng-412",
+                "contextId": "th_eng",
+                "role": "ROLE_AGENT",
+                "parts": [
+                  {
+                    "text": "The batch is green."
+                  }
+                ],
+                "taskId": "task-eng-412",
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/sender/v1": {
+                    "id": "m_ana",
+                    "kind": "person",
+                    "name": "Ana Lima",
+                    "handle": "ana",
+                    "standing": "owner",
+                    "sentAt": "2026-12-20T10:00:00Z"
+                  },
+                  "https://distri.dev/a2a/extensions/thread/v1": {
+                    "seq": 412
+                  }
+                },
+                "extensions": [
+                  "https://distri.dev/a2a/extensions/sender/v1",
+                  "https://distri.dev/a2a/extensions/thread/v1"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000001002",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001002",
+            "contextId": "th_ana_ravi",
+            "seq": 3,
+            "at": "2026-12-20T10:00:00Z",
+            "a2a": {
+              "message": {
+                "messageId": "msg-d-3",
+                "contextId": "th_ana_ravi",
+                "role": "ROLE_AGENT",
+                "parts": [
+                  {
+                    "text": "Lunch at one?"
+                  }
+                ],
+                "taskId": "task-d-3",
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/sender/v1": {
+                    "id": "m_ana",
+                    "kind": "person",
+                    "name": "Ana Lima",
+                    "handle": "ana",
+                    "standing": "owner",
+                    "sentAt": "2026-12-20T10:00:00Z"
+                  },
+                  "https://distri.dev/a2a/extensions/thread/v1": {
+                    "seq": 3
+                  }
+                },
+                "extensions": [
+                  "https://distri.dev/a2a/extensions/sender/v1",
+                  "https://distri.dev/a2a/extensions/thread/v1"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000001003",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001003",
+            "contextId": "th_eng",
+            "seq": 413,
+            "at": "2026-12-20T10:00:01Z",
+            "a2a": {
+              "message": {
+                "messageId": "msg-eng-413",
+                "contextId": "th_eng",
+                "role": "ROLE_AGENT",
+                "parts": [
+                  {
+                    "text": "Good. Ship it."
+                  }
+                ],
+                "taskId": "task-eng-413",
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/sender/v1": {
+                    "id": "m_ravi",
+                    "kind": "person",
+                    "name": "Ravi Shah",
+                    "handle": "ravi",
+                    "standing": "member",
+                    "sentAt": "2026-12-20T10:00:01Z"
+                  },
+                  "https://distri.dev/a2a/extensions/thread/v1": {
+                    "seq": 413,
+                    "replyTo": "msg-eng-412"
+                  }
+                },
+                "extensions": [
+                  "https://distri.dev/a2a/extensions/sender/v1",
+                  "https://distri.dev/a2a/extensions/thread/v1"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000001004",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001004",
+            "contextId": "th_eng",
+            "seq": 414,
+            "at": "2026-12-20T10:00:03Z",
+            "change": {
+              "type": "reaction",
+              "messageId": "msg-eng-412",
+              "memberId": "m_ravi",
+              "revisions": {
+                "rev": 2,
+                "reactions": [
+                  {
+                    "emoji": "👍",
+                    "count": 1,
+                    "mine": false
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000001005",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001005",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:00:03Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-412",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_WORKING",
+                  "timestamp": "2026-12-20T10:00:03Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_ravi",
+                    "state": "read",
+                    "at": "2026-12-20T10:00:03Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000001005.t1",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000001005.t1",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:00:04Z",
+            "change": {
+              "type": "typing",
+              "memberId": "m_ana"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

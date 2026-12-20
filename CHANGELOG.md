@@ -3,11 +3,12 @@
 ## Unreleased (branch `feat/3.0`)
 
 ### `@distri/protocol`: the shared conversation protocol (new, not published)
-Built to `docs/designs/core-3.0/CONTRACT.md` on `feat/3.0` of distrihub/canopy and to `a2a.proto` at A2A v1.0.1. See `packages/protocol/README.md`.
-- Types, each with a runtime schema: A2A 1.0.1 (`Message`, `Part`, `Task`, `TaskState`, `Artifact`, the stream events), the six extensions (`sender`, `thread`, `addressing`, `delivery`, `revisions`, `labels`) and the adopted Elicitation and A2UI ones, with URI constants and views that read and write under the URI key in `metadata`; `Member`, `Thread`, `Participant`, `Delivery`, `Ask`, `Labels`, `ThreadEvent`; the one error shape `{word, reason, try}`.
-- `ProtocolClient`: one JSON-RPC call or a batch, a method per comms method, `call('resource.verb', params)` for control, the `A2A-Extensions` header, errors as `ProtocolError`.
-- Streams over server-sent events with injected `fetch` and transport (`fetchStreamTransport` by default, `eventSourceTransport` for React Native): `SubscribeToThread` resumes from its cursor with no loss and no double and says when the hub says it lagged; the two A2A streams go on with `SubscribeToTask` after a drop.
-- `ProtocolStore` and `ProtocolSession` (no framework), hooks in `@distri/protocol/react`, a fixture-driven hub in `@distri/protocol/mock`, and 104 fixtures in `packages/protocol/fixtures`.
+Built to `docs/designs/core-3.0/CONTRACT.md` revision 2 of distrihub/canopy and to `a2a.proto` at A2A v1.0.1. See `packages/protocol/README.md`.
+- Types, each with a runtime schema: A2A 1.0.1 (`Message`, `Part`, `Task`, `TaskState`, `Artifact`, the stream events), the six extensions (`sender`, `thread`, `addressing`, `delivery`, `revisions`, `labels`) and the adopted Elicitation and A2UI ones, with URI constants and views that read and write under the URI key in `metadata`; `Member`, `Thread`, `Participant`, `ThreadMember`, `Delivery`, `Ask`, `ThreadEvent` and its `Change`, in one vocabulary, the wire's (camelCase; `guest`, `none`, `queued`, `delivered`, `rejected`); the one error shape `{word, reason, try}`, read from `google.rpc.ErrorInfo` (the word in `reason`, the sentence in `metadata.reason`).
+- `ProtocolClient`: one JSON-RPC call, a method per comms method, `call('resource.verb', params)` for control (with `thread.add` and `thread.drop`), a batch of control calls, the `A2A-Extensions` header, errors as `ProtocolError`.
+- Streams over server-sent events with injected `fetch` and transport (`fetchStreamTransport` by default, `eventSourceTransport` for React Native): `SubscribeToThread` resumes from its cursor with no loss and no double, skips and reports a frame it cannot read instead of ending, and says when the hub says it lagged; the two A2A streams go on with `SubscribeToTask` after a drop.
+- `ProtocolStore` and `ProtocolSession` (no framework): asks are read from `ListTasks` on start and after a lag, with the hub's word on whether each is mine; an answer is a message in the ask's task. Hooks in `@distri/protocol/react`; a fixture-driven hub and the fixture reader in `@distri/protocol/mock`.
+- Fixtures: the one set is `crates/shared/fixtures` of distrihub/canopy, read at the commit in `packages/protocol/shared-fixtures.json` and vendored under `fixtures/shared` by `pnpm fixtures:fetch`; the test that reads every file of it is never skipped. `fixtures/local` holds the cases that set does not have yet.
 
 ## 0.6.0
 

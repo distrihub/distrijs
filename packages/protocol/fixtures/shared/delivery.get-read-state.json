@@ -1,0 +1,45 @@
+{
+  "about": "GetReadState for two threads: where the caller stands, what is unread and how much of it mentions them.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "GetReadState",
+      "params": {
+        "contextIds": [
+          "th_eng",
+          "th_ana_ravi"
+        ]
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "states": [
+          {
+            "contextId": "th_eng",
+            "lastReadSeq": 410,
+            "unread": 2,
+            "mentions": 1
+          },
+          {
+            "contextId": "th_ana_ravi",
+            "lastReadSeq": 3,
+            "unread": 0,
+            "mentions": 0
+          }
+        ]
+      }
+    }
+  }
+}
