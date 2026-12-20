@@ -1,0 +1,8 @@
+{
+  "about": "A project as the shared core knows it: a label keyed by the scope its threads carry, with a name.",
+  "type": "Project",
+  "value": {
+    "scope": "canopy",
+    "name": "Canopy"
+  }
+}

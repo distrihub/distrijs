@@ -2,7 +2,7 @@
   "about": "The cursor sent was older than the feed keeps: drop what you hold and page from the start.",
   "type": "ThreadEvent",
   "value": {
-    "cursor": "c_000000000500",
+    "cursor": "c_000000000500.r",
     "contextId": "th_eng",
     "at": "2026-12-20T10:00:04Z",
     "reset": {}

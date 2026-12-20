@@ -1,5 +1,5 @@
 {
-  "about": "A reader that falls behind: it gets what the hub still held for it, then lagged, and its stream closes; it pages what it missed (ListMessages, GetReadState, ListTasks) and subscribes again. Every other reader of the thread keeps receiving: lagged is one reader's, never the thread's.",
+  "about": "A reader that falls behind: it gets what the hub still held for it, then lagged (whose cursor is after the newest event the feed had), and its stream closes; it pages what it missed (ListMessages, GetReadState, ListTasks) and subscribes again. Every other reader of the thread keeps receiving: lagged is one reader's, never the thread's.",
   "request": {
     "headers": {
       "A2A-Version": "1.0",
@@ -67,12 +67,12 @@
         }
       },
       {
-        "id": "c_000000002002",
+        "id": "c_000000002009.l",
         "data": {
           "jsonrpc": "2.0",
           "id": 1,
           "result": {
-            "cursor": "c_000000002002",
+            "cursor": "c_000000002009.l",
             "contextId": "th_eng",
             "at": "2026-12-20T10:05:01Z",
             "lagged": {}

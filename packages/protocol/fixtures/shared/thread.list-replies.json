@@ -1,5 +1,5 @@
 {
-  "about": "ListMessages for the replies to one message, read backwards from a sequence number.",
+  "about": "ListMessages for the replies to one message, read backwards from a sequence number: the second page, whose token is the store's and names the last row of the first.",
   "request": {
     "headers": {
       "A2A-Version": "1.0",
@@ -14,7 +14,7 @@
         "beforeSeq": 420,
         "replyTo": "msg-eng-412",
         "pageSize": 50,
-        "pageToken": "p_1"
+        "pageToken": "00000000000000000418"
       }
     }
   },

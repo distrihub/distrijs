@@ -2,7 +2,7 @@
   "about": "The reader fell behind: events were dropped, the stream closes after this, and the reader pages what it missed.",
   "type": "ThreadEvent",
   "value": {
-    "cursor": "c_000000000510",
+    "cursor": "c_000000000510.l",
     "contextId": "th_eng",
     "at": "2026-12-20T10:00:04Z",
     "lagged": {}

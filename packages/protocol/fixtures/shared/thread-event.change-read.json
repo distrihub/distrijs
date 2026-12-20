@@ -1,10 +1,9 @@
 {
-  "about": "A member read the thread (MarkRead): who, and no revisions. Up to where is in GetReadState and ListDeliveries.",
+  "about": "A member read the thread (MarkRead): who, and no revisions. It takes no seq, so it makes nothing unread. Up to where is in GetReadState and ListDeliveries.",
   "type": "ThreadEvent",
   "value": {
     "cursor": "c_000000000421",
     "contextId": "th_eng",
-    "seq": 421,
     "at": "2026-12-20T10:00:10Z",
     "change": {
       "type": "read",
