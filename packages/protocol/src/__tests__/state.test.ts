@@ -513,14 +513,17 @@ describe('a reader that lagged', () => {
       ListMembers: { members: [], nextPageToken: '' }, ListMessages: { messages: [], nextPageToken: '' }, ListDeliveries: { deliveries: [], nextPageToken: '' },
     };
     let left = 2;
+    let answered = 0;
     hub.handle(method, () => {
       if (left > 0) { left -= 1; throw { code: -32603, message: 'Internal error' }; }
+      answered += 1;
       return well[method];
     });
     hub.push(valueOf<ThreadEvent>('thread-event.lagged'));
     expect(store.getState().stream.lagged).toBe(true); // and says so until all of it is read
     await until(() => !store.getState().stream.lagged);
     expect(left).toBe(0);
+    expect(answered).toBeGreaterThan(0); // not only asked until it stopped failing: it was read
     expect((errors as ProtocolError[]).map((e) => e.code)).toEqual([-32603, -32603]);
     s.stop();
   });
