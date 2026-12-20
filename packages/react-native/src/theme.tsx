@@ -1,6 +1,9 @@
 import { createContext, ReactNode, useContext, useMemo } from 'react';
 import { Platform } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
+import type { ConversationColors } from './conversation/colors';
+
+export type FontWeight = '400' | '500' | '600' | '700';
 
 /**
  * Design tokens every native renderer reads. Apps pass a partial theme to
@@ -29,6 +32,11 @@ export interface DistriNativeTheme {
     body?: string;
     heading?: string;
     mono: string;
+    /**
+     * The body font at a weight. On a phone a weight is often a family of its own (`Inter_700Bold`), which
+     * `fontWeight` alone does not reach. Default: `body` with that `fontWeight`.
+     */
+    weight?: (weight: FontWeight) => TextStyle;
   };
   fontSizes: {
     body: number;
@@ -42,6 +50,8 @@ export interface DistriNativeTheme {
     input: number;
     button: number;
   };
+  /** The wider palette of `@distri/react-native/conversation`; what is left out is worked out from `colors`. */
+  conversation?: Partial<ConversationColors>;
   /** Per-slot style overrides, applied after the token-derived styles. */
   styles: DistriNativeStyleOverrides;
 }
@@ -99,6 +109,7 @@ export function createNativeTheme(input?: DistriNativeThemeInput): DistriNativeT
     fontSizes: { ...defaultNativeTheme.fontSizes, ...input.fontSizes },
     lineHeight: input.lineHeight ?? defaultNativeTheme.lineHeight,
     radii: { ...defaultNativeTheme.radii, ...input.radii },
+    conversation: input.conversation,
     styles: { ...defaultNativeTheme.styles, ...input.styles },
   };
 }
