@@ -38,7 +38,7 @@ function Channel({ wide, pad }: { wide: boolean; pad: number }) {
   const acts = {
     onCopyLink: () => undefined,
     onAnswer: async (ask: { ask: { key: string; messageId?: string } }, answer: object) => { const words = 'label' in answer ? answer.label : 'values' in answer ? 'the form' : 'kind' in answer ? answer.kind : ''; setRows((was) => was.flatMap((r): Row[] => (r.kind === 'ask' && r.ask.ask.key === ask.ask.key ? [] : [r.kind === 'message' && r.key === ask.ask.messageId ? { ...r, ask: null, answered: `${ANA.name}: ${String(words)}` } : r]))); },
-    onPutAside: (ask: { ask: { messageId?: string } }) => setRows((was) => was.map((r) => (r.kind === 'message' && r.key === ask.ask.messageId && r.ask ? { ...r, ask: { ...r.ask, aside: { words: 'Put aside, unanswered.', back: () => setRows(CHANNEL) } } } : r))),
+    onPutAside: (ask: { ask: { key: string } }) => setRows((was) => was.map((r): Row => ((r.kind === 'message' || r.kind === 'ask') && r.ask?.ask.key === ask.ask.key ? { ...r, ask: { ...r.ask, aside: { words: 'Put aside, unanswered.', back: () => setRows(CHANNEL) } } } : r))),
   };
   const pane = under ? (
     <ThreadPane key={under} root={root} replies={(root?.replies ?? []).map((m): MessageRow => ({ kind: 'message', key: m.id, at: m.sender?.sentAt ?? now(), message: m }))} where="# app" full={!wide} onClose={() => setUnder(null)} {...acts}>
