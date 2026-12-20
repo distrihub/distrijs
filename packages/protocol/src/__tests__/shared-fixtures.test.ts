@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isKnownChangeType } from '../index';
 import { readFixture } from '../mock';
 import { digestOf, fixtureNames, loadLocal, loadShared, PIN_FILE, readJson, SCHEMA_DIR, SHARED_DIR, type FixtureSource } from './helpers';
 
@@ -37,7 +38,32 @@ function disagreements(): string[] {
   return found;
 }
 
+/** The types of change in a set of fixtures that this version does not know: wherever an event of a thread is, as a value or on a stream. */
+function unknownChanges(fixtures: Record<string, unknown>): string[] {
+  const found: string[] = [];
+  const walk = (name: string, value: unknown) => {
+    if (typeof value !== 'object' || value === null) return;
+    const { type, change } = value as { type?: unknown; change?: { type?: unknown } };
+    if (type === 'Change') found.push(...unknownIn(name, (value as { value?: { type?: unknown } }).value));
+    found.push(...unknownIn(name, change));
+    for (const inner of Object.values(value)) walk(name, inner);
+  };
+  for (const [name, value] of Object.entries(fixtures)) walk(name, value);
+  return found;
+}
+function unknownIn(name: string, change: { type?: unknown } | undefined): string[] {
+  return typeof change?.type === 'string' && !isKnownChangeType(change.type) ? [`${name}: ${change.type}`] : [];
+}
+
 describe('the one fixture set, at the pinned commit', () => {
+  it('has no change of a type this version does not know: a reader lets one through, so a new one must be noticed here', () => {
+    expect(unknownChanges(loadShared())).toEqual([]);
+    // The local case of such a change shows that this finds one; so does a bare Change, and one on a stream.
+    expect(unknownChanges(loadLocal())).toHaveLength(1);
+    const change = { type: 'message_starred' };
+    expect(unknownChanges({ a: { type: 'Change', value: change }, b: { response: { events: [{ data: { result: { change } } }] } } })).toEqual(['a: message_starred', 'b: message_starred']);
+  });
+
   it.each([[SHARED_DIR, pin.path, 108], [SCHEMA_DIR, pin.schemaPath, 79]])('the copy in %s is the pinned commit\'s, whole and not edited by hand', (dir, path, atLeast) => {
     expect(pin.repository).toBe('distrihub/canopy');
     expect([pin.path, pin.schemaPath]).toEqual(['crates/shared/fixtures', 'crates/shared/schema']);

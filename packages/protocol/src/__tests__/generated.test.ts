@@ -58,6 +58,24 @@ describe('the generated types', { timeout: 30_000 }, () => {
     expect([needless.status, needless.stderr]).toEqual([1, expect.stringMatching(/AgentExtension\.uri/)]);
   });
 
+  it('stops the day the schema has what is written by hand here', () => {
+    const run1 = (name: string, file: string, change: (schema: Record<string, never>) => void) => {
+      const { status, stderr } = run('--schema', changed(name, file, change), '--out', join(work, 'never'));
+      return [status, stderr];
+    };
+    const add = (key: string, value: unknown) => (schema: Record<string, never>) => { (schema.properties as Record<string, unknown>)[key] = value; };
+    expect(run1('card', 'AgentCard.json', add('skills', { items: { type: 'string' }, type: 'array' }))).toEqual([1, expect.stringMatching(/AgentCard: the schema has more or less of it than capabilities, name/)]);
+    expect(run1('capabilities', 'AgentCard.json', (card) => { (card as unknown as { $defs: { AgentCapabilities: { properties: Record<string, unknown> } } }).$defs.AgentCapabilities.properties.streaming = { type: 'boolean' }; }))
+      .toEqual([1, expect.stringMatching(/AgentCapabilities: the schema has more or less/)]);
+    expect(run1('configuration', 'SendMessageRequest.json', (request) => {
+      add('configuration', { $ref: '#/$defs/Configuration' })(request);
+      (request.$defs as Record<string, unknown>).Configuration = { type: 'object', properties: { historyLength: { type: 'integer' } } };
+    })).toEqual([1, expect.stringMatching(/SendMessageRequest\.configuration: the schema types it now/)]);
+    const dir = changed('cancel', 'Team.json', () => undefined);
+    writeFileSync(join(dir, 'CancelTaskRequest.json'), JSON.stringify({ title: 'CancelTaskRequest', type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }));
+    expect(run('--schema', dir, '--out', join(work, 'never')).stderr).toMatch(/CancelTaskRequest: the schema has it now/);
+  });
+
   it('every file of the schema has its type here, and every control method its params and result', () => {
     const files = fixtureNames(SCHEMA_DIR).filter((name) => name !== 'methods');
     expect(files).toHaveLength(78);

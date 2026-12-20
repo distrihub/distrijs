@@ -55,9 +55,11 @@ export interface CallOptions {
 }
 
 /**
- * The name of a control method that is declared nowhere: its params and result
- * are the caller's to say. A declared one is refused here, so that params which
- * do not fit it are an error and not an untyped call.
+ * The name of a control method that is declared nowhere: any params, and a
+ * result that is unknown. A declared one is refused here, so that params which
+ * do not fit it are an error and not an untyped call. There is no way to name
+ * the result's type at the call, since that would let a declared method past:
+ * declare the method on `ControlMethods`.
  */
 type Undeclared<M> = M extends ControlMethod ? never : M;
 type ResourceVerb = `${string}.${string}`;
@@ -95,7 +97,7 @@ export class ProtocolClient {
   private readonly headersInput?: HeadersInput;
   private readonly validate: boolean;
   private readonly reconnect?: ReconnectOptions;
-  private readonly timers: Timers;
+  readonly timers: Timers;
   private readonly nextId: () => string | number;
   private activated: string[] | undefined;
 
@@ -127,7 +129,7 @@ export class ProtocolClient {
 
   /** Call a control method, `resource.verb`. Typed when the method is declared on `ControlMethods`. */
   call<M extends ControlMethod>(method: M, params: ControlMethods[M][0], options?: CallOptions): Promise<ControlMethods[M][1]>;
-  call<R = unknown, M extends ResourceVerb = ResourceVerb>(method: Undeclared<M>, params?: unknown, options?: CallOptions): Promise<R>;
+  call<M extends ResourceVerb>(method: Undeclared<M>, params?: unknown, options?: CallOptions): Promise<unknown>;
   async call(method: string, params: unknown = {}, options: CallOptions = {}): Promise<unknown> {
     return this.checked(method, await this.send(method, params, options));
   }
@@ -136,7 +138,7 @@ export class ProtocolClient {
 
   /** A control call to put in a batch. */
   prepare<M extends ControlMethod>(method: M, params: ControlMethods[M][0]): PreparedCall<ControlMethods[M][1]>;
-  prepare<R = unknown, M extends ResourceVerb = ResourceVerb>(method: Undeclared<M>, params?: unknown): PreparedCall<R>;
+  prepare<M extends ResourceVerb>(method: Undeclared<M>, params?: unknown): PreparedCall<unknown>;
   prepare(method: string, params: unknown = {}): PreparedCall<unknown> {
     return { method, params };
   }
