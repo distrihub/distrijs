@@ -1,0 +1,9 @@
+{
+  "about": "A part that is bytes, base64, with its file name and media type.",
+  "type": "Part",
+  "value": {
+    "raw": "aGVsbG8=",
+    "filename": "hello.txt",
+    "mediaType": "text/plain"
+  }
+}

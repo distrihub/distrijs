@@ -1,0 +1,52 @@
+{
+  "about": "ListTasks for the channel shows that message as one task, with the counts of its 40 deliveries.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "ListTasks",
+      "params": {
+        "contextId": "th_eng",
+        "pageSize": 10
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "tasks": [
+          {
+            "id": "task-eng-412",
+            "contextId": "th_eng",
+            "status": {
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-12-20T10:00:03Z"
+            },
+            "metadata": {
+              "https://distri.dev/a2a/extensions/delivery/v1": {
+                "counts": {
+                  "queued": 5,
+                  "delivered": 9,
+                  "read": 25,
+                  "rejected": 1
+                }
+              }
+            }
+          }
+        ],
+        "nextPageToken": "",
+        "pageSize": 10,
+        "totalSize": 1
+      }
+    }
+  }
+}

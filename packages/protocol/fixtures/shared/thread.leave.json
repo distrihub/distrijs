@@ -1,0 +1,27 @@
+{
+  "about": "LeaveThread: the member reads up to its leftSeq and gets nothing later.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "LeaveThread",
+      "params": {
+        "contextId": "th_eng"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {}
+    }
+  }
+}

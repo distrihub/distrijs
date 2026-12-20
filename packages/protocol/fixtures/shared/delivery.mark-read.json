@@ -1,0 +1,31 @@
+{
+  "about": "MarkRead up to a sequence number: the answer is where the caller now stands and what is still unread.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "MarkRead",
+      "params": {
+        "contextId": "th_eng",
+        "upToSeq": 412
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "lastReadSeq": 412,
+        "unread": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "about": "A member was added to the thread (control: thread.add): the change carries the thread's Member object, and memberId is who added it.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000418",
+    "contextId": "th_eng",
+    "seq": 418,
+    "at": "2026-12-20T10:00:07Z",
+    "change": {
+      "type": "member_joined",
+      "memberId": "m_ana",
+      "member": {
+        "id": "m_builder",
+        "kind": "agent",
+        "name": "Builder",
+        "role": "member",
+        "level": "mentions",
+        "joinedSeq": 417
+      }
+    }
+  }
+}

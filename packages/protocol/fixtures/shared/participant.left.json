@@ -1,0 +1,13 @@
+{
+  "about": "A guest who left at 300: it reads up to 300 and no further.",
+  "type": "Participant",
+  "value": {
+    "thread": "th_eng",
+    "member": "m_guest",
+    "role": "guest",
+    "level": "none",
+    "lastReadSeq": 280,
+    "joinedSeq": 120,
+    "leftSeq": 300
+  }
+}

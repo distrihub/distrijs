@@ -1,0 +1,10 @@
+{
+  "about": "A person. The id never changes; the handle can be renamed.",
+  "type": "Member",
+  "value": {
+    "id": "m_ana",
+    "handle": "ana",
+    "kind": "person",
+    "name": "Ana Lima"
+  }
+}

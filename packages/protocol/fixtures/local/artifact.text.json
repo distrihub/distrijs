@@ -1,0 +1,14 @@
+{
+  "about": "An artifact with a name and a description.",
+  "type": "Artifact",
+  "value": {
+    "artifactId": "art-pc-1",
+    "name": "reply",
+    "description": "The answer to the question asked.",
+    "parts": [
+      {
+        "text": "main is green at 4c2daffab."
+      }
+    ]
+  }
+}

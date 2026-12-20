@@ -12,6 +12,7 @@ The agent server, the CLI and the [samples gallery](https://distri.dev/samples/)
 |---|---|
 | [`@distri/core`](packages/core) | A2A client for Distri agents: streaming, tasks, client-side tools, durable runs |
 | [`@distri/state`](packages/state) | Framework-agnostic state for chat, tasks and workflows, used by the React, React Native and Angular packages |
+| [`@distri/protocol`](packages/protocol) | The shared conversation protocol: A2A 1.0.1 with people (sender, threads, addressing, delivery, revisions, labels), a JSON-RPC client, resumable streams and state for React and React Native. Not published yet |
 | [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat` and the tool hooks for React |
 | [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo |
 | [`@distri/angular`](packages/angular) | Signal-based services and chat components for Angular |

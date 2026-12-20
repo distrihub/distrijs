@@ -1,0 +1,20 @@
+{
+  "about": "A delete: the message id and its revisions after the change. The tombstone keeps its seq and its sender; rev went up by one.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000415",
+    "contextId": "th_eng",
+    "seq": 415,
+    "at": "2026-12-20T10:00:04Z",
+    "change": {
+      "type": "message_deleted",
+      "messageId": "msg-eng-400",
+      "memberId": "m_ravi",
+      "revisions": {
+        "rev": 3,
+        "editedAt": "2026-12-20T10:00:03Z",
+        "deleted": true
+      }
+    }
+  }
+}

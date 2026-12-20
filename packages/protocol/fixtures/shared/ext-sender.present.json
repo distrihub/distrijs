@@ -1,0 +1,28 @@
+{
+  "about": "sender/v1 on a message as a member who activated it reads it: the hub stamped who wrote it. The role says only the direction (server to client).",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-412",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "The batch is green."
+      }
+    ],
+    "taskId": "task-eng-412",
+    "metadata": {
+      "https://distri.dev/a2a/extensions/sender/v1": {
+        "id": "m_ana",
+        "kind": "person",
+        "name": "Ana Lima",
+        "handle": "ana",
+        "standing": "owner",
+        "sentAt": "2026-12-20T10:00:00Z"
+      }
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/sender/v1"
+    ]
+  }
+}

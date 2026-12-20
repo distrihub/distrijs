@@ -1,0 +1,26 @@
+{
+  "about": "A pin: the message id and its revisions after the change. A pin adds one to rev too.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000417",
+    "contextId": "th_eng",
+    "seq": 417,
+    "at": "2026-12-20T10:00:06Z",
+    "change": {
+      "type": "pin",
+      "messageId": "msg-eng-412",
+      "memberId": "m_ana",
+      "revisions": {
+        "rev": 3,
+        "reactions": [
+          {
+            "emoji": "👍",
+            "count": 1,
+            "mine": false
+          }
+        ],
+        "pinned": true
+      }
+    }
+  }
+}

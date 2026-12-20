@@ -1,0 +1,42 @@
+{
+  "about": "A request that names a version the hub does not speak (A2A-Version: 1.1): refused with A2A's -32009 and A2A's own ErrorInfo. Nothing is made.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-v-1",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Hello."
+            }
+          ]
+        },
+        "tenant": "builder"
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32009,
+        "message": "version not supported: 1.1",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "VERSION_NOT_SUPPORTED",
+            "domain": "a2a-protocol.org"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "about": "The thread itself changed (control: thread.set): the Thread object as it now is, here renamed and closed.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000420",
+    "contextId": "th_eng",
+    "seq": 420,
+    "at": "2026-12-20T10:00:09Z",
+    "change": {
+      "type": "thread_updated",
+      "memberId": "m_ana",
+      "thread": {
+        "id": "th_eng",
+        "kind": "channel",
+        "name": "engineering (archived)",
+        "lastSeq": 420,
+        "closed": true,
+        "labels": {
+          "scope": "canopy",
+          "tags": [
+            "core-3.0",
+            "protocol"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "about": "A2A 1.0.1 specification, section 6.1, the request, as written there.",
+  "type": "SendMessageRequest",
+  "value": {
+    "message": {
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "What is the weather today?"
+        }
+      ],
+      "messageId": "msg-uuid"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "about": "The status update the sender gets for that interrupt: the receiver and the state interrupted.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000931",
+    "contextId": "th_ana_builder",
+    "at": "2026-12-20T10:00:00Z",
+    "a2a": {
+      "statusUpdate": {
+        "taskId": "task-int-1",
+        "contextId": "th_ana_builder",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-20T10:00:00Z"
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/delivery/v1": {
+            "receiver": "m_builder",
+            "state": "interrupted",
+            "at": "2026-12-20T10:00:00Z"
+          }
+        }
+      }
+    }
+  }
+}

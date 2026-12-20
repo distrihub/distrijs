@@ -1,0 +1,9 @@
+{
+  "about": "A part that is a file by reference.",
+  "type": "Part",
+  "value": {
+    "url": "https://hub.example/artifacts/art-pc-1",
+    "filename": "report.pdf",
+    "mediaType": "application/pdf"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "about": "thread/v1 on a message: its sequence number in the thread (hub-set) and the message it answers (client-set).",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-413",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Good. Ship it."
+      }
+    ],
+    "taskId": "task-eng-413",
+    "metadata": {
+      "https://distri.dev/a2a/extensions/thread/v1": {
+        "seq": 413,
+        "replyTo": "msg-eng-412"
+      }
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/thread/v1"
+    ]
+  }
+}

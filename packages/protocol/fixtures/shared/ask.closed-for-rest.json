@@ -1,0 +1,65 @@
+{
+  "about": "A second member of the same team answers after it was resolved: refused, and nothing changes.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-answer-2",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Ship"
+            }
+          ],
+          "taskId": "task-ask-1",
+          "metadata": {
+            "https://distri.dev/a2a/extensions/thread/v1": {
+              "replyTo": "msg-ask-1"
+            },
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+              "elicitationIds": [
+                "e1"
+              ]
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/thread/v1",
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32602,
+        "message": "Invalid params",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "ASK_CLOSED",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "This ask was already answered by Ana Lima.",
+              "try": "Read the thread for the answer."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

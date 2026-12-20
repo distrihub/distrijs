@@ -1,0 +1,88 @@
+{
+  "about": "SendStreamingMessage is pure A2A: the task, an artifact, then the terminal status. A plain client, no extension; the events have SSE ids of the hub's own and no cursor.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendStreamingMessage",
+      "params": {
+        "tenant": "canopy/builder",
+        "message": {
+          "messageId": "msg-pc-2",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Find the flag."
+            }
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "1",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "task": {
+              "id": "task-pc-2",
+              "contextId": "th_pc_2",
+              "status": {
+                "state": "TASK_STATE_WORKING",
+                "timestamp": "2026-12-20T10:00:01Z"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "2",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "artifactUpdate": {
+              "taskId": "task-pc-2",
+              "contextId": "th_pc_2",
+              "artifact": {
+                "artifactId": "art-pc-2",
+                "parts": [
+                  {
+                    "text": "src/flags.rs:12"
+                  }
+                ]
+              },
+              "lastChunk": true
+            }
+          }
+        }
+      },
+      {
+        "id": "3",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "statusUpdate": {
+              "taskId": "task-pc-2",
+              "contextId": "th_pc_2",
+              "status": {
+                "state": "TASK_STATE_COMPLETED",
+                "timestamp": "2026-12-20T10:00:03Z"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}
