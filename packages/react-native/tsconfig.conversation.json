@@ -1,0 +1,7 @@
+{
+  // The conversation's pieces with the language alone: no DOM types, so `document` or `window` in them does not compile.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2020"], "types": [] },
+  "include": ["src/conversation/**/*"],
+  "exclude": ["dist", "node_modules", "src/**/__tests__/**"]
+}

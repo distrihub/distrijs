@@ -14,7 +14,7 @@ The agent server, the CLI and the [samples gallery](https://distri.dev/samples/)
 | [`@distri/state`](packages/state) | Framework-agnostic state for chat, tasks and workflows, used by the React, React Native and Angular packages |
 | [`@distri/protocol`](packages/protocol) | The shared conversation protocol: A2A 1.0.1 with people (sender, threads, addressing, delivery, revisions, labels), a JSON-RPC client, resumable streams and state for React and React Native. Not published yet |
 | [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat` and the tool hooks for React |
-| [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo |
+| [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo; `/conversation` draws `@distri/protocol`'s conversations |
 | [`@distri/angular`](packages/angular) | Signal-based services and chat components for Angular |
 | [`@distri/components`](packages/components) | Tailwind and shadcn primitives the chat UIs are built from |
 | [`@distri/fs`](packages/fs) | IndexedDB filesystem tools and workspace components |
@@ -63,6 +63,7 @@ Each runs against a Distri backend; its README says which agent to register.
 | [lesson-planner](samples/lesson-planner) | Reads a scheme of work and generates a lesson |
 | [maps-demo](samples/maps-demo) | Drives a Google Map |
 | [react-native-chat](samples/react-native-chat) | Expo chat app on `@distri/react-native` |
+| [conversation](samples/conversation) | Recorded conversations drawn with `@distri/react-native/conversation`, in a browser |
 
 ## Develop
 
