@@ -34,7 +34,8 @@ export function ActivityLine({
 }) {
   const { c } = useLook();
   const { touch } = useHost();
-  // A finger has 40 to press: lines that stand 4 apart are 36 high, and reach 2 past each side.
+  // canopy's height on a phone too. Lines stand 4 apart, one under another: each reaches 2 past its edges, so that two never take the
+  // same touch (a reach of 40 would make a taller line).
   const finger = touch && !!onPress;
   return (
     <Pressable
@@ -49,7 +50,6 @@ export function ActivityLine({
           flexDirection: 'row',
           alignItems: 'center',
           gap: 8,
-          minHeight: finger ? 36 : undefined,
           paddingVertical: 5,
           paddingHorizontal: 9,
           marginTop: 4,
@@ -133,12 +133,14 @@ export function ToolCalls({ calls, at, thin }: { calls: readonly ToolCall[]; at:
         accessibilityRole="button"
         aria-expanded={open}
         testID={id('tools')}
+        // canopy's height. A transcript's lines stand about 10 apart: it reaches 5 past them, and not into the first call under it once it
+        // is open.
+        hitSlop={touch ? { top: 5, bottom: open ? 0 : 5, left: 0, right: 0 } : undefined}
         style={({ hovered }: Hover) => [
           {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 8,
-            minHeight: touch ? 40 : undefined,
             paddingVertical: 6,
             paddingHorizontal: 10,
             borderWidth: 1,
@@ -165,7 +167,7 @@ export function ToolCalls({ calls, at, thin }: { calls: readonly ToolCall[]; at:
 /** One call: its tool, what it was run on, what came back in a few words; a press opens its diff, or its input and output. */
 export function Call({ call }: { call: ToolCall }) {
   const { c, mono, sans } = useLook();
-  const { testID: id, touch } = useHost();
+  const { testID: id } = useHost();
   const [open, setOpen] = useState(false);
   const code = { fontFamily: mono, fontSize: 11, lineHeight: 16 } as const;
   return (
@@ -174,8 +176,9 @@ export function Call({ call }: { call: ToolCall }) {
         onPress={() => setOpen(!open)}
         accessibilityRole="button"
         aria-expanded={open}
+        // Calls stand one on another with no room between: each is pressed in its own height, as in canopy.
         style={({ hovered }: Hover) => [
-          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, paddingLeft: 30, paddingRight: 10, minHeight: touch ? 40 : undefined },
+          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, paddingLeft: 30, paddingRight: 10 },
           hovered && { backgroundColor: c.raised },
         ]}
       >
@@ -233,9 +236,10 @@ export function SubAgentLine({ agent: a, thin }: { agent: SubAgent; thin?: boole
         onPress={() => setOpen(!open)}
         accessibilityRole="button"
         aria-expanded={open}
-        hitSlop={touch && thin ? slop(touch, 36) : undefined}
+        // As a line of what was done (thin), or as the tools of a transcript.
+        hitSlop={!touch ? undefined : thin ? slop(touch, 36) : { top: 5, bottom: open ? 0 : 5, left: 0, right: 0 }}
         style={[
-          { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: touch ? (thin ? 36 : 40) : 24 },
+          { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 },
           thin && {
             paddingHorizontal: 9,
             paddingVertical: 4,

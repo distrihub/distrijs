@@ -158,11 +158,11 @@ function Screen({ name, phone }: { name: ScreenName; phone: boolean }) {
 }
 
 /** One screen, as screens.mjs opens it: `?screen=<name>`. */
-export function Screens({ name }: { name: ScreenName }) {
+export function Screens({ name, touch = false }: { name: ScreenName; touch?: boolean }) {
   const phone = typeof window !== 'undefined' && window.innerWidth < 900;
   return (
     <DistriThemeProvider theme={THEME}>
-      <ConversationProvider me={ANA} copy={async () => undefined}>
+      <ConversationProvider me={ANA} copy={async () => undefined} touch={touch}>
         <View style={{ backgroundColor: COLORS.bg, padding: 14, width: '100%' }} testID="screen">
           <Screen name={name} phone={phone} />
         </View>

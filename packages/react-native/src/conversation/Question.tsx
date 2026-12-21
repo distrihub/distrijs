@@ -222,13 +222,12 @@ function useOver(ask: AskView): boolean {
 
 function useInput() {
   const { c } = useLook();
-  const { touch } = useHost();
   const body = useDistriTheme().fonts.body;
   // The browser's own ring round a field; a phone has none.
   const bare: object = { outlineStyle: 'none' };
   return [
     {
-      height: touch ? 40 : 26,
+      height: 26,
       borderWidth: 1,
       borderColor: c.border,
       borderRadius: 7,

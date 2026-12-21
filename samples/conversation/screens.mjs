@@ -36,7 +36,7 @@ const openAll = async (p) => {
   const calls = p.locator(id('call'));
   for (let i = 0; i < (await calls.count()); i += 1) await calls.nth(i).locator('[role=button]').first().click();
 };
-/** Each screen and what is done on it before its picture; '' is as it opens. */
+/** Each screen and what is done on it before its picture; '' is as it opens. A name ending in `-touch` is drawn as on a phone (`touch`). */
 const SCREENS = {
   conversation: {
     '': null, open: openAll,
@@ -50,17 +50,20 @@ const SCREENS = {
   working: { '': null, menu: async (p) => { await p.locator(id('agents')).first().click(); await p.waitForTimeout(600); } },
   unsent: { '': null }, lost: { '': null }, silent: { '': null },
 };
+// As on a phone, at a phone's width: canopy's heights, with the presses reaching further than they are drawn.
+const TOUCH = { 'conversation-open': ['conversation', 'open'], 'conversation-writing': ['conversation', 'writing'], 'session-open': ['session', 'open'], 'working-menu': ['working', 'menu'], 'direct-open': ['direct', 'open'] };
 const jobs = [1280, 390].flatMap((w) => Object.entries(SCREENS).flatMap(([screen, acts]) => Object.keys(acts).filter((a) => !(w === 390 && a === 'hover')).map((act) => ({ w, screen, act, name: `${screen}${act && '-' + act}-${w}` }))))
+  .concat(Object.entries(TOUCH).map(([name, [screen, act]]) => ({ w: 390, screen, act, touch: true, name: `${name}-touch-390` })))
   .filter((j) => !only || j.name.includes(only));
 
 const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb', '--disable-skia-runtime-opts', '--disable-gpu'] });
 const errors = [];
-async function shoot({ w, screen, act }) {
+async function shoot({ w, screen, act, touch }) {
   const c = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, timezoneId: 'UTC', locale: 'en-GB', reducedMotion: 'reduce' });
   const p = await c.newPage();
   p.on('pageerror', (e) => errors.push(`${screen}: ${e.message}`));
   await p.clock.setFixedTime(new Date(Date.UTC(2026, 11, 18, 15, 42, 20)));
-  await p.goto(`${base}?screen=${screen}`);
+  await p.goto(`${base}?screen=${screen}${touch ? '&touch=1' : ''}`);
   await p.waitForSelector('[data-testid=screen]', { timeout: 10_000 });
   await p.evaluate(() => document.fonts.ready);
   if (SCREENS[screen][act]) await SCREENS[screen][act](p);
@@ -87,7 +90,11 @@ async function differ(a, z) {
     }
     d.putImageData(out, 0, 0);
     const blob = await D.convertToBlob({ type: 'image/png' });
-    const diff = btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+    // In pieces: a whole picture's bytes at once are more arguments than a call takes.
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
+    const diff = btoa(bin);
     return { n, size: `${x.width}x${x.height}`, was: `${y.width}x${y.height}`, diff };
   }, [a.toString('base64'), z.toString('base64')]);
   await p.context().close();

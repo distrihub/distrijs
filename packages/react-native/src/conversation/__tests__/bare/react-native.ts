@@ -2,7 +2,9 @@
 import { createElement, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 
 type Props = { children?: ReactNode | ((state: object) => ReactNode); style?: unknown; [key: string]: unknown };
-const HOST = { measureLayout: (_on: unknown, ok: (x: number, y: number) => void) => ok(0, 700), measureInWindow: (ok: (x: number, y: number, w: number, h: number) => void) => ok(10, 20, 30, 40), scrollTo: () => undefined, scrollToEnd: () => undefined };
+/** Where a scroll was sent, in order. */
+export const scrolled: string[] = [];
+const HOST = { measureLayout: (_on: unknown, ok: (x: number, y: number) => void) => ok(0, 700), measureInWindow: (ok: (x: number, y: number, w: number, h: number) => void) => ok(10, 20, 30, 40), scrollTo: ({ y }: { y: number }) => { scrolled.push(`to ${y}`); }, scrollToEnd: () => { scrolled.push('end'); } };
 const host = (name: string) => forwardRef<typeof HOST, Props>(function Host({ children, style, ...rest }, ref) {
   useImperativeHandle(ref, () => HOST);
   const state = { pressed: false, hovered: false };

@@ -461,7 +461,8 @@ export function ArrivedTogether({ arrived: a, thin }: { arrived: Arrived; thin?:
         accessibilityRole="button"
         aria-expanded={open}
         testID={id('arrived')}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 10, minHeight: touch ? 40 : undefined }}
+        hitSlop={slop(touch, 26)}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 10 }}
       >
         <Icon name="chat" size={14} color={c.accentInk} />
         <Text style={{ ...sans('700'), fontSize: 12, color: c.body }}>{w.newMessages(n)}</Text>

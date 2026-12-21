@@ -1,7 +1,7 @@
 // What no-dom.test.ts runs in a realm with no page: each piece drawn by React's test renderer, and pressed.
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { ReactElement } from 'react';
-import { opened, pressBack } from './react-native';
+import { opened, pressBack, scrolled } from './react-native';
 import { Conversation, ConversationProvider, ConversationScroll, describeCall, messageOf, ThreadPane, WorkingBar, type MessageRow, type OpenAsk, type Row } from '../../index';
 
 const AT = 1_797_588_000;
@@ -46,6 +46,24 @@ export async function run() {
   const transcript = await draw(<Conversation rows={[...rows, said('5', ANA, 'Elsewhere', { place: '#app' }), said('6', SCOUT, 'From there', { place: '#app' })]} look="transcript" days unreadAfter={0} />);
   const thread = await draw(<ThreadPane root={said('1', ANA, 'Go')} replies={[said('2', SCOUT, 'Yes')]} full onClose={() => { closed += 1; }} onCopyLink={() => undefined} />);
   await act(async () => { pressBack(); });
+  // At the newest, a row that comes at the foot keeps the view at the newest; scrolled up, it does not move it.
+  const foot = (n: number) => <ConversationScroll><Conversation rows={Array.from({ length: n }, (_, i) => said(`f${i}`, SCOUT, `Row ${i}`))} /></ConversationScroll>;
+  const scroll = await draw(foot(3));
+  const view = () => scroll.root.findAll((n) => n.type === 'ScrollView')[0];
+  const size = async (h: number) => { await act(async () => { view().props.onContentSizeChange(390, h); }); };
+  scrolled.length = 0;
+  await size(1000);
+  await act(async () => { scroll.update(<ConversationProvider me={ANA} copy={async () => undefined}>{foot(4)}</ConversationProvider>); });
+  await size(1100);
+  const atNewest = [...scrolled];
+  const at_ = async (y: number) => { await act(async () => { view().props.onScroll({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 400 }, contentSize: { height: 1100 } } }); }); };
+  await at_(700);
+  await at_(0);
+  scrolled.length = 0;
+  await act(async () => { scroll.update(<ConversationProvider me={ANA} copy={async () => undefined}>{foot(5)}</ConversationProvider>); });
+  await size(1200);
+  const up = [...scrolled];
+  await act(async () => scroll.unmount());
   const header = words(thread.root.findAll((n) => n.type === 'Text' && n.props.accessibilityRole === 'header')[0]);
   await act(async () => thread.unmount());
   // Behind another page, Back is that page's.
@@ -64,9 +82,23 @@ export async function run() {
     cut: texts.filter((n) => n.props.numberOfLines && n.props.selectable).map(words),
     pressed: texts.filter((n) => inPress(n) && n.props.selectable).map(words),
   };
-  // Every press on a phone reaches 40 high with its slop; a menu's backdrop is the whole screen.
-  const short = [talk, transcript, bar].flatMap((r) => r.root.findAll((n) => n.type === 'Pressable' && !!n.props.onPress && !n.props.disabled && !String(n.props.testID).endsWith('-scrim'))).filter((n) => reach(n) < 40).map((n) => `${n.props.testID ?? n.props.accessibilityLabel ?? words(n).slice(0, 30)}: ${reach(n)}`);
-  const seen = { turns, calls, transcript: at(transcript, 'transcript').length === 1, thread: header, answered, menu, opened: [...opened], working: at(bar, 'working').length === 1, back: closed, caught: caught ?? null, selectable, short };
+  // Every press on a phone reaches 40 high with its slop, canopy's heights kept; a menu's backdrop is the whole screen. Presses that stand
+  // in a stack (menu items and calls with no room between, lines 4 apart) reach only to the middle of the room between them, so that two
+  // never take the same touch.
+  const v = (n: ReactTestInstance) => { const h = n.props.hitSlop as { top?: number; bottom?: number } | number | undefined; return typeof h === 'number' ? h : Math.max(num(h?.top), num(h?.bottom)); };
+  const host = (n: ReactTestInstance) => { let p = n.parent; while (p && typeof p.type !== 'string') p = p.parent; return p; };
+  const line = (n: ReactTestInstance) => flat(n.props.style).marginTop === 4;
+  const stacked = (n: ReactTestInstance): number | null =>
+    n.props.accessibilityRole === 'menuitem' || host(n)?.props.testID === 'conversation-call' ? 0
+      : line(n) ? 2
+        : n.props.testID === 'conversation-tools' || host(n)?.props.testID === 'conversation-agent' ? 5
+          : null;
+  const presses = [talk, transcript, bar].flatMap((r) => r.root.findAll((n) => n.type === 'Pressable' && !!n.props.onPress && !n.props.disabled && !String(n.props.testID).endsWith('-scrim')));
+  const name = (n: ReactTestInstance) => `${n.props.testID ?? n.props.accessibilityLabel ?? words(n).slice(0, 30)}`;
+  const short = presses.filter((n) => stacked(n) == null && reach(n) < 40).map((n) => `${name(n)}: ${reach(n)}`);
+  const overlap = presses.filter((n) => stacked(n) != null && v(n) > stacked(n)!).map((n) => `${name(n)}: ${v(n)}`);
+  const kinds = { menu: presses.filter((n) => n.props.accessibilityRole === 'menuitem').length > 0, calls: presses.filter((n) => host(n)?.props.testID === 'conversation-call').length > 0, lines: presses.filter(line).length > 0 };
+  const seen = { turns, calls, transcript: at(transcript, 'transcript').length === 1, thread: header, answered, menu, opened: [...opened], working: at(bar, 'working').length === 1, back: closed, caught: caught ?? null, selectable, short, overlap, kinds, foot: { atNewest, up } };
   await act(async () => { for (const r of [talk, transcript, bar]) r.unmount(); });
   return seen;
 }

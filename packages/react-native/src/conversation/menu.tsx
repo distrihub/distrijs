@@ -91,7 +91,7 @@ export function Menu({
   testID: string;
 }) {
   const { c, sans } = useLook();
-  const { words, touch } = useHost();
+  const { words } = useHost();
   const win = useWindowDimensions();
   const [high, setHigh] = useState(0);
   const rows = (
@@ -120,7 +120,8 @@ export function Menu({
               paddingVertical: 6,
               paddingHorizontal: 8,
               borderRadius: 7,
-              minHeight: touch ? 40 : 29,
+              // Items touch each other: each is pressed in its own height, as in canopy.
+              minHeight: 29,
             },
             (pressed || hovered) && !!i.onPress && { backgroundColor: c.press },
           ]}

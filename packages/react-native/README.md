@@ -60,11 +60,11 @@ function Channel({ id, me }) {
 - **Nothing is left out without a word.** A message of files alone shows its files; a question in a thread is a card that leads there; one of no known conversation, declined, withdrawn or left too long says so; one with no `onAnswer` says it is answered elsewhere; `unsent` marks where a reply of the user's was not sent.
 - **The scroll.** `ConversationScroll` keeps the row one reads in place while older ones load, opens at `mark` a little below the top, and calls `onNewest` once the newest is in sight (not on the way to a marked row): mark the conversation read there.
 - **Threads.** `ThreadPane` always draws the replies. Its root may be a message, a row the app draws (`own`, a run's update), or none while `found` says it is looked for, further back (with "Read on") or failed (with "Try again"); `canWrite` says whether one can write. On Android it takes Back while `inFront`.
-- **On a phone.** Words one may want to copy are selectable, except words kept to some lines on Android, where a selectable text draws no "…". Every press reaches 40 high with its slop (`slop`, `TOUCH`).
+- **On a phone.** Words one may want to copy are selectable, except words kept to some lines on Android, where a selectable text draws no "…". Rows keep their heights; a press reaches 40 high through its `hitSlop` (`slop`, `TOUCH`), and where presses stand one on another it reaches to the middle of the room between them, so that a touch never falls to two.
 - **Theme.** The one theme of this package: `theme.conversation` takes a wider palette (CSS variables work on the web), `theme.fonts.weight` a font per weight. What is left out is worked out from `theme.colors`.
 - **What the app around it gives**, all optional, is in `ConversationProvider`: names and faces, where a link goes, the clipboard, hover hints, every word (`words`), and the test ids.
 
-`samples/conversation` shows all of it with recorded conversations. Its `screens` script checks the pieces against reference pictures of every screen (`screens/*.png`), at a desk's width and a phone's: a change to how anything is drawn fails it until the pictures are taken again with `--update`.
+`samples/conversation` shows all of it with recorded conversations. Its `screens` script checks the pieces against reference pictures of every screen (`screens/*.png`), at a desk's width and a phone's: a change to how anything is drawn fails it until the pictures are taken again with `--update`. Five of them are drawn as on a phone (`touch`). It runs by hand, on Linux with Playwright's Chromium (the pictures are of its fonts and drawing); no CI runs it.
 
 ## Theming
 

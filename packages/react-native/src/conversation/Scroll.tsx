@@ -1,6 +1,6 @@
 // The scroll a conversation is read in: at the newest until one goes up, with a way back down. While older ones are read the row one reads
 // stays where it is, also when something new comes in at the same time.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   ScrollView,
   View,
@@ -62,7 +62,19 @@ export function Marked({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
+/** A row given to the scroll as a child with a key: it holds its place as a `Marked` row does. */
+function Place({ id, children }: { id: string; children: ReactNode }) {
+  const ref = usePlace(id);
+  return (
+    <View ref={ref} collapsable={false}>
+      {children}
+    </View>
+  );
+}
+
 export interface ConversationScrollProps {
+  /** A `Conversation`, whose rows hold their places; or rows of the app's own, each with a key, which then hold theirs. With neither,
+   *  only how much what scrolls grew is known, and the view moves by all of it. */
   children: ReactNode;
   /** Reads older ones, told when one nears the top. Without it there are none. */
   onEarlier?(): Promise<unknown>;
@@ -225,6 +237,11 @@ export function ConversationScroll({ children, onEarlier, pad = 12, place: given
       if (grew && a.held) {
         a.moved = true;
         settle();
+      } else if (grew && a.keep != null && contentSize.height > a.keep) {
+        a.y += contentSize.height - a.keep;
+        a.keep = null;
+        ref.current?.scrollTo({ y: a.y, animated: false });
+        return;
       }
     }
     // One's own scroll moves where the held row is in the view.
@@ -255,11 +272,17 @@ export function ConversationScroll({ children, onEarlier, pad = 12, place: given
       a.moved = true;
       settle();
     } else if (a.keep != null && h > a.keep) {
-      ref.current?.scrollTo({ y: a.y + (h - a.keep), animated: false });
+      a.y += h - a.keep;
       a.keep = null;
+      ref.current?.scrollTo({ y: a.y, animated: false });
     }
     a.h = h;
   };
+  const list = Children.toArray(children);
+  const rows =
+    list.length > 1
+      ? list.map((x) => (isValidElement(x) && x.key != null ? <Place key={x.key} id={`child:${String(x.key)}`}>{x}</Place> : x))
+      : children;
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <ScrollView
@@ -279,7 +302,7 @@ export function ConversationScroll({ children, onEarlier, pad = 12, place: given
         <PlacesContext.Provider value={places}>
           <MarkContext.Provider value={marks}>
             <View ref={content} collapsable={false} onLayout={measure}>
-              {children}
+              {rows}
             </View>
           </MarkContext.Provider>
         </PlacesContext.Provider>

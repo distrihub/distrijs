@@ -2,7 +2,7 @@
 // place and says when the newest is in sight, rows are not drawn again for nothing, and nothing is left out without a word.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 import type { AskView, MessageView } from '@distri/protocol';
 import {
   Conversation, ConversationProvider, ConversationScroll, describeCall, DistriThemeProvider, messageOf, WorkingBar,
@@ -260,6 +260,38 @@ describe('the scroll', () => {
     await act(async () => come());
     await scroll(el, 40, 3100);
     // Row 10 was 40 above the top of the view; it is again.
+    expect(el.scrollTop).toBe(1040);
+    back();
+  });
+  it("the app's own rows, each with a key, keep their place the same way", async () => {
+    let first = 10, come: () => void = () => undefined;
+    const back = place(() => first);
+    const earlier = vi.fn(() => new Promise<void>((r) => { come = r; }));
+    const own = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => <View key={from + i}><Text>{`Row ${from + i};`}</Text></View>);
+    const scene = (rows: React.ReactNode) => wrap(<ConversationScroll onEarlier={earlier}>{rows}</ConversationScroll>);
+    const r = render(scene(own(10, 29)));
+    const el = get('scroll');
+    await scroll(el, 1600);
+    await scroll(el, 40);
+    first = 0;
+    r.rerender(scene(own(0, 30)));
+    await act(async () => come());
+    await scroll(el, 40, 3100);
+    expect(el.scrollTop).toBe(1040);
+    back();
+  });
+  it('with no rows that hold a place, the view moves down by what came above', async () => {
+    let come: () => void = () => undefined;
+    const back = place(() => 0);
+    const earlier = vi.fn(() => new Promise<void>((r) => { come = r; }));
+    const scene = (n: number) => wrap(<ConversationScroll onEarlier={earlier}><View><Text>{`${n} rows`}</Text></View></ConversationScroll>);
+    const r = render(scene(20));
+    const el = get('scroll');
+    await scroll(el, 1600);
+    await scroll(el, 40);
+    r.rerender(scene(30));
+    await act(async () => come());
+    await scroll(el, 40, 3000);
     expect(el.scrollTop).toBe(1040);
     back();
   });
