@@ -197,3 +197,11 @@ When the agent processes a message, it will automatically:
 2. Resolve `PartDefinition::SessionKey` references from the map
 3. Merge override parts with the default message parts
 4. Include the merged message in the LLM prompt 
+### Runtime adapter records
+
+For a host that exposes Distri runtime adapter records, pass each ordered record
+to `applyRuntimeRecord(checkpoint, record, consumer)`. Use the same consumer
+for live delivery and replay. Its `event` callback receives the standard
+Distri event that drives the chat store. Keep each session's returned checkpoint
+with its conversation state. An extension with an unfamiliar URI can be skipped.
+Use `confirmsSubmission` to correlate accepted receipts with pending input.
