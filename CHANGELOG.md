@@ -24,6 +24,7 @@ This release adds `@distri/protocol` and updates `@distri/core`, `@distri/state`
 `@distri/react-native/conversation` renders conversations and agent transcripts on phones and the web. `Conversation`, `ConversationScroll`, `ThreadPane`, `Question`, `WorkingBar` and `MarkdownView` accept data and callbacks from the host. The host controls sending, navigation and rendering of custom rows.
 
 - Build rows with `conversationRows` and `threadRows`. Messages include delivery state, edits, replies and files. Transcripts include expandable tool output and diffs, subagents and groups of messages read together.
+- The new conversation viewer checks attachment and Markdown links before opening them. Pictures appear as links until the host opts into inline loading for trusted URLs with `ConversationProvider.allowImage`.
 - Question drafts survive row changes. Choices, approvals, forms and free text can be answered in place. The scroll view preserves the reading position when earlier pages arrive.
 - Try the [conversation sample](samples/conversation) with recorded data. Its browser checks cover messaging, replies, question handling, tool output and interruption at desktop and phone widths.
 

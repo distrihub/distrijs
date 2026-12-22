@@ -62,6 +62,18 @@ try {
     await part('call-open').getByText('line 180', { exact: false }).waitFor();
     await capture('direct');
 
+    // An untrusted picture stays a link. Intercept even a size probe so this
+    // test never contacts another host if inline loading regresses.
+    const imageRequests = [];
+    await page.route('https://media.example/**', route => {
+      imageRequests.push(route.request().url());
+      return route.abort();
+    });
+    await page.getByTestId('box').fill('![Review image](https://media.example/review.png)');
+    await page.getByTestId('box').press('Enter');
+    await page.getByRole('link', { name: 'Review image' }).waitFor();
+    assert.equal(await page.getByTestId('md-image').count(), 0);
+
     await open('transcript');
     await send('Please check the diff');
     await part('arrived').click();
@@ -82,6 +94,7 @@ try {
     await open('markdown');
     await page.getByTestId('md-table').waitFor();
     assert.equal(await page.getByTestId('code-block').count(), 2);
+    assert.deepEqual(imageRequests, []);
     assert.deepEqual(errors, []);
     console.log(`Passed channel, thread, direct, transcript, states and Markdown at ${width}px`);
     await page.close();

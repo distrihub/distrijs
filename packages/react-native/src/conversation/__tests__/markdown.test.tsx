@@ -6,6 +6,7 @@ import { fenceStructured, highlight, linkify, looksYaml, sniff, trimUrl } from '
 import { CodeBlock, columnWidths, MarkdownView, resolveHref } from '../markdown/MarkdownView';
 import { parseInline, parseMarkdown, plainText } from '../markdown/parse';
 import { ConversationProvider } from '../host';
+import { Files } from '../Message';
 
 vi.mock('react-native', async () => await import('react-native-web'));
 vi.mock('react-native-svg', async () => await import('./svg.mock'));
@@ -115,7 +116,7 @@ describe('what is drawn', () => {
   const md = '# Report\n\nIntro with `code` and a [link](https://x.y).\n\n## Results\n\n| Case | Result |\n|:-----|-------:|\n| late | 12 |\n\n- one\n  - nested\n- [x] checked\n\n> quoted words\n\n```ts\nconst a = 1\n```\n\n![shot](shot.png)\n';
   it('a document: headings, a bordered table, nested items, a quote, a code block and a picture', () => {
     vi.spyOn(Image, 'getSize').mockImplementation(((_u: string, ok: (w: number, h: number) => void) => ok(800, 500)) as never);
-    render(<MarkdownView text={md} doc base="http://hub/f/run/report.md" />);
+    render(<ConversationProvider allowImage={url => url === 'http://hub/f/run/shot.png'}><MarkdownView text={md} doc base="http://hub/f/run/report.md" /></ConversationProvider>);
     expect(screen.getByTestId('md-h1').textContent).toBe('Report');
     expect(screen.getByTestId('md-h2').textContent).toBe('Results');
     expect(screen.getByTestId('md-cell-1-1').textContent).toBe('12');
@@ -125,10 +126,47 @@ describe('what is drawn', () => {
     expect(screen.getByTestId('code-block').textContent).toContain('const a = 1');
     expect(screen.getByTestId('md-image')).toBeTruthy();
   });
+  it('keeps file and Markdown images off the network until the host approves each URL', () => {
+    const probe = vi.spyOn(Image, 'getSize').mockImplementation(() => undefined as never);
+    const open = vi.fn();
+    const source = 'https://media.example/report.png';
+    const body = <>
+      <Files parts={[{ url: source, filename: 'report.png', mediaType: 'image/png' }]} />
+      <MarkdownView text="![avatar](https://elsewhere.example/photo.png)" />
+    </>;
+    const view = render(<ConversationProvider onLink={open}>{body}</ConversationProvider>);
+    expect(probe).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('md-image')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('report.png'));
+    expect(open.mock.calls).toEqual([[source]]);
+    view.rerender(<ConversationProvider allowImage={url => url === source}>{body}</ConversationProvider>);
+    expect(probe.mock.calls.map(([url]) => url)).toEqual([source]);
+    expect(screen.getAllByTestId('md-image')).toHaveLength(1);
+    expect(screen.getByText('avatar')).toBeTruthy();
+    view.rerender(<ConversationProvider>{body}</ConversationProvider>);
+    expect(screen.queryByTestId('md-image')).toBeNull();
+  });
+  it('leaves unsafe file addresses as labels even with an image policy', () => {
+    const open = vi.fn(), approve = vi.fn(() => true);
+    const probe = vi.spyOn(Image, 'getSize').mockImplementation(() => undefined as never);
+    const platform = vi.spyOn(Linking, 'openURL').mockResolvedValue(undefined as never);
+    const urls = ['file:///report', 'data:,text', 'javascript:void(0)', 'custom:setting', '//other.example/a', 'http://user@host/x', 'a\tb:foo'];
+    const files = <Files parts={urls.map((url, i) => ({ url, filename: 'file-' + i, mediaType: i % 2 ? 'image/png' : 'text/plain' }))} />;
+    const view = render(<ConversationProvider allowImage={approve} onLink={open}>{files}</ConversationProvider>);
+    for (const file of screen.getAllByTestId('conversation-file')) fireEvent.click(file);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+    view.rerender(<ConversationProvider>{files}</ConversationProvider>);
+    for (const file of screen.getAllByTestId('conversation-file')) fireEvent.click(file);
+    expect(platform).not.toHaveBeenCalled();
+  });
   it('a picture that does not load is its words, as a link', () => {
     vi.spyOn(Image, 'getSize').mockImplementation(((_u: string, _ok: unknown, no: () => void) => no()) as never);
     const open = vi.fn();
-    render(<ConversationProvider onLink={open}><MarkdownView text="![the home](https://x.y/a.png)" /></ConversationProvider>);
+    render(<ConversationProvider allowImage={() => true} onLink={open}><MarkdownView text="![the home](https://x.y/a.png)" /></ConversationProvider>);
     fireEvent.click(screen.getByText('the home'));
     expect(open).toHaveBeenCalledWith('https://x.y/a.png');
   });
