@@ -1,6 +1,6 @@
 {
   "name": "@distri/protocol",
-  "version": "0.6.0",
+  "version": "0.6.0-rc.5",
   "description": "The shared conversation protocol: A2A 1.0.1 with people (sender, thread, addressing, delivery, revisions, labels), its JSON-RPC client, resumable streams and a framework-free state layer for React and React Native",
   "main": "dist/index.js",
   "module": "dist/index.mjs",

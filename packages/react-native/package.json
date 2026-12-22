@@ -1,6 +1,6 @@
 {
   "name": "@distri/react-native",
-  "version": "0.6.0",
+  "version": "0.6.0-rc.5",
   "description": "React Native chat UI and hooks for Distri agents that call your app's functions",
   "type": "module",
   "main": "dist/index.cjs",
@@ -35,7 +35,7 @@
     "zustand": "^5.0.7"
   },
   "peerDependencies": {
-    "@distri/protocol": ">=0.6.0",
+    "@distri/protocol": "0.6.0-rc.5",
     "react": ">=18.0.0",
     "react-native": ">=0.74.0",
     "react-native-svg": ">=13.0.0"
