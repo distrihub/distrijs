@@ -33,7 +33,7 @@ async function* responseStream(messageId: string): AsyncGenerator<DistriEvent> {
   const stepId = `${messageId}-step`;
   yield {
     type: 'text_message_start',
-    data: { message_id: messageId, step_id: stepId, role: 'assistant', is_final: true },
+    data: { message_id: messageId, step_id: stepId, role: 'assistant' },
   };
   for (const delta of ['This is a ', 'native Distri ', 'streaming response.']) {
     await new Promise(resolve => setTimeout(resolve, 450));

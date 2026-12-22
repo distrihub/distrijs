@@ -10,7 +10,7 @@
     "storybook:ios": "EXPO_PUBLIC_STORYBOOK_ENABLED=true expo start --ios",
     "ios": "expo run:ios",
     "android": "expo run:android",
-    "type-check": "tsc --noEmit"
+    "type-check": "sb-rn-get-stories && tsc --noEmit"
   },
   "dependencies": {
     "@distri/core": "workspace:*",
