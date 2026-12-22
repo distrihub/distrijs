@@ -1,0 +1,10 @@
+/* One font everywhere, from the package and not the machine, so that a picture is the same on every machine that takes it. The names a
+   browser's own font list falls back to are given it too: a word drawn with no font of the theme is drawn with this one. */
+@font-face { font-family: 'DejaVu Sans'; font-weight: 400; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf') format('truetype'); }
+@font-face { font-family: 'DejaVu Sans'; font-weight: 700; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf') format('truetype'); }
+@font-face { font-family: 'DejaVu Sans'; font-weight: 400; font-style: italic; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Oblique.ttf') format('truetype'); }
+@font-face { font-family: 'DejaVu Sans Mono'; font-weight: 400; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSansMono.ttf') format('truetype'); }
+@font-face { font-family: 'DejaVu Sans Mono'; font-weight: 700; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSansMono-Bold.ttf') format('truetype'); }
+@font-face { font-family: 'BlinkMacSystemFont'; font-weight: 400; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf') format('truetype'); }
+@font-face { font-family: 'BlinkMacSystemFont'; font-weight: 700; src: url('../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf') format('truetype'); }
+html, body { font-family: 'DejaVu Sans'; }

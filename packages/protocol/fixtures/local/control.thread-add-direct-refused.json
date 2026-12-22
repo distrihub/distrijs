@@ -1,0 +1,39 @@
+{
+  "about": "A direct thread is between its two members for good: a third is refused, and told what to do instead.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.add",
+      "params": {
+        "id": "th_ana_ravi",
+        "members": [
+          {
+            "member": "m_cai"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -31000,
+        "message": "A direct thread is between its two members.",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "DIRECT_THREAD",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "A direct thread is between its two members.",
+              "try": "Open a group with the three of you."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

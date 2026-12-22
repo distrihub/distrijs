@@ -1,0 +1,11 @@
+{
+  "about": "A page of a list: a team's members. More remain, so there is a token; it names the last row and is opaque to the reader.",
+  "type": "Paged",
+  "value": {
+    "items": [
+      "m_ana",
+      "m_builder"
+    ],
+    "nextPageToken": "m_builder"
+  }
+}

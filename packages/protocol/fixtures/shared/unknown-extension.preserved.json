@@ -1,0 +1,40 @@
+{
+  "about": "A message with another system's extension and a bare key beside ours: read, written and stored without losing either.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-441",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Traced."
+      }
+    ],
+    "taskId": "task-eng-441",
+    "metadata": {
+      "https://distri.dev/a2a/extensions/sender/v1": {
+        "id": "m_ana",
+        "kind": "person",
+        "name": "Ana Lima",
+        "handle": "ana",
+        "standing": "owner",
+        "sentAt": "2026-12-20T10:00:00Z"
+      },
+      "https://example.com/ext/trace/v1": {
+        "traceId": "abc",
+        "spans": [
+          1,
+          2,
+          {
+            "deep": null
+          }
+        ]
+      },
+      "legacyFlag": true
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/sender/v1",
+      "https://example.com/ext/trace/v1"
+    ]
+  }
+}

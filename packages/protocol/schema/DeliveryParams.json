@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A member's card params for this extension.",
+  "properties": {
+    "interrupt": {
+      "description": "Whether this member can be interrupted. Never true for a person.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "interrupt"
+  ],
+  "title": "DeliveryParams",
+  "type": "object"
+}

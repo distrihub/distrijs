@@ -1,0 +1,756 @@
+{
+  "$defs": {
+    "A2uiParams": {
+      "additionalProperties": false,
+      "description": "What one side supports: a member's card params for A2UI, and the entry for one version in a renderer's capabilities.",
+      "properties": {
+        "acceptsInlineCatalogs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportedCatalogIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "A2uiRendererCapabilities": {
+      "additionalProperties": {
+        "$ref": "#/$defs/A2uiParams"
+      },
+      "description": "`Message.metadata.a2uiRendererCapabilities`: what the renderer supports, keyed by A2UI version.",
+      "type": "object"
+    },
+    "Addressing": {
+      "additionalProperties": false,
+      "description": "`Message.metadata[ADDRESSING_URI]`.",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: a note."
+        },
+        "mentions": {
+          "items": {
+            "$ref": "#/$defs/Mention"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "Absent: every participant, each by their level.",
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AskRequest": {
+      "additionalProperties": false,
+      "description": "`Message.metadata[ASK_URI]` on a message of kind `ask`: how a member raises an ask. Client-set. The form, if any, is\nnot here: it is an `input_schema` data part of the same message.",
+      "properties": {
+        "blocking": {
+          "description": "The asker's work waits for the answer: the elicitation starts blocked, not waiting.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "choices": {
+          "description": "The answers offered.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mayAnswer": {
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "type": "array"
+        },
+        "peopleOnly": {
+          "description": "Only a person's reply resolves it.",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "The question in words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt",
+        "mayAnswer",
+        "peopleOnly"
+      ],
+      "type": "object"
+    },
+    "Elicitation": {
+      "additionalProperties": false,
+      "description": "One elicitation on a task.",
+      "properties": {
+        "data": {
+          "description": "What is asked. For an ask of ours: an `AskData`."
+        },
+        "elicitationId": {
+          "$ref": "#/$defs/ElicitationId"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "description": "Holds `ask/v1` under its URI.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElicitationResolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ElicitationState"
+        }
+      },
+      "required": [
+        "elicitationId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ElicitationId": {
+      "description": "An ask: the elicitation's id, unique within its task.",
+      "type": "string"
+    },
+    "ElicitationOnMessage": {
+      "description": "The elicitation draft's two shapes under one URI on a message: a status message's changes, a reply's ids.",
+      "properties": {
+        "elicitationIds": {
+          "items": {
+            "$ref": "#/$defs/ElicitationId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "elicitations": {
+          "items": {
+            "$ref": "#/$defs/Elicitation"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ElicitationResolution": {
+      "additionalProperties": false,
+      "description": "How an elicitation was closed.",
+      "properties": {
+        "data": {
+          "description": "For an ask of ours: an `AskOutcome`."
+        },
+        "messageId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reply that closed it. Absent when the hub closed it."
+        }
+      },
+      "type": "object"
+    },
+    "ElicitationState": {
+      "description": "The draft's states, spelled as its ProtoJSON spells them.",
+      "oneOf": [
+        {
+          "const": "ELICITATION_STATE_WAITING",
+          "description": "Open; does not hold up the task.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_BLOCKED",
+          "description": "Open; the work that depends on it waits.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_RESOLVED",
+          "description": "Closed, by a reply or by the hub.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "Mention": {
+      "additionalProperties": false,
+      "description": "A mention inside one text part. Offsets count Unicode code points of that part's text, `end` exclusive.",
+      "properties": {
+        "end": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/MemberId"
+        },
+        "part": {
+          "description": "The index of the part in `Message.parts`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "part",
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "MessageKind": {
+      "description": "What a message is. `work` is taken only from a sender whose standing is owner, lead or engine.",
+      "enum": [
+        "note",
+        "work",
+        "report",
+        "debrief",
+        "decision",
+        "ask"
+      ],
+      "type": "string"
+    },
+    "MessageMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "a2uiRendererCapabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/A2uiRendererCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://a2a-protocol.org/extensions/shared-task/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedTaskSender"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://distri.dev/a2a/extensions/addressing/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Addressing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://distri.dev/a2a/extensions/ask/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://distri.dev/a2a/extensions/revisions/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revisions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://distri.dev/a2a/extensions/sender/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sender"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://distri.dev/a2a/extensions/thread/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElicitationOnMessage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Part": {
+      "oneOf": [
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "raw"
+          ]
+        },
+        {
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "required": [
+            "data"
+          ]
+        }
+      ],
+      "properties": {
+        "data": true,
+        "filename": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "metadata": {
+          "$ref": "#/$defs/PartMetadata"
+        },
+        "raw": {
+          "contentEncoding": "base64",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PartMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StructuredInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mimeType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Reaction": {
+      "additionalProperties": false,
+      "description": "One emoji on a message, as the reader sees it.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "emoji": {
+          "type": "string"
+        },
+        "mine": {
+          "description": "Whether the member reading reacted with it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "emoji",
+        "count",
+        "mine"
+      ],
+      "type": "object"
+    },
+    "Revisions": {
+      "additionalProperties": false,
+      "description": "`Message.metadata[REVISIONS_URI]`.",
+      "properties": {
+        "deleted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "editedAt": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reactions": {
+          "items": {
+            "$ref": "#/$defs/Reaction"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "From 1; every edit, delete, reaction and pin adds one, so of two copies a reader keeps the higher.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rev"
+      ],
+      "type": "object"
+    },
+    "Role": {
+      "enum": [
+        "ROLE_UNSPECIFIED",
+        "ROLE_USER",
+        "ROLE_AGENT"
+      ],
+      "type": "string"
+    },
+    "Sender": {
+      "additionalProperties": false,
+      "description": "`Message.metadata[SENDER_URI]`, and the same object on a `TaskStatusUpdateEvent` when a member wrote the status message.",
+      "properties": {
+        "cardUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/MemberId",
+          "description": "The member's id, which never changes."
+        },
+        "kind": {
+          "$ref": "#/$defs/SenderKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "onBehalfOf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemberId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The member this was sent for. Only ever from a delegation token."
+        },
+        "sentAt": {
+          "description": "When the hub accepted it. A2A's message has no time of its own.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "standing": {
+          "$ref": "#/$defs/Standing"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "handle",
+        "standing",
+        "sentAt"
+      ],
+      "type": "object"
+    },
+    "SenderKind": {
+      "description": "What wrote it. `system` is the hub itself: a failed job, a review verdict.",
+      "enum": [
+        "person",
+        "agent",
+        "system"
+      ],
+      "type": "string"
+    },
+    "SharedTaskSender": {
+      "additionalProperties": false,
+      "description": "The upstream Shared Task draft's sender: `Message.metadata[SHARED_TASK_URI]`. The hub writes it, equal to\n`Sender.id`, towards an agent whose card declares that draft.",
+      "properties": {
+        "message-sender": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message-sender"
+      ],
+      "type": "object"
+    },
+    "Standing": {
+      "description": "The sender's standing towards the receiver: what a reader may take as an instruction.",
+      "enum": [
+        "owner",
+        "lead",
+        "member",
+        "guest",
+        "engine"
+      ],
+      "type": "string"
+    },
+    "StructuredInput": {
+      "additionalProperties": false,
+      "description": "`Part.metadata[STRUCTURED_INPUT_URI]`.",
+      "properties": {
+        "id": {
+          "description": "Ties the values to the form: for an ask, its elicitation id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/StructuredInputType"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "StructuredInputType": {
+      "description": "What a part is, in the Structured Input draft's words.",
+      "oneOf": [
+        {
+          "const": "input_schema",
+          "description": "Hub to client: the form, a JSON Schema.",
+          "type": "string"
+        },
+        {
+          "const": "structured_input",
+          "description": "Client to hub: the values.",
+          "type": "string"
+        },
+        {
+          "const": "validation_error",
+          "description": "Hub to client: what was wrong with the values.",
+          "type": "string"
+        }
+      ]
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+      "properties": {
+        "id": {
+          "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    },
+    "ThreadMeta": {
+      "additionalProperties": false,
+      "description": "`Message.metadata[THREAD_URI]`.",
+      "properties": {
+        "replyTo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Client-set: the message this one answers."
+        },
+        "seq": {
+          "description": "Hub-set: per thread, from 1, below 2^53. Absent on what a client sends; a client's value is dropped.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "contextId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extensions": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "messageId": {
+      "type": "string"
+    },
+    "metadata": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageMetadata"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "parts": {
+      "items": {
+        "$ref": "#/$defs/Part"
+      },
+      "type": "array"
+    },
+    "referenceTaskIds": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "role": {
+      "$ref": "#/$defs/Role"
+    },
+    "taskId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "messageId",
+    "role",
+    "parts"
+  ],
+  "title": "Message",
+  "type": "object"
+}

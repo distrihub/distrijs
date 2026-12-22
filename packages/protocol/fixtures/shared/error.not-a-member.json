@@ -1,0 +1,9 @@
+{
+  "about": "The one error shape of the control layer: a word a program matches, a sentence, and what to try.",
+  "type": "Error",
+  "value": {
+    "word": "not_a_member",
+    "reason": "m_zed is not in this thread.",
+    "try": "Add the member to the thread, or send without it."
+  }
+}

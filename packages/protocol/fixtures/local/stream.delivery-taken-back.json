@@ -1,0 +1,169 @@
+{
+  "about": "A hand-over nobody confirmed is taken back: the delivery is queued again, with why, and handed again later. So a delivery can go back to queued, and the later word stands.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SubscribeToThread",
+      "params": {}
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1",
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "c_000000000940",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000940",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:00:00Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-440",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:00:00Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_builder",
+                    "state": "queued",
+                    "at": "2026-12-20T10:00:00Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000941",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000941",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:00:01Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-440",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:00:01Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_builder",
+                    "state": "delivered",
+                    "at": "2026-12-20T10:00:01Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000942",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000942",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:01:01Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-440",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:01:01Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_builder",
+                    "state": "queued",
+                    "at": "2026-12-20T10:01:01Z",
+                    "reason": "Nobody said in time that it arrived."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000943",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000943",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:01:11Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-440",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:01:11Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_builder",
+                    "state": "delivered",
+                    "at": "2026-12-20T10:01:11Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000944",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000944",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:02:00Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-eng-440",
+                "contextId": "th_eng",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:02:00Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_builder",
+                    "state": "read",
+                    "at": "2026-12-20T10:02:00Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

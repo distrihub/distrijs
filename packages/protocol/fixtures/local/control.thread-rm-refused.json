@@ -1,0 +1,36 @@
+{
+  "about": "A control error is the same shape as a comms one: a JSON-RPC error whose data holds one ErrorInfo, with a code of its own for each word, outside A2A's -32001 to -32099.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.rm",
+      "params": {
+        "ids": [
+          "th_eng"
+        ]
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -31002,
+        "message": "Only an owner may remove a thread.",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "FORBIDDEN",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "Only an owner may remove a thread.",
+              "try": "Ask Ana Lima."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

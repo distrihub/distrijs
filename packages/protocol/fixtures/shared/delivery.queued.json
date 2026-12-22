@@ -1,0 +1,12 @@
+{
+  "about": "The store's row for one message to one receiver, accepted and not yet handed over.",
+  "type": "Delivery",
+  "value": {
+    "message": "msg-eng-412",
+    "member": "m_builder",
+    "state": "queued",
+    "mode": "next_turn",
+    "attempts": 0,
+    "queuedAt": "2026-12-20T10:00:00Z"
+  }
+}

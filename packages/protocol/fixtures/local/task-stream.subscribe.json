@@ -1,0 +1,68 @@
+{
+  "about": "SubscribeToTask answers with the task as it is now, then what follows: how a task's stream goes on after a drop.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SubscribeToTask",
+      "params": {
+        "tenant": "canopy/builder",
+        "id": "task-pc-2"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "1",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "task": {
+              "id": "task-pc-2",
+              "contextId": "th_pc_2",
+              "status": {
+                "state": "TASK_STATE_WORKING",
+                "timestamp": "2026-12-20T10:00:01Z"
+              },
+              "artifacts": [
+                {
+                  "artifactId": "art-pc-2",
+                  "parts": [
+                    {
+                      "text": "src/flags.rs:12"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "2",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "statusUpdate": {
+              "taskId": "task-pc-2",
+              "contextId": "th_pc_2",
+              "status": {
+                "state": "TASK_STATE_COMPLETED",
+                "timestamp": "2026-12-20T10:00:03Z"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

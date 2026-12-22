@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The reader fell behind and events were dropped: the stream closes after this, and the reader pages what it missed\nand subscribes again.",
+  "title": "Lagged",
+  "type": "object"
+}

@@ -1,0 +1,49 @@
+{
+  "about": "thread.add puts members in a thread, each with a role and a level if not the defaults, and answers them as the thread lists them. thread/v1 has no AddMember.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.add",
+      "params": {
+        "id": "th_eng",
+        "members": [
+          {
+            "member": "m_ravi"
+          },
+          {
+            "member": "m_guest",
+            "role": "guest",
+            "level": "mentions"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "items": [
+          {
+            "id": "m_ravi",
+            "kind": "person",
+            "name": "Ravi Shah",
+            "role": "member",
+            "level": "all",
+            "joinedSeq": 412
+          },
+          {
+            "id": "m_guest",
+            "kind": "person",
+            "name": "Gil Costa",
+            "role": "guest",
+            "level": "mentions",
+            "joinedSeq": 413
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "about": "A group thread, named by its members.",
+  "type": "Thread",
+  "value": {
+    "id": "th_launch",
+    "kind": "group",
+    "name": "Launch crew",
+    "lastSeq": 0,
+    "closed": false
+  }
+}

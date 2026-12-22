@@ -1,0 +1,15 @@
+{
+  "about": "The same message for a client without revisions/v1: it keeps the first version it was sent.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-400",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Release notes are in the wiki."
+      }
+    ],
+    "taskId": "task-eng-400"
+  }
+}

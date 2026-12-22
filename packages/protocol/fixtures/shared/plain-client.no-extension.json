@@ -1,0 +1,52 @@
+{
+  "about": "A plain A2A client: no A2A-Extensions header, no contextId, the member it wants named by tenant (that member's handle, from its card). It gets a task that completes with the agent's reply as an artifact, and no extension anywhere in the answer.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "tenant": "canopy/builder",
+        "message": {
+          "messageId": "c1b0b1a2-5f0e-4c8e-9a53-1d2f3a4b5c6d",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "What is the state of main?"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-pc-1",
+          "contextId": "th_pc_1",
+          "status": {
+            "state": "TASK_STATE_COMPLETED",
+            "timestamp": "2026-12-20T10:00:02Z"
+          },
+          "artifacts": [
+            {
+              "artifactId": "art-pc-1",
+              "name": "reply",
+              "parts": [
+                {
+                  "text": "main is green at 4c2daffab."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

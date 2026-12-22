@@ -1,0 +1,33 @@
+{
+  "about": "GetThread by contextId: the Thread object of a direct thread.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "GetThread",
+      "params": {
+        "contextId": "th_ana_ravi"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "id": "th_ana_ravi",
+        "kind": "direct",
+        "name": "",
+        "lastSeq": 2,
+        "closed": false
+      }
+    }
+  }
+}

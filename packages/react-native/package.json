@@ -11,16 +11,22 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./conversation": {
+      "types": "./dist/conversation/index.d.ts",
+      "import": "./dist/conversation/index.js",
+      "require": "./dist/conversation/index.cjs"
     }
   },
   "scripts": {
     "build": "tsup",
     "lint": "eslint src --ext ts,tsx",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.conversation.json",
     "test": "vitest run"
   },
   "files": [
     "dist",
+    "conversation",
     "README.md"
   ],
   "dependencies": {
@@ -29,15 +35,30 @@
     "zustand": "^5.0.7"
   },
   "peerDependencies": {
+    "@distri/protocol": ">=0.6.0",
     "react": ">=18.0.0",
-    "react-native": ">=0.74.0"
+    "react-native": ">=0.74.0",
+    "react-native-svg": ">=13.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@distri/protocol": {
+      "optional": true
+    },
+    "react-native-svg": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@distri/protocol": "workspace:*",
     "@testing-library/react": "^16.3.2",
     "@types/react": "~19.2.10",
     "jsdom": "^29.0.1",
     "react": "19.2.0",
+    "react-dom": "19.2.0",
     "react-native": "0.83.10",
+    "react-native-svg": "15.15.3",
+    "react-native-web": "~0.21.4",
+    "react-test-renderer": "19.2.0",
     "tsup": "^8.0.0",
     "typescript": "^5.0.0",
     "vitest": "^4.1.1"

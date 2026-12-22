@@ -1,0 +1,74 @@
+{
+  "about": "A card with no text part, to a receiver that cannot render A2UI: refused with A2A's -32005. Every message that carries a card also has a text part.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://a2ui.org/a2a-extension/a2ui/v1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-card-9",
+          "contextId": "th_ana_ravi",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": [
+                {
+                  "version": "1.0",
+                  "createSurface": {
+                    "surfaceId": "release",
+                    "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+                  }
+                },
+                {
+                  "version": "1.0",
+                  "updateComponents": {
+                    "surfaceId": "release",
+                    "components": [
+                      {
+                        "id": "root",
+                        "component": "Text",
+                        "text": "0.12.0 is live on 3 nodes"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "mediaType": "application/a2ui+json",
+              "metadata": {
+                "mimeType": "application/a2ui+json"
+              }
+            }
+          ],
+          "extensions": [
+            "https://a2ui.org/a2a-extension/a2ui/v1.0"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://a2ui.org/a2a-extension/a2ui/v1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32005,
+        "message": "incompatible content types",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "CONTENT_TYPE_NOT_SUPPORTED",
+            "domain": "a2a-protocol.org"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "about": "A change that is not an A2A stream item: an edit, which takes a seq of its own. It carries the Message as it now is, with its sender, its own seq and its revisions (rev 2: every change adds one).",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000414",
+    "contextId": "th_eng",
+    "seq": 414,
+    "at": "2026-12-20T10:00:03Z",
+    "change": {
+      "type": "message_edited",
+      "memberId": "m_ravi",
+      "message": {
+        "messageId": "msg-eng-400",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Release notes are in the wiki (edited)."
+          }
+        ],
+        "taskId": "task-eng-400",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/revisions/v1": {
+            "rev": 2,
+            "editedAt": "2026-12-20T10:00:03Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 400
+          },
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_ravi",
+            "kind": "person",
+            "name": "Ravi Shah",
+            "handle": "ravi",
+            "standing": "member",
+            "sentAt": "2026-12-20T10:00:00Z"
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/revisions/v1",
+          "https://distri.dev/a2a/extensions/thread/v1",
+          "https://distri.dev/a2a/extensions/sender/v1"
+        ]
+      }
+    }
+  }
+}

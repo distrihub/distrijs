@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A JSON-RPC error. `data` is A2A's array of typed objects, each with its `@type`.",
+  "properties": {
+    "code": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "data": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "message": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "code",
+    "message"
+  ],
+  "title": "JsonRpcError",
+  "type": "object"
+}

@@ -1,0 +1,26 @@
+{
+  "about": "A task that does not exist: A2A's own error with no detail of ours. A reader takes the word from the code and the sentence from the message.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "GetTask",
+      "params": {
+        "id": "task-nope"
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32001,
+        "message": "Task not found"
+      }
+    }
+  }
+}

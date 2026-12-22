@@ -1,0 +1,18 @@
+{
+  "about": "An artifact update that appends a chunk and is not the last.",
+  "type": "TaskArtifactUpdateEvent",
+  "value": {
+    "taskId": "task-pc-1",
+    "contextId": "th_pc_1",
+    "artifact": {
+      "artifactId": "art-pc-1",
+      "parts": [
+        {
+          "text": "main is "
+        }
+      ]
+    },
+    "append": true,
+    "lastChunk": false
+  }
+}

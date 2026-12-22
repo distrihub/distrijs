@@ -1,0 +1,37 @@
+{
+  "$defs": {
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Who is in a thread; those who left are among them.",
+  "properties": {
+    "contextId": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "pageSize": {
+      "description": "How many rows at most. Absent or 0: 50. More than 100: 100.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pageToken": {
+      "description": "The `nextPageToken` of the page before. Absent or empty: the first page.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "contextId"
+  ],
+  "title": "ListMembersRequest",
+  "type": "object"
+}

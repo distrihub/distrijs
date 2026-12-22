@@ -1,0 +1,70 @@
+{
+  "about": "labels/v1 on the request that opens a thread: the scope and tags the sender asks for, which the hub honours only here and only with permission on that scope. The task's labels are then read from the thread.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/labels/v1, https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "tenant": "canopy/builder",
+        "message": {
+          "messageId": "msg-new-1",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Start on the store traits."
+            }
+          ]
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/labels/v1": {
+            "scope": "canopy",
+            "tags": [
+              "core-3.0"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/labels/v1, https://distri.dev/a2a/extensions/delivery/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-new-1",
+          "contextId": "th_new_1",
+          "status": {
+            "state": "TASK_STATE_SUBMITTED",
+            "timestamp": "2026-12-20T10:00:00Z"
+          },
+          "metadata": {
+            "https://distri.dev/a2a/extensions/labels/v1": {
+              "scope": "canopy",
+              "tags": [
+                "core-3.0"
+              ]
+            },
+            "https://distri.dev/a2a/extensions/delivery/v1": {
+              "counts": {
+                "queued": 1,
+                "delivered": 0,
+                "read": 0,
+                "rejected": 0
+              },
+              "position": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

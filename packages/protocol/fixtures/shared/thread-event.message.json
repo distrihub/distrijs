@@ -1,0 +1,40 @@
+{
+  "about": "A thread's stream item that wraps an A2A stream item unchanged: a message, with its sender and seq.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000412",
+    "contextId": "th_eng",
+    "seq": 412,
+    "at": "2026-12-20T10:00:00Z",
+    "a2a": {
+      "message": {
+        "messageId": "msg-eng-412",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "The batch is green."
+          }
+        ],
+        "taskId": "task-eng-412",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_ana",
+            "kind": "person",
+            "name": "Ana Lima",
+            "handle": "ana",
+            "standing": "owner",
+            "sentAt": "2026-12-20T10:00:00Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 412
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/sender/v1",
+          "https://distri.dev/a2a/extensions/thread/v1"
+        ]
+      }
+    }
+  }
+}

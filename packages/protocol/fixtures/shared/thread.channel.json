@@ -1,0 +1,18 @@
+{
+  "about": "A channel with labels: a scope (canopy puts a project's id there) and tags.",
+  "type": "Thread",
+  "value": {
+    "id": "th_eng",
+    "kind": "channel",
+    "name": "engineering",
+    "lastSeq": 412,
+    "closed": false,
+    "labels": {
+      "scope": "canopy",
+      "tags": [
+        "core-3.0",
+        "protocol"
+      ]
+    }
+  }
+}

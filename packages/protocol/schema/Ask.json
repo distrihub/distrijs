@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "AskResolution": {
+      "additionalProperties": false,
+      "description": "How an ask ended.",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemberId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who answered, as the hub stamped the reply's sender."
+        },
+        "choice": {
+          "description": "The choice picked, for an ask with choices.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "description": "The form's values, for an ask with a form."
+        },
+        "messageId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reply that resolved it; absent when the hub closed it (it timed out, its task ended)."
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "outcome",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ElicitationId": {
+      "description": "An ask: the elicitation's id, unique within its task.",
+      "type": "string"
+    },
+    "ElicitationState": {
+      "description": "The draft's states, spelled as its ProtoJSON spells them.",
+      "oneOf": [
+        {
+          "const": "ELICITATION_STATE_WAITING",
+          "description": "Open; does not hold up the task.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_BLOCKED",
+          "description": "Open; the work that depends on it waits.",
+          "type": "string"
+        },
+        {
+          "const": "ELICITATION_STATE_RESOLVED",
+          "description": "Closed, by a reply or by the hub.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "Outcome": {
+      "description": "How an ask ended.",
+      "enum": [
+        "accept",
+        "decline",
+        "cancel",
+        "timed_out"
+      ],
+      "type": "string"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+      "properties": {
+        "id": {
+          "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    },
+    "TaskId": {
+      "description": "An A2A task: one per sent message.",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An ask: an elicitation on a message's task, resolved once by the first valid reply. The store's row; on the wire it\nis an `Elicitation` in the task's metadata (`ext::elicitation`).",
+  "properties": {
+    "choices": {
+      "description": "The answers offered. A plain text reply resolves the ask only when it equals one of these.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "expiresAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "form": {
+      "description": "The form, as a JSON Schema: the Structured Input draft's `input_schema`."
+    },
+    "id": {
+      "$ref": "#/$defs/ElicitationId"
+    },
+    "mayAnswer": {
+      "description": "Who may answer.",
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "type": "array"
+    },
+    "message": {
+      "$ref": "#/$defs/MessageId",
+      "description": "The message that asked."
+    },
+    "peopleOnly": {
+      "description": "Only a person's reply resolves it.",
+      "type": "boolean"
+    },
+    "prompt": {
+      "description": "The question, in words: what a client that knows no extension is shown.",
+      "type": "string"
+    },
+    "resolution": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AskResolution"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "$ref": "#/$defs/ElicitationState"
+    },
+    "task": {
+      "$ref": "#/$defs/TaskId",
+      "description": "The task of the message that asked."
+    },
+    "thread": {
+      "$ref": "#/$defs/ThreadId"
+    }
+  },
+  "required": [
+    "id",
+    "task",
+    "message",
+    "thread",
+    "state",
+    "prompt",
+    "mayAnswer",
+    "peopleOnly"
+  ],
+  "title": "Ask",
+  "type": "object"
+}

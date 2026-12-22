@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One page of a list. A2A's own lists, and the extension methods', name their rows (`tasks`, `members`) in place of\n`items`; everything else answers this.",
+  "properties": {
+    "items": {
+      "items": true,
+      "type": "array"
+    },
+    "nextPageToken": {
+      "description": "Always written; empty when there is no more.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "items",
+    "nextPageToken"
+  ],
+  "title": "Paged",
+  "type": "object"
+}

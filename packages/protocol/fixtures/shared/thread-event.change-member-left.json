@@ -1,0 +1,23 @@
+{
+  "about": "A member left the thread (LeaveThread): the Member object with its leftSeq, up to which it still reads.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000419",
+    "contextId": "th_eng",
+    "seq": 419,
+    "at": "2026-12-20T10:00:08Z",
+    "change": {
+      "type": "member_left",
+      "memberId": "m_builder",
+      "member": {
+        "id": "m_builder",
+        "kind": "agent",
+        "name": "Builder",
+        "role": "member",
+        "level": "mentions",
+        "joinedSeq": 417,
+        "leftSeq": 419
+      }
+    }
+  }
+}

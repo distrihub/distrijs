@@ -1,0 +1,57 @@
+{
+  "about": "ListMembers, paged: a member who left is listed with its leftSeq. More remain, so there is a token: opaque, and the store's, which names the last row and never an offset.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "ListMembers",
+      "params": {
+        "contextId": "th_eng",
+        "pageSize": 3
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "members": [
+          {
+            "id": "m_ana",
+            "kind": "person",
+            "name": "Ana Lima",
+            "role": "owner",
+            "level": "all",
+            "joinedSeq": 0
+          },
+          {
+            "id": "m_builder",
+            "kind": "agent",
+            "name": "Builder",
+            "role": "member",
+            "level": "mentions",
+            "joinedSeq": 12
+          },
+          {
+            "id": "m_guest",
+            "kind": "person",
+            "name": "Gil Costa",
+            "role": "guest",
+            "level": "none",
+            "joinedSeq": 120,
+            "leftSeq": 300
+          }
+        ],
+        "nextPageToken": "m_guest"
+      }
+    }
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "about": "How an app reads its asks on start and after reset or lagged: ListTasks for a thread answers each task with its elicitations as the caller may see them, and each one's ask/v1 says whether this caller may answer it (mine, hub-set). One is open and the caller's to answer; one was resolved while the caller was away, so it closes for them.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "ListTasks",
+      "params": {
+        "contextId": "th_eng",
+        "pageSize": 10
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "tasks": [
+          {
+            "id": "task-ask-0",
+            "contextId": "th_eng",
+            "status": {
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-12-20T10:00:02Z"
+            },
+            "metadata": {
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                "elicitations": [
+                  {
+                    "elicitationId": "e0",
+                    "state": "ELICITATION_STATE_RESOLVED",
+                    "data": {
+                      "prompt": "Ship 0.12.0 to production?",
+                      "choices": [
+                        "Ship",
+                        "Hold"
+                      ]
+                    },
+                    "metadata": {
+                      "https://distri.dev/a2a/extensions/ask/v1": {
+                        "mayAnswer": [
+                          {
+                            "kind": "team",
+                            "id": "team_release"
+                          }
+                        ],
+                        "peopleOnly": true,
+                        "expiresAt": "2026-12-20T12:00:00Z",
+                        "mine": false
+                      }
+                    },
+                    "resolution": {
+                      "messageId": "msg-answer-0",
+                      "data": {
+                        "outcome": "accept",
+                        "by": "m_ana",
+                        "choice": "Ship",
+                        "at": "2026-12-20T10:00:02Z"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "task-ask-1",
+            "contextId": "th_eng",
+            "status": {
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-12-20T10:00:00Z"
+            },
+            "metadata": {
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                "elicitations": [
+                  {
+                    "elicitationId": "e1",
+                    "state": "ELICITATION_STATE_BLOCKED",
+                    "data": {
+                      "prompt": "Ship 0.12.0 to production?",
+                      "choices": [
+                        "Ship",
+                        "Hold"
+                      ]
+                    },
+                    "metadata": {
+                      "https://distri.dev/a2a/extensions/ask/v1": {
+                        "mayAnswer": [
+                          {
+                            "kind": "team",
+                            "id": "team_release"
+                          }
+                        ],
+                        "peopleOnly": true,
+                        "expiresAt": "2026-12-20T12:00:00Z",
+                        "mine": true
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "nextPageToken": "",
+        "pageSize": 10,
+        "totalSize": 2
+      }
+    }
+  }
+}

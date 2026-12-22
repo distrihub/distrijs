@@ -1,0 +1,69 @@
+{
+  "$defs": {
+    "Target": {
+      "additionalProperties": false,
+      "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+      "properties": {
+        "id": {
+          "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Elicitation.metadata[ASK_URI]`: ours, hub-set.",
+  "properties": {
+    "expiresAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mayAnswer": {
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "type": "array"
+    },
+    "mine": {
+      "description": "Whether the caller reading it may answer it: the hub's rule, worked out per caller. The hub writes it on every\nelicitation a caller reads; it is absent only in what the store keeps, which has no caller.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "peopleOnly": {
+      "description": "Only a person's reply resolves it.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "mayAnswer",
+    "peopleOnly"
+  ],
+  "title": "AskExt",
+  "type": "object"
+}
