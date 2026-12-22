@@ -17,9 +17,9 @@ export default defineConfig({
       if (!file.endsWith('.cjs.map')) continue;
       const path = join('dist', file);
       const map = JSON.parse(readFileSync(path, 'utf8'));
-      map.sources = map.sources.map((source: string) =>
-        isAbsolute(source) ? relative(dirname(path), source).split(sep).join('/') : source,
-      );
+      const local = (name: string) => isAbsolute(name) ? relative(dirname(path), name).split(sep).join('/') : name;
+      if (map.file) map.file = local(map.file);
+      map.sources = map.sources.map(local);
       writeFileSync(path, JSON.stringify(map));
     }
   },
