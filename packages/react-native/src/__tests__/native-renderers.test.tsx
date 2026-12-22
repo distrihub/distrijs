@@ -12,6 +12,17 @@ const idleAgent = { name: 'renderer-test', client: { ensureAccessToken: async ()
 describe('native chat renderers', () => {
   afterEach(cleanup);
 
+  it('shows the resource URI and companion text for an HTML app on native', () => {
+    const message = DistriClient.initDistriMessage('assistant', [
+      { part_type: 'resource_link', data: { uri: 'ui://meal', mime_type: 'text/html;profile=mcp-app', text: '<main>Map</main>' } },
+      { part_type: 'text', data: 'Meal found' },
+    ]);
+    render(<Chat agent={idleAgent} threadId="app-fallback" initialMessages={[message]} />);
+    expect(screen.getByText('ui://meal')).toBeTruthy();
+    expect(screen.getByText('Meal found')).toBeTruthy();
+    expect(screen.queryByText(/<main>/)).toBeNull();
+  });
+
   it('renders inline image parts using their URL', () => {
     const message = DistriClient.initDistriMessage('assistant', [
       { part_type: 'image', data: { type: 'url', mime_type: 'image/png', url: 'https://example.test/meal.png', name: 'Meal photo' } },
