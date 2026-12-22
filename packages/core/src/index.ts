@@ -2,6 +2,7 @@
 export * from './types';
 export type { LLMResponse } from './types';
 export * from './events';
+export * from './runtime-record';
 // Durable runs and tasks. Named, not `export *`: the wire mappers
 // (taskRowFromWire, newTaskToWire, …) are the client's internals.
 export {
