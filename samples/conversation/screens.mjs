@@ -16,7 +16,7 @@ import { chromium } from 'playwright-core';
 const here = new URL('.', import.meta.url).pathname, update = process.argv.includes('--update'), only = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
 const dir = join(here, 'screens'), out = join(here, 'dist-screens');
 mkdirSync(dir, { recursive: true });
-if (!process.argv.includes('--no-build')) execFileSync('npx', ['vite', 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'], { cwd: here, stdio: 'inherit' });
+if (!process.argv.includes('--no-build')) execFileSync('pnpm', ['exec', 'vite', 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'], { cwd: here, stdio: 'inherit' });
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = createServer((q, r) => {

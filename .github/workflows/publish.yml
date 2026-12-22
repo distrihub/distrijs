@@ -1,10 +1,10 @@
 name: Publish Packages
 
-# Publishes @distri/core, @distri/state, @distri/react and @distri/react-native
+# Publishes @distri/core, @distri/state, @distri/protocol, @distri/react and @distri/react-native
 # to npm `latest` when a stable tag v<version> (no prerelease part) is pushed,
 # or to `release-<x>.<y>` when `latest` already holds a newer version (0.5.2
 # once 0.6.0 is latest), so `latest` never moves back to an older line.
-# The tag's commit must have all four package.json files at <version>; the
+# The tag's commit must have all five package.json files at <version>; the
 # build and tests run before anything is published. A package already on npm
 # at <version> is skipped, so a re-run after a partial failure finishes the rest.
 #
@@ -37,7 +37,7 @@ permissions:
   id-token: write   # trusted publishing and provenance
 
 env:
-  PACKAGES: core state react react-native
+  PACKAGES: core state protocol react react-native
 
 jobs:
   publish:
@@ -137,8 +137,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm exec turbo build --filter=./packages/core --filter=./packages/state --filter=./packages/react --filter=./packages/react-native
+      - name: Build and type-check
+        run: |
+          filters=()
+          for p in $PACKAGES; do filters+=("--filter=./packages/$p"); done
+          pnpm exec turbo run build type-check "${filters[@]}"
 
       - name: Test
         run: |
@@ -147,6 +150,13 @@ jobs:
             pnpm --filter ./packages/$p test
             echo "::endgroup::"
           done
+
+      - name: Conversation sample (dry run only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pnpm --filter @distri/conversation-sample exec playwright-core install --with-deps chromium-headless-shell
+          pnpm --filter @distri/conversation-sample smoke
+          pnpm --filter @distri/conversation-sample screens
 
       - name: Pack
         # `pnpm pack` replaces workspace:* with the version.

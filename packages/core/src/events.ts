@@ -84,6 +84,7 @@ export interface ToolExecutionStartEvent {
   data: {
     tool_call_id: string;
     tool_call_name: string;
+    execution_scope?: string;
     parent_message_id?: string;
     input?: any;
   };
@@ -93,6 +94,8 @@ export interface ToolExecutionEndEvent {
   type: 'tool_execution_end';
   data: {
     tool_call_id: string;
+    execution_scope?: string;
+    success?: boolean;
   };
 }
 
@@ -295,6 +298,8 @@ export interface ContextCompactionStreamEvent {
  */
 export interface DistriEventEnvelope {
   taskId?: string;
+  runId?: string;
+  threadId?: string;
   parentTaskId?: string;
   parentToolCallId?: string;
   /** The agent that produced the event (`metadata.agent_id`). */

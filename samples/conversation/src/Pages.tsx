@@ -1,6 +1,6 @@
 // The example's pages, in React Native's pieces alone: main.tsx shows them in a browser, and the on-device Storybook of
 // samples/react-native-chat shows the same ones on a phone.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   Conversation, ConversationProvider, ConversationScroll, DistriThemeProvider, MarkdownView, ThreadPane, WorkingBar, messageOf,
@@ -34,15 +34,25 @@ function Channel({ wide, pad }: { wide: boolean; pad: number }) {
   const [under, setUnder] = useState<string | null>(null);
   const root = rows.find((r): r is MessageRow => r.kind === 'message' && r.message.id === under) ?? null;
   const now = () => NOW / 1000;
-  const write = (text: string): MessageRow => { const message = messageOf({ id: `w${rows.length}-${text}`, from: ANA, at: now(), text, mine: true }); return { kind: 'message', key: message.id, at: now(), message }; };
+  const serial = useRef(0);
+  const write = (text: string): MessageRow => { const message = messageOf({ id: `w${++serial.current}`, from: ANA, at: now(), text, mine: true }); return { kind: 'message', key: message.id, at: now(), message }; };
+  const setAside = (key: string, away: boolean) => {
+    const aside = away ? { words: 'Put aside, unanswered.', back: () => setAside(key, false) } : null;
+    setRows((was) => was.map((r): Row =>
+      (r.kind === 'message' || r.kind === 'ask') && r.ask?.ask.key === key ? { ...r, ask: { ...r.ask, aside } } : r,
+    ));
+  };
   const acts = {
-    onCopyLink: () => undefined,
     onAnswer: async (ask: { ask: { key: string; messageId?: string } }, answer: object) => { const words = 'label' in answer ? answer.label : 'values' in answer ? 'the form' : 'kind' in answer ? answer.kind : ''; setRows((was) => was.flatMap((r): Row[] => (r.kind === 'ask' && r.ask.ask.key === ask.ask.key ? [] : [r.kind === 'message' && r.key === ask.ask.messageId ? { ...r, ask: null, answered: `${ANA.name}: ${String(words)}` } : r]))); },
-    onPutAside: (ask: { ask: { key: string } }) => setRows((was) => was.map((r): Row => ((r.kind === 'message' || r.kind === 'ask') && r.ask?.ask.key === ask.ask.key ? { ...r, ask: { ...r.ask, aside: { words: 'Put aside, unanswered.', back: () => setRows(CHANNEL) } } } : r))),
+    onPutAside: ({ ask }: { ask: { key: string } }) => setAside(ask.key, true),
+  };
+  const reply = (text: string) => {
+    const { message } = write(text);
+    setRows((was) => was.map((r) => r.kind === 'message' && r.message.id === under ? { ...r, replies: [...(r.replies ?? []), message] } : r));
   };
   const pane = under ? (
     <ThreadPane key={under} root={root} replies={(root?.replies ?? []).map((m): MessageRow => ({ kind: 'message', key: m.id, at: m.sender?.sentAt ?? now(), message: m }))} where="# app" full={!wide} onClose={() => setUnder(null)} {...acts}>
-      <Box hint="Reply in this thread…" onSend={(text) => setRows((was) => was.map((r) => (r === root ? { ...r, replies: [...(r.replies ?? []), write(text).message] } : r)))} />
+      <Box hint="Reply in this thread…" onSend={reply} />
     </ThreadPane>
   ) : null;
   return (
@@ -52,7 +62,7 @@ function Channel({ wide, pad }: { wide: boolean; pad: number }) {
         <ConversationScroll pad={pad} onEarlier={async () => { if (older) { setOlder(0); setRows((was) => [...olderPage(), ...was]); } }}>
           <Conversation rows={rows} days unreadAfter={7} more={older > 0} typing={['Mason']} onOpenThread={setUnder} {...acts} />
         </ConversationScroll>
-        <Box hint="Message #app…" onSend={(text) => setRows((was) => [...was, write(text)])} />
+        <Box hint="Message #app…" onSend={(text) => { const next = write(text); setRows((was) => [...was, next]); }} />
       </View>
       {pane}
     </View>
@@ -62,21 +72,30 @@ function Channel({ wide, pad }: { wide: boolean; pad: number }) {
 const olderPage = (): MessageRow[] => Array.from({ length: 12 }, (_, i) => { const at = NOW / 1000 - (30 * 60 - i) * 60, message = messageOf({ id: `o${i}`, from: MEMBERS[(i >> 1) % 3], at, text: `An older message, ${i + 1}`, seq: 0 }); return { kind: 'message', key: message.id, at, message }; });
 
 function Direct({ pad }: { pad: number }) {
+  const [queued, setQueued] = useState(['And the search, please']);
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <Head title="Scout" sub="agent" />
-      <ConversationScroll pad={pad}><Conversation rows={DIRECT} self={SCOUT} queued={['And the search, please']} queuedNote="✓ accepted · it is read at its next turn" onOpenThread={() => undefined} onCopyLink={() => undefined} /></ConversationScroll>
-      <Box hint="Write to Scout…" onSend={() => undefined} />
+      <ConversationScroll pad={pad}><Conversation rows={DIRECT} self={SCOUT} queued={queued} queuedNote="✓ accepted · it is read at its next turn" /></ConversationScroll>
+      <Box hint="Write to Scout…" onSend={(text) => setQueued((was) => [...was, text])} />
     </View>
   );
 }
 function Transcript({ wide, pad }: { wide: boolean; pad: number }) {
+  const [queued, setQueued] = useState(['Then the search, please']);
+  const [since] = useState(() => Date.now() / 1000 - 134);
+  const [working, setWorking] = useState(true);
+  // The background reviewer keeps working after the foreground build stops.
+  const rows = useMemo(() => working ? TRANSCRIPT : TRANSCRIPT.map((row): Row => row.kind !== 'calls' ? row : {
+    ...row, calls: row.calls.map(call => call.state === 'running'
+      ? { ...call, state: 'failed', stat: 'Interrupted', output: 'Build interrupted' } : call),
+  }), [working]);
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      <Head title="Fix the list that jumps" sub="Scout · working" />
-      <ConversationScroll pad={pad}><Conversation rows={TRANSCRIPT} look="transcript" queued={['Then the search, please']} queuedNote="✓ accepted · it is read at its next turn" /></ConversationScroll>
-      <WorkingBar working since={Date.now() / 1000 - 134} now="Bash · pnpm build" agents={AGENTS} name="Scout, this work" onInterrupt={() => undefined} compact={!wide} pad={pad} />
-      <Box hint="Write to it…" onSend={() => undefined} />
+      <Head title="Fix the list that jumps" sub={working ? 'Scout · working' : 'Scout · interrupted'} />
+      <ConversationScroll pad={pad}><Conversation rows={rows} look="transcript" queued={queued} queuedNote="✓ accepted · it is read at its next turn" /></ConversationScroll>
+      <WorkingBar working={working} since={working ? since : null} now={working ? "Bash · pnpm build" : null} onInterrupt={() => setWorking(false)} agents={AGENTS} name="Scout, this work" compact={!wide} pad={pad} />
+      <Box hint="Write to it…" onSend={(text) => setQueued((was) => [...was, text])} />
     </View>
   );
 }
@@ -107,7 +126,7 @@ export function Page({ name, dark = true }: { name: PageName; dark?: boolean }) 
   const theme = useMemo(() => (dark ? { conversation: DARK } : { colors: LIGHT }), [dark]);
   return (
     <DistriThemeProvider theme={theme}>
-      <ConversationProvider me={ANA} copy={COPY}>
+      <ConversationProvider me={ANA}>
         <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: dark ? DARK.bg : LIGHT.background }} testID={`page-${name}`}>
           {name === 'channel' ? <Channel wide={wide} pad={pad} /> : name === 'direct' ? <Direct pad={pad} /> : name === 'transcript' ? <Transcript wide={wide} pad={pad} /> : name === 'states' ? <States pad={pad} />
             : <ScrollView contentContainerStyle={{ padding: pad, maxWidth: 860 }}><MarkdownView text={DOC} doc /></ScrollView>}
@@ -116,4 +135,3 @@ export function Page({ name, dark = true }: { name: PageName; dark?: boolean }) 
     </DistriThemeProvider>
   );
 }
-const COPY = async () => undefined;

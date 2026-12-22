@@ -25,3 +25,35 @@ it('confirms only an accepted input for the current binding', () => {
   expect(confirmsSubmission({ submission, state: 'uncertain' }, submission)).toBe(false);
   expect(confirmsSubmission({ submission, state: 'accepted' }, { ...submission, generation: 'next' })).toBe(false);
 });
+
+it('keeps runtime identity, execution scope and the original metadata through the A2A decoder', () => {
+  const event = vi.fn();
+  const envelope = {
+    run_id: 'run-7', thread_id: 'thread-1', agent_id: 'assistant', timestamp: '2026-12-22T08:30:00Z',
+    parent_task_id: 'parent', parent_tool_call_id: 'spawn', extra: { nested: 1 },
+  };
+  const tool = { tool_call_id: 'exec-1', execution_scope: 'envelope' };
+  const records = [
+    { type: 'run_started' },
+    { type: 'tool_execution_start', ...tool, parent_message_id: 'message', input: { command: 'pwd' } },
+    { type: 'tool_execution_end', ...tool, success: false },
+    { type: 'inline_hook_requested' },
+    { type: 'run_finished', success: false },
+  ].map(item => ({ ...envelope, ...item }));
+  records.forEach((data, i) => {
+    applyRuntimeRecord(i, { seq: i + 1, task_id: 'child', payload: { kind: 'execution', data } }, { event });
+    const [decoded, raw] = event.mock.calls[i];
+    expect(raw).toBe(data);
+    expect(decoded).toMatchObject({
+      type: data.type, taskId: 'child', runId: 'run-7', threadId: 'thread-1', agentId: 'assistant',
+      parentTaskId: 'parent', parentToolCallId: 'spawn', timestamp: Date.parse(envelope.timestamp),
+    });
+  });
+  expect(event.mock.calls.map(([decoded]) => decoded.data)).toMatchObject([
+    { taskId: 'child', runId: 'run-7' },
+    { ...tool, parent_message_id: 'message', input: { command: 'pwd' } },
+    { ...tool, success: false },
+    { context: { task_id: 'child', run_id: 'run-7', agent_id: 'assistant', thread_id: 'thread-1' } },
+    { taskId: 'child', runId: 'run-7', success: false },
+  ]);
+});

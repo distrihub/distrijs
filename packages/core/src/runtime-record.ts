@@ -29,7 +29,8 @@ export interface RuntimeRecord {
 }
 
 export interface RuntimeRecordConsumer {
-  event(event: DistriEvent): void;
+  /** The second argument is the original execution envelope, including adapter-specific fields. */
+  event(event: DistriEvent, metadata: Record<string, unknown>): void;
   receipt?(receipt: RuntimeReceipt, taskId: string): void;
   extension?(uri: string, value: unknown, taskId: string): void;
 }
@@ -43,8 +44,16 @@ export function applyRuntimeRecord(after: number, record: RuntimeRecord, consume
   const payload = record.payload;
   switch (payload.kind) {
     case 'execution': {
-      const event = convertA2AStatusUpdateToDistri({ taskId: record.task_id, metadata: payload.data });
-      if (event) consumer.event(event);
+      const metadata = payload.data;
+      const event = convertA2AStatusUpdateToDistri({
+        taskId: record.task_id,
+        runId: typeof metadata.run_id === 'string' ? metadata.run_id : undefined,
+        contextId: typeof metadata.thread_id === 'string' ? metadata.thread_id : undefined,
+        agentId: typeof metadata.agent_id === 'string' ? metadata.agent_id : undefined,
+        status: { timestamp: metadata.timestamp },
+        metadata,
+      });
+      if (event) consumer.event(event, metadata);
       break;
     }
     case 'receipt':
