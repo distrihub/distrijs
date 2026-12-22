@@ -37,7 +37,9 @@ permissions:
   id-token: write   # trusted publishing and provenance
 
 env:
-  PACKAGES: core state protocol react react-native
+  # Publish the new package first. If its npm trust is missing, no existing
+  # package advances. Turbo orders builds by dependency independently.
+  PACKAGES: protocol core state react react-native
 
 jobs:
   publish:

@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-This release adds `@distri/protocol` and updates `@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` from 0.5.1. This release leaves Angular, components and fs unchanged.
+This release adds `@distri/protocol` and updates `@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` from 0.5.1. Angular, components and fs are unchanged.
 
 ### Upgrading from 0.5.x
 
