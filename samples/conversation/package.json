@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "type-check": "tsc --noEmit",
     "preview": "vite preview",
+    "smoke": "pnpm run build && node smoke.mjs",
     "screens": "node screens.mjs"
   },
   "dependencies": {
