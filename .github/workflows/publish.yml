@@ -137,11 +137,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build
+      - name: Build and type-check
         run: |
           filters=()
           for p in $PACKAGES; do filters+=("--filter=./packages/$p"); done
-          pnpm exec turbo build "${filters[@]}"
+          pnpm exec turbo run build type-check "${filters[@]}"
 
       - name: Test
         run: |

@@ -11,7 +11,10 @@ try {
   browser = await chromium.launch();
   for (const width of [1280, 390]) {
     const phone = width === 390;
-    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: phone });
+    const page = await browser.newPage({
+      viewport: { width, height: 900 }, hasTouch: phone, timezoneId: 'UTC', locale: 'en-GB', reducedMotion: 'reduce',
+    });
+    await page.clock.setFixedTime(new Date('2026-12-18T15:42:20Z'));
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', e => { if (e.type() === 'error') errors.push(e.text()); });

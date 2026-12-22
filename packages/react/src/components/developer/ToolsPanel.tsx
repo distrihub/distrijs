@@ -4,7 +4,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ChevronDown, ChevronRight, Play } from 'lucide-react';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { DistriAnyTool } from '@/types';
 import { ChatSimulation } from './ChatSimulation';
 import { AgentDefinition } from '@distri/core';
 
@@ -18,7 +17,7 @@ interface ToolsPanelProps {
 
 export function ToolsPanel({ open, onClose, threadId = 'developer-tools', agentDefinition }: ToolsPanelProps) {
   const externalTools = useChatStateStore(state => state.externalTools);
-  const safeExternalTools: DistriAnyTool[] = externalTools ?? [];
+  const safeExternalTools = externalTools ?? [];
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
 
   const toggleExpand = (name: string) => {
