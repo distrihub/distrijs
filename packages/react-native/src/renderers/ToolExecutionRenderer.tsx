@@ -7,7 +7,7 @@ import {
   ToolResult,
   ToolHandler,
 } from '@distri/core';
-import type { DistriBaseTool } from '@distri/core';
+import type { DistriBaseTool, ResourceLinkPart } from '@distri/core';
 import type { ChatStore, ToolCallState } from '@distri/state';
 import { useStore } from 'zustand';
 import type { NativeToolRendererMap, NativeUiTool, RenderingMode } from '../types';
@@ -28,6 +28,13 @@ interface ToolExecutionRendererProps {
 function displayValue(value: unknown): string {
   if (typeof value === 'string') return value;
   try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+}
+
+/** A resource may contain the full HTML document. Show its URI as inert
+ * text alongside the readable result parts on native clients. */
+export function resourceLabel(link: ResourceLinkPart): string {
+  const html = link.data.mime_type?.split(';')[0].trim().toLowerCase() === 'text/html';
+  return html ? link.data.uri : link.data.text || link.data.uri;
 }
 
 function ToolCard({ call, state, tool, store, rendering }: {
@@ -77,7 +84,12 @@ function ToolCard({ call, state, tool, store, rendering }: {
       </View>
       {rendering === 'rich' && <Text style={styles.detail}>{displayValue(call.input)}</Text>}
       {state?.error && <Text accessibilityRole="alert" style={styles.error}>{state.error}</Text>}
-      {result && <Text style={styles.detail}>{displayValue(result.parts)}</Text>}
+      {result?.parts.map((part, index) => (
+        <Text key={index} style={styles.detail}>{
+          part.part_type === 'resource_link' ? resourceLabel(part) :
+          part.part_type === 'text' ? part.data : displayValue(part)
+        }</Text>
+      ))}
       {needsApproval && (
         <View style={styles.actions}>
           <Pressable accessibilityLabel={`Approve ${call.tool_name}`} disabled={busy} onPress={approve} style={styles.approve}>
