@@ -25,6 +25,8 @@ export interface ConversationHost {
   onMember?(who: Who): void;
   /** A press on a link in the words. Default: the platform opens it. */
   onLink?(href: string): void;
+  /** Load a resolved HTTP(S) image inline only when the host explicitly approves it. Otherwise show a link. */
+  allowImage?(href: string): boolean;
   /** Puts text on the clipboard. Without it no Copy is shown. */
   copy?(text: string): Promise<void>;
   /** Props that show words while a pointer rests on a thing, where the app has a way to (`title` on the web). */
@@ -56,6 +58,7 @@ export function ConversationProvider({
   callName,
   onMember,
   onLink,
+  allowImage,
   copy,
   hint,
   touch = HOST.touch,
@@ -69,13 +72,14 @@ export function ConversationProvider({
       callName,
       onMember,
       onLink,
+      allowImage,
       copy,
       hint,
       touch,
       testID,
       words: words ? { ...defaultWords, ...words } : defaultWords,
     }),
-    [me, member, renderFace, callName, onMember, onLink, copy, hint, touch, testID, words],
+    [me, member, renderFace, callName, onMember, onLink, allowImage, copy, hint, touch, testID, words],
   );
   return (
     <HostContext.Provider value={value}>

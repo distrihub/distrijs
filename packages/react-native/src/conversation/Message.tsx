@@ -7,6 +7,7 @@ import { card, Chip, Face, IconButton, Time, type Hover } from './bits';
 import { useHost, useLook, Words, type Who } from './host';
 import { Icon } from './icons';
 import { MarkdownView, Picture, useFollow } from './markdown/MarkdownView';
+import { safeHref } from './markdown/parse';
 import { MoreButton, RightClick, type MenuItem } from './menu';
 import { Question } from './Question';
 import { filesOf, isAsk, sentAt, whoOf, type Arrived, type AskEnded, type AskRow, type MessageRow, type OpenAsk } from './rows';
@@ -101,14 +102,15 @@ export function Files({ parts }: { parts: readonly Part[] }) {
     <View style={{ gap: 6, marginTop: 4 }} testID={id('files')}>
       {parts.map((p, i) => {
         const name = p.filename || p.mediaType || (p.data !== undefined ? w.data : w.file);
-        if (p.url && p.mediaType?.startsWith('image/')) return <Picture key={i} src={p.url} alt={name} />;
+        const href = typeof p.url === 'string' ? safeHref(p.url) : null;
+        if (href && p.mediaType?.startsWith('image/')) return <Picture key={i} src={href} alt={name} />;
         return (
           <Pressable
             key={i}
-            onPress={p.url ? () => follow(p.url!) : undefined}
-            disabled={!p.url}
-            accessibilityRole={p.url ? 'link' : 'text'}
-            hitSlop={p.url ? slop(touch, 28) : undefined}
+            onPress={href ? () => follow(href) : undefined}
+            disabled={!href}
+            accessibilityRole={href ? 'link' : 'text'}
+            hitSlop={href ? slop(touch, 28) : undefined}
             testID={id('file')}
             style={({ hovered }: Hover) => [
               {
@@ -120,14 +122,14 @@ export function Files({ parts }: { parts: readonly Part[] }) {
                 minHeight: 28,
                 paddingHorizontal: 9,
                 borderWidth: 1,
-                borderColor: hovered && p.url ? c.faint : c.hair,
+                borderColor: hovered && href ? c.faint : c.hair,
                 borderRadius: 7,
                 backgroundColor: c.surface,
               },
             ]}
           >
             <Icon name="file" size={14} />
-            <Words numberOfLines={1} style={{ flexShrink: 1, fontSize: 12.5, color: p.url ? c.accentInk : c.body }}>
+            <Words numberOfLines={1} style={{ flexShrink: 1, fontSize: 12.5, color: href ? c.accentInk : c.body }}>
               {name}
             </Words>
             {p.filename && p.mediaType ? <Words style={{ fontSize: 11.5, color: c.muted }}>{p.mediaType}</Words> : null}

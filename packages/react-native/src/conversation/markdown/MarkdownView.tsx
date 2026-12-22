@@ -6,7 +6,7 @@ import { Icon } from '../icons';
 import { Pressable, slop, Text } from '../text';
 import type { ConversationColors } from '../colors';
 import { highlight, langOf, linkify, type Kind } from './highlight';
-import { parseInline, parseMarkdown, plainText, type Align, type Inline, type MdBlock } from './parse';
+import { parseInline, parseMarkdown, plainText, safeHref, type Align, type Inline, type MdBlock } from './parse';
 
 /** A relative link or picture made whole against the file it is in (`base`, the file's address); whole ones stay. */
 export function resolveHref(href: string, base?: string): string {
@@ -27,8 +27,9 @@ export function resolveHref(href: string, base?: string): string {
 /** Where a link goes: an #anchor stays on the page, the rest is the app's to open, else the platform's. */
 export function useFollow(): (href: string) => void {
   const { onLink } = useHost();
-  return (href) => {
-    if (href.startsWith('#')) return;
+  return (target) => {
+    const href = safeHref(target);
+    if (!href || href.startsWith('#')) return;
     if (onLink) onLink(href);
     else void Promise.resolve(Linking.openURL(href)).catch(() => undefined);
   };
@@ -251,10 +252,28 @@ function Table({ head, rows, align, doc, base }: { head: string[]; rows: string[
   );
 }
 
-/** A picture in the text: as wide as its own size or the page, whichever is less; its words where it fails to load. */
+/** Merely reading a message must not contact an image host. Gate both the size probe and the image itself. */
 export function Picture({ src, alt }: { src: string; alt: string }) {
+  const { allowImage, words } = useHost();
+  const href = safeHref(src);
+  if (!href) return <Words>{alt || words.picture}</Words>;
+  if (!/^https?:\/\//i.test(href) || allowImage?.(href) !== true)
+    return <PictureLink src={href} alt={alt || words.picture} />;
+  return <ApprovedPicture key={href} src={href} alt={alt} />;
+}
+
+function PictureLink({ src, alt }: { src: string; alt: string }) {
   const { c } = useLook();
   const follow = useFollow();
+  return (
+    <Words style={{ color: c.blue }} accessibilityRole="link" onPress={() => follow(src)}>
+      {alt || src}
+    </Words>
+  );
+}
+
+function ApprovedPicture({ src, alt }: { src: string; alt: string }) {
+  const { c } = useLook();
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -272,12 +291,7 @@ export function Picture({ src, alt }: { src: string; alt: string }) {
       here = false;
     };
   }, [src]);
-  if (failed)
-    return (
-      <Words style={{ color: c.blue }} accessibilityRole="link" onPress={() => follow(src)}>
-        {alt || src}
-      </Words>
-    );
+  if (failed) return <PictureLink src={src} alt={alt} />;
   return (
     <View
       style={{

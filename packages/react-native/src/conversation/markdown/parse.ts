@@ -144,9 +144,11 @@ export function parseMarkdown(md: string): MdBlock[] {
 /** A link target that is safe to open: http(s), mailto, an #anchor or a relative path. Never javascript: or data:. */
 export function safeHref(href: string): string | null {
   const h = href.trim();
-  if (/^(https?:|mailto:)/i.test(h)) return h;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(h)) return null;
-  return h || null;
+  // Keep this usable without a browser URL implementation. Reject controls,
+  // backslashes, network paths and embedded credentials before dispatch.
+  if (!h || /[\u0000-\u001f\u007f\\]/.test(h) || h.startsWith('//')) return null;
+  if (/^https?:\/\/[^\s/?#@]+(?:[/?#]|$)/i.test(h) || /^mailto:/i.test(h)) return h;
+  return /^[^/?#]*:/.test(h) ? null : h;
 }
 
 const TOKEN =
