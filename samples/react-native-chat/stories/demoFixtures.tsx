@@ -144,7 +144,7 @@ export function makeToolFixtureAgent(action: FixtureAction | ((prompt: string) =
 
 async function* assistantText(messageId: string, text: string): AsyncGenerator<DistriEvent> {
   const stepId = `${messageId}-step`;
-  yield { type: 'text_message_start', data: { message_id: messageId, step_id: stepId, role: 'assistant', is_final: true } };
+  yield { type: 'text_message_start', data: { message_id: messageId, step_id: stepId, role: 'assistant' } };
   for (const delta of text.match(/.{1,38}(?:\s|$)|\S+/g) ?? [text]) {
     await new Promise(resolve => setTimeout(resolve, 90));
     yield { type: 'text_message_content', data: { message_id: messageId, step_id: stepId, delta } };
@@ -170,11 +170,11 @@ export function makeTaskFixtureAgent(): Agent {
       ] } } as DistriEvent;
       yield { type: 'context_budget_update', taskId: 'research-root', data: { budget: contextBudget, is_warning: false, is_critical: false } } as DistriEvent;
       yield { type: 'run_started', taskId: 'research-feedback', parentTaskId: 'research-root', data: { runId: 'run-feedback', taskId: 'research-feedback' } } as DistriEvent;
-      yield { type: 'text_message_start', taskId: 'research-feedback', parentTaskId: 'research-root', data: { message_id: 'child-feedback', step_id: 'child-step', role: 'assistant', is_final: true } } as DistriEvent;
+      yield { type: 'text_message_start', taskId: 'research-feedback', parentTaskId: 'research-root', data: { message_id: 'child-feedback', step_id: 'child-step', role: 'assistant' } } as DistriEvent;
       yield { type: 'text_message_content', taskId: 'research-feedback', parentTaskId: 'research-root', data: { message_id: 'child-feedback', step_id: 'child-step', delta: 'Feedback clusters around onboarding and checkout speed.' } } as DistriEvent;
       yield { type: 'text_message_end', taskId: 'research-feedback', parentTaskId: 'research-root', data: { message_id: 'child-feedback', step_id: 'child-step' } } as DistriEvent;
       yield { type: 'run_finished', taskId: 'research-feedback', parentTaskId: 'research-root', data: { runId: 'run-feedback', taskId: 'research-feedback' } } as DistriEvent;
-      yield { type: 'text_message_start', taskId: 'research-root', data: { message_id: 'root-summary', step_id: 'root-step', role: 'assistant', is_final: true } } as DistriEvent;
+      yield { type: 'text_message_start', taskId: 'research-root', data: { message_id: 'root-summary', step_id: 'root-step', role: 'assistant' } } as DistriEvent;
       yield { type: 'text_message_content', taskId: 'research-root', data: { message_id: 'root-summary', step_id: 'root-step', delta: 'Research is underway. The feedback sub-agent found two recurring themes.' } } as DistriEvent;
       yield { type: 'text_message_end', taskId: 'research-root', data: { message_id: 'root-summary', step_id: 'root-step' } } as DistriEvent;
       yield { type: 'run_finished', taskId: 'research-root', data: { runId: 'run-root', taskId: 'research-root' } } as DistriEvent;
