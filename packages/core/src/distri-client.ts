@@ -1733,6 +1733,31 @@ export class DistriClient {
   }
 
   /**
+   * Interrupt any active root task(s) on `threadId` (`POST /threads/{threadId}/interrupt`).
+   * Idempotent when the thread is already idle.
+   */
+  async interruptThread(
+    threadId: string,
+  ): Promise<{ interrupted: boolean; thread_id: string; task_ids: string[] }> {
+    try {
+      const response = await this.fetch(`/threads/${encodeURIComponent(threadId)}/interrupt`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new DistriError(
+          `Failed to interrupt thread ${threadId}: ${response.status} ${text}`,
+          'INTERRUPT_THREAD_ERROR',
+        );
+      }
+      return (await response.json()) as { interrupted: boolean; thread_id: string; task_ids: string[] };
+    } catch (error) {
+      if (error instanceof DistriError) throw error;
+      throw new DistriError(`Failed to interrupt thread ${threadId}`, 'INTERRUPT_THREAD_ERROR', error);
+    }
+  }
+
+  /**
    * Manually compact the conversation history for a task. Calls
    * `POST /v1/tasks/{taskId}/compact`. The server runs the same compactor as
    * the agent loop's auto-trigger, unconditionally.

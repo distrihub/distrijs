@@ -3,6 +3,7 @@ import {
   DistriEvent,
   DistriMessage,
   isDistriEvent,
+  isTurnAbortEvent,
   Agent,
   ToolCall,
   ToolResult,
@@ -11,12 +12,19 @@ import {
   isDistriMessage,
   DistriChatMessage,
   PlanStep,
+  TurnStartedEvent,
+  TurnEndedEvent,
+  TurnAbortedEvent,
+  TurnState,
+  TurnLifecycleEvent,
   RunStartedEvent,
   RunFinishedEvent,
   RunErrorEvent,
   ToolExecutionStartEvent,
   ToolExecutionEndEvent,
   DistriPart,
+  PartMetadata,
+  ExecutorContextMetadata,
   TextPart,
   TodoChange,
   TodoItem,
@@ -63,7 +71,7 @@ export interface TaskState {
    */
   childTaskIds: string[];
   title: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'canceled';
   startTime?: number;
   endTime?: number;
   toolCalls?: ToolCall[];
@@ -169,10 +177,97 @@ export interface ToolCallState {
   undelivered?: boolean;
 }
 
+/** A user message queued while an agent turn is actively working. */
+export interface QueuedMessage {
+  id: string;
+  idempotencyKey: string;
+  content: string | DistriPart[];
+  /** Human-readable preview text for UI chips/trays. */
+  displayText: string;
+  options?: {
+    partsMetadata?: Record<number, PartMetadata>;
+    metadata?: Partial<ExecutorContextMetadata>;
+    idempotencyKey?: string;
+  };
+  enqueuedAt: number;
+}
+
+/** Deterministic content key used to deduplicate identical active/queued messages. */
+export function normalizeQueuedContent(content: string | DistriPart[]): string {
+  if (typeof content === 'string') return content.trim();
+  return JSON.stringify(
+    content.map((p) =>
+      p.part_type === 'text' ? { part_type: 'text', data: p.data.trim() } : p,
+    ),
+  );
+}
+
+/** Short preview string for a queued message payload. */
+export function queuedMessagePreview(content: string | DistriPart[]): string {
+  if (typeof content === 'string') return content.trim();
+  const texts = content
+    .filter((p): p is TextPart => p.part_type === 'text')
+    .map((p) => p.data.trim())
+    .filter(Boolean);
+  if (texts.length > 0) return texts.join(' ');
+  const nonText = content.map((p) => `[${p.part_type}]`).join(' ');
+  return nonText || 'Queued message';
+}
+
+/**
+ * Append a message in FIFO order unless an identical active or queued message
+ * already exists (by `idempotencyKey` or normalized content).
+ */
+export function enqueueUniqueMessage(
+  queue: QueuedMessage[],
+  incoming: QueuedMessage,
+  activeContentKey?: string,
+): { queue: QueuedMessage[]; added: boolean } {
+  const incomingKey = normalizeQueuedContent(incoming.content);
+  if (activeContentKey && activeContentKey === incomingKey) {
+    return { queue, added: false };
+  }
+  const duplicate = queue.some(
+    (item) =>
+      item.idempotencyKey === incoming.idempotencyKey ||
+      normalizeQueuedContent(item.content) === incomingKey,
+  );
+  if (duplicate) {
+    return { queue, added: false };
+  }
+  return { queue: [...queue, incoming], added: true };
+}
+
+/**
+ * Promote a redirect message to the head of the queue, removing any existing
+ * duplicate copy first.
+ */
+export function promoteRedirectMessage(
+  queue: QueuedMessage[],
+  redirect: QueuedMessage,
+): QueuedMessage[] {
+  const redirectKey = normalizeQueuedContent(redirect.content);
+  const filtered = queue.filter(
+    (item) =>
+      item.id !== redirect.id &&
+      item.idempotencyKey !== redirect.idempotencyKey &&
+      normalizeQueuedContent(item.content) !== redirectKey,
+  );
+  return [redirect, ...filtered];
+}
+
 export interface ChatState {
   // Processing state
   isStreaming: boolean;
   isLoading: boolean;
+  /** First-class turn lifecycle state: `'idle' | 'working' | 'interrupting'`. */
+  turnState: TurnState;
+  /** Active turn identifier (matches `turn_id` / root `taskId` when working). */
+  activeTurnId?: string;
+  /** Most recent turn lifecycle transition for reactive hook subscribers. */
+  lastTurnEvent?: TurnLifecycleEvent;
+  /** FIFO queue of deduplicated messages waiting for the current turn to settle. */
+  queuedMessages: QueuedMessage[];
   error: Error | null;
   debug: boolean; // Debug flag for enhanced logging
 
@@ -280,6 +375,13 @@ export interface ChatStateStore extends ChatState {
   // State actions
   setStreaming: (isStreaming: boolean) => void;
   setLoading: (isLoading: boolean) => void;
+  setTurnState: (turnState: TurnState, activeTurnId?: string) => void;
+  setLastTurnEvent: (event: TurnLifecycleEvent | undefined) => void;
+  enqueueMessage: (item: QueuedMessage, activeContentKey?: string) => boolean;
+  promoteQueuedMessage: (item: QueuedMessage) => void;
+  dequeueMessage: () => QueuedMessage | undefined;
+  removeQueuedMessage: (id: string) => void;
+  clearQueue: () => void;
   setError: (error: Error | null) => void;
   setDebug: (debug: boolean) => void;
   setVerbose: (verbose: boolean) => void;
@@ -641,6 +743,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   return createStore<ChatStateStore>((set, get) => ({
   isStreaming: false,
   isLoading: false,
+  turnState: 'idle' as TurnState,
+  activeTurnId: undefined,
+  lastTurnEvent: undefined,
+  queuedMessages: [],
   error: null,
   debug: false,
   verbose: false,
@@ -681,6 +787,42 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
   setLoading: (isLoading: boolean) => {
     set({ isLoading });
+  },
+  setTurnState: (turnState: TurnState, activeTurnId?: string) => {
+    set((state) => ({
+      turnState,
+      activeTurnId: turnState === 'idle' ? undefined : (activeTurnId ?? state.activeTurnId),
+    }));
+  },
+  setLastTurnEvent: (lastTurnEvent: TurnLifecycleEvent | undefined) => {
+    set({ lastTurnEvent });
+  },
+  enqueueMessage: (item: QueuedMessage, activeContentKey?: string) => {
+    const result = enqueueUniqueMessage(get().queuedMessages, item, activeContentKey);
+    if (result.added) {
+      set({ queuedMessages: result.queue });
+    }
+    return result.added;
+  },
+  promoteQueuedMessage: (item: QueuedMessage) => {
+    set((state) => ({
+      queuedMessages: promoteRedirectMessage(state.queuedMessages, item),
+    }));
+  },
+  dequeueMessage: () => {
+    const current = get().queuedMessages;
+    if (current.length === 0) return undefined;
+    const [head, ...rest] = current;
+    set({ queuedMessages: rest });
+    return head;
+  },
+  removeQueuedMessage: (id: string) => {
+    set((state) => ({
+      queuedMessages: state.queuedMessages.filter((item) => item.id !== id),
+    }));
+  },
+  clearQueue: () => {
+    set({ queuedMessages: [] });
   },
   setError: (error: Error | null) => {
     set({ error });
@@ -1041,6 +1183,104 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           break;
         }
 
+        case 'turn_started': {
+          const turnStarted = event as TurnStartedEvent;
+          const isRootTurn = !eventParentTaskId;
+          const turnId = turnStarted.data.turnId || eventTaskId || get().currentTaskId || '';
+          if (isRootTurn) {
+            set({
+              turnState: 'working',
+              activeTurnId: turnId || get().activeTurnId,
+              currentTaskId: get().currentTaskId ?? eventTaskId ?? (turnId || undefined),
+              isStreaming: true,
+              lastTurnEvent: {
+                turnId,
+                threadId: turnStarted.data.threadId ?? event.threadId,
+                taskId: turnStarted.data.taskId ?? eventTaskId,
+                runId: turnStarted.data.runId ?? event.runId,
+                timestamp,
+              },
+            });
+            get().setStreamingIndicator('typing');
+          }
+          break;
+        }
+
+        case 'turn_ended': {
+          const turnEnded = event as TurnEndedEvent;
+          const isRootTurn = !eventParentTaskId;
+          if (isRootTurn) {
+            const turnId = turnEnded.data.turnId || eventTaskId || get().activeTurnId || '';
+            set({
+              turnState: 'idle',
+              activeTurnId: undefined,
+              lastTurnEvent: {
+                turnId,
+                threadId: turnEnded.data.threadId ?? event.threadId,
+                taskId: turnEnded.data.taskId ?? eventTaskId,
+                runId: turnEnded.data.runId ?? event.runId,
+                success: turnEnded.data.success,
+                stopReason: turnEnded.data.stopReason,
+                timestamp,
+              },
+            });
+          }
+          break;
+        }
+
+        case 'turn_aborted': {
+          const turnAborted = event as TurnAbortedEvent;
+          const abortedTaskId = turnAborted.data.taskId ?? eventTaskId ?? get().currentTaskId;
+          const abortedIsRoot = !eventParentTaskId;
+          if (abortedTaskId) {
+            get().updateTask(abortedTaskId, {
+              status: 'canceled',
+              endTime: timestamp,
+            });
+            const currentToolCalls = get().toolCalls;
+            let toolCallsChanged = false;
+            currentToolCalls.forEach((tc) => {
+              if (
+                (tc.taskId === abortedTaskId || (abortedIsRoot && !tc.taskId)) &&
+                (tc.status === 'pending' || tc.status === 'running')
+              ) {
+                tc.status = 'completed';
+                tc.endTime = Date.now();
+                toolCallsChanged = true;
+              }
+            });
+            if (toolCallsChanged) {
+              set({ toolCalls: new Map(currentToolCalls) });
+            }
+          }
+          if (abortedIsRoot) {
+            const turnId = turnAborted.data.turnId || abortedTaskId || get().activeTurnId || '';
+            set({
+              isStreaming: false,
+              isLoading: false,
+              turnState: 'idle',
+              activeTurnId: undefined,
+              currentTaskId: undefined,
+              currentRunId: undefined,
+              currentPlanId: undefined,
+              parkedRun: undefined,
+              lastTurnEvent: {
+                turnId,
+                threadId: turnAborted.data.threadId ?? event.threadId,
+                taskId: abortedTaskId,
+                runId: turnAborted.data.runId ?? event.runId,
+                success: false,
+                stopReason: 'cancelled',
+                reason: turnAborted.data.reason ?? 'user_cancelled',
+                timestamp,
+              },
+            });
+            get().setStreamingIndicator(undefined);
+            get().setCurrentThought(undefined);
+          }
+          break;
+        }
+
         case 'run_started':
           const runStartedEvent = event as RunStartedEvent;
           const runId = runStartedEvent.data.runId;
@@ -1074,6 +1314,12 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
             currentTaskId: shouldUpdateTaskId ? taskId : get().currentTaskId,
             // A sub-agent's start names the sub-agent, not the agent the chat talks to.
             currentAgentId: (isRootRunStart && runStartedEvent.data.agentId) || get().currentAgentId,
+            ...(isRootRunStart
+              ? {
+                  turnState: 'working' as TurnState,
+                  activeTurnId: get().activeTurnId ?? taskId ?? runId,
+                }
+              : {}),
           });
           get().setStreamingIndicator('typing');
           set({ isStreaming: true });
@@ -1083,11 +1329,16 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           const runFinishedEvent = event as RunFinishedEvent;
           const finishedTaskId = runFinishedEvent.data.taskId ?? eventTaskId;
           const finishedIsRoot = !eventParentTaskId;
+          const wasAborted = isTurnAbortEvent(event);
 
           // Update the specific task that finished
           if (finishedTaskId) {
             get().updateTask(finishedTaskId, {
-              status: runFinishedEvent.data.success === false ? 'failed' : 'completed',
+              status: wasAborted
+                ? 'canceled'
+                : runFinishedEvent.data.success === false
+                  ? 'failed'
+                  : 'completed',
               endTime: timestamp,
             });
           }
@@ -1139,6 +1390,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
             set({
               isStreaming: false,
               isLoading: false,
+              turnState: 'idle',
+              activeTurnId: undefined,
               currentTaskId: undefined,
               currentRunId: undefined,
               currentPlanId: undefined,
@@ -1150,33 +1403,31 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           }
           break;
 
-        case 'run_error':
+        case 'run_error': {
           const runErrorEvent = event as RunErrorEvent;
-          // A sub-agent's error (the envelope names its parent) fails that
-          // task only; the parent runs on. Otherwise the old heuristic.
-          const errorTaskId = eventParentTaskId && eventTaskId
-            ? eventTaskId
-            : runErrorEvent.data.code ? 'subtask' : get().currentTaskId;
-          const currentMainTaskIdForError = get().currentTaskId;
+          const isRootError = !eventParentTaskId;
+          const errorTaskId = eventTaskId ?? (isRootError ? get().currentTaskId : undefined);
+          const isCancelledError = isTurnAbortEvent(event);
 
           if (errorTaskId) {
             get().updateTask(errorTaskId, {
-              status: 'failed',
+              status: isCancelledError ? 'canceled' : 'failed',
               endTime: timestamp,
-              error: runErrorEvent.data.message || 'Unknown error',
+              ...(isCancelledError ? {} : { error: runErrorEvent.data.message || 'Unknown error' }),
             });
           }
 
-          // Only clear indicators and stop streaming if this is the main task error
-          if (errorTaskId === currentMainTaskIdForError) {
-            console.log('🛑 Stopping streaming - main task errored');
-
+          // Only clear indicators and stop streaming if this is the root task
+          if (isRootError) {
             // Clean up orphaned tool calls so the input unlocks
             const errorToolCalls = get().toolCalls;
             let errorToolCallsChanged = false;
             errorToolCalls.forEach((tc) => {
-              if (tc.status === 'pending' || tc.status === 'running') {
-                tc.status = 'error';
+              if (
+                (!errorTaskId || !tc.taskId || tc.taskId === errorTaskId) &&
+                (tc.status === 'pending' || tc.status === 'running')
+              ) {
+                tc.status = isCancelledError ? 'completed' : 'error';
                 tc.endTime = Date.now();
                 errorToolCallsChanged = true;
               }
@@ -1187,11 +1438,21 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
             get().setStreamingIndicator(undefined);
             get().setCurrentThought(undefined);
-            set({ isStreaming: false, isLoading: false });
+            set({
+              isStreaming: false,
+              isLoading: false,
+              turnState: 'idle',
+              activeTurnId: undefined,
+              currentTaskId: undefined,
+              currentRunId: undefined,
+              currentPlanId: undefined,
+              parkedRun: undefined,
+            });
           } else {
             console.log('📝 Sub-task errored, continuing stream');
           }
           break;
+        }
 
         case 'plan_started':
           const planId = `plan_${Date.now()}`;
@@ -2063,6 +2324,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       messages: [],
       isStreaming: false,
       isLoading: false,
+      turnState: 'idle' as TurnState,
+      activeTurnId: undefined,
+      lastTurnEvent: undefined,
+      queuedMessages: [],
       error: null,
       browserSessionId: undefined,
       browserViewerUrl: undefined,
@@ -2098,6 +2363,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     console.log('🔄 Resetting streaming states');
     set({
       isStreaming: false,
+      turnState: 'idle' as TurnState,
+      activeTurnId: undefined,
       streamingIndicator: undefined,
       currentThought: undefined,
     });
@@ -2337,6 +2604,7 @@ function isExpiredCallResult(result: ToolResult): boolean {
 
 /** Events that show a task running again (its parked wait is over). */
 const PROGRESS_EVENTS = new Set<string>([
+  'turn_started', 'turn_ended', 'turn_aborted',
   'run_started', 'plan_started', 'step_started', 'text_message_start',
   'tool_execution_start', 'tool_results', 'run_finished', 'run_error',
 ]);

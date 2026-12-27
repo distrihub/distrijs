@@ -11,10 +11,21 @@ import {
   DistriChatMessage,
   DistriEvent,
   PendingCall,
+  TurnCapabilities,
+  TurnLifecycleEvent,
+  TurnLifecycleHooks,
+  TurnStopReason,
   convertDistriMessageToA2A,
   isDistriEvent,
+  isTurnAbortEvent,
+  uuid,
 } from '@distri/core';
-import { ChatStore } from './chatStore';
+import {
+  ChatStore,
+  QueuedMessage,
+  normalizeQueuedContent,
+  queuedMessagePreview,
+} from './chatStore';
 import { ReplayDeduper } from './durable';
 
 /**
@@ -92,9 +103,18 @@ export interface SendMessageOptions {
    * isolated subtask — without making it global to the whole chat.
    */
   metadata?: Partial<ExecutorContextMetadata>;
+  /** Client-supplied idempotency key for queue deduplication and redirect safety. */
+  idempotencyKey?: string;
 }
 
-export interface ChatControllerCallbacks {
+export interface InterruptOptions {
+  /** Human/machine reason recorded on `onTurnAbort` (default `'user_cancelled'`). */
+  reason?: string;
+  /** Whether to drain the next queued message after interrupting. Default `true`. */
+  flushQueue?: boolean;
+}
+
+export interface ChatControllerCallbacks extends TurnLifecycleHooks {
   onError?: (error: Error) => void;
   getMetadata?: () => Promise<Record<string, unknown>>;
   beforeSendMessage?: (msg: DistriMessage) => Promise<DistriMessage>;
@@ -124,6 +144,16 @@ export class ChatController {
   private compacting = false;
   /** Unmounted (`detach`): no follow starts until it is attached again. */
   private detached = false;
+  /** Normalized content key of the currently active turn (for queue deduplication). */
+  private activeContentKey: string | undefined;
+  /** Local fallback turn id when the server has not yet stamped a `taskId`. */
+  private activeLocalTurnId: string | undefined;
+  /** Suppresses automatic queue drain during an explicit `interruptAndSend` handoff. */
+  private suppressQueueFlush = false;
+  /** Per-turn single-fire flags so hooks fire at most once even when turnId upgrades from localTurnId -> taskId. */
+  private activeTurnHooksFired: { started: boolean; ended: boolean } = { started: false, ended: false };
+  /** Tracks fired start/end/abort hook keys across replays. */
+  private readonly firedTurnHooks = new Set<string>();
   /** Sleep used between resubscribe attempts (tests shorten it). */
   resubscribeDelay: (attempt: number) => Promise<void> = (attempt) =>
     new Promise((r) => setTimeout(r, 500 * attempt));
@@ -215,6 +245,50 @@ export class ChatController {
     this.callbacks = callbacks;
   }
 
+  /** Mid-turn interrupt & send-immediately capability negotiation. */
+  getCapabilities(): TurnCapabilities {
+    if (!this.agent) {
+      return {
+        interrupt: false,
+        sendNow: false,
+        interruptReason: 'No agent connected',
+      };
+    }
+    return {
+      interrupt: true,
+      sendNow: true,
+      interruptReason: null,
+    };
+  }
+
+  private emitTurnHook(kind: 'start' | 'end' | 'abort', payload: TurnLifecycleEvent): void {
+    if (kind === 'start' && this.activeTurnHooksFired.started) return;
+    if ((kind === 'end' || kind === 'abort') && this.activeTurnHooksFired.ended) return;
+    const key = `${kind}:${payload.turnId}`;
+    if (this.firedTurnHooks.has(key)) return;
+    // Prevent emitting both `end` and `abort` for the same turn.
+    if (kind === 'end' && this.firedTurnHooks.has(`abort:${payload.turnId}`)) return;
+    if (kind === 'abort' && this.firedTurnHooks.has(`end:${payload.turnId}`)) return;
+    if (kind === 'start') {
+      this.activeTurnHooksFired.started = true;
+    } else {
+      this.activeTurnHooksFired.ended = true;
+    }
+    this.firedTurnHooks.add(key);
+    if (this.firedTurnHooks.size > 200) {
+      const oldest = this.firedTurnHooks.values().next().value;
+      if (oldest) this.firedTurnHooks.delete(oldest);
+    }
+    this.store.getState().setLastTurnEvent(payload);
+    if (kind === 'start') {
+      this.callbacks.onTurnStart?.(payload);
+    } else if (kind === 'end') {
+      this.callbacks.onTurnEnd?.(payload);
+    } else {
+      this.callbacks.onTurnAbort?.(payload);
+    }
+  }
+
   private createInvokeContext(): InvokeContext {
     const state = this.store.getState();
     return {
@@ -225,22 +299,133 @@ export class ChatController {
     };
   }
 
+  /**
+   * Enqueue a message while a turn is working, deduplicating against both the
+   * currently active turn and already queued entries.
+   */
+  enqueueMessage(content: string | DistriPart[], options?: SendMessageOptions): boolean {
+    const item: QueuedMessage = {
+      id: uuid(),
+      idempotencyKey: options?.idempotencyKey ?? uuid(),
+      content,
+      displayText: queuedMessagePreview(content),
+      options,
+      enqueuedAt: this.clock(),
+    };
+    return this.store.getState().enqueueMessage(item, this.activeContentKey);
+  }
+
+  removeQueuedMessage(id: string): void {
+    this.store.getState().removeQueuedMessage(id);
+  }
+
+  clearQueue(): void {
+    this.store.getState().clearQueue();
+  }
+
+  private async flushQueue(): Promise<void> {
+    if (this.detached || this.suppressQueueFlush) return;
+    if (this.abortController || this.store.getState().turnState !== 'idle') return;
+    const next = this.store.getState().dequeueMessage();
+    if (!next) return;
+    await this.dispatchTurn(next.content, {
+      ...next.options,
+      idempotencyKey: next.idempotencyKey,
+    });
+  }
+
   async sendMessage(content: string | DistriPart[], options?: SendMessageOptions): Promise<void> {
     const { agent } = this;
     if (!agent) return;
 
-    const { setLoading, setStreaming, setError, setStreamingIndicator, processMessage, failAllPendingToolCalls } = this.store.getState();
+    const state = this.store.getState();
+    if (this.abortController || state.turnState !== 'idle' || state.isStreaming) {
+      this.enqueueMessage(content, options);
+      return;
+    }
+
+    await this.dispatchTurn(content, options);
+  }
+
+  /**
+   * Atomic Interrupt-and-Redirect (`Send now`): cancels any active turn cleanly
+   * (server-side `CancelTask` + local `AbortController`) and immediately dispatches
+   * `content` with `delivery_mode: 'interrupt'` + queue deduplication.
+   */
+  async interruptAndSend(content: string | DistriPart[], options?: SendMessageOptions): Promise<void> {
+    const { agent } = this;
+    if (!agent) return;
+
+    const idempotencyKey = options?.idempotencyKey ?? uuid();
+    const redirectKey = normalizeQueuedContent(content);
+    // Remove any duplicate copy already waiting in the queue so it never double-sends.
+    const existing = this.store.getState().queuedMessages;
+    for (const item of existing) {
+      if (item.idempotencyKey === idempotencyKey || normalizeQueuedContent(item.content) === redirectKey) {
+        this.store.getState().removeQueuedMessage(item.id);
+      }
+    }
+
+    const state = this.store.getState();
+    const wasBusy = Boolean(this.abortController) || state.turnState !== 'idle' || state.isStreaming;
+    const previousTaskId = state.currentTaskId;
+
+    if (wasBusy) {
+      this.suppressQueueFlush = true;
+      try {
+        await this.interrupt({ reason: 'redirected', flushQueue: false });
+      } finally {
+        this.suppressQueueFlush = false;
+      }
+    }
+
+    const redirectOptions: SendMessageOptions = {
+      ...options,
+      idempotencyKey,
+      metadata: {
+        ...(options?.metadata ?? {}),
+        delivery_mode: 'interrupt',
+        idempotency_key: idempotencyKey,
+        ...(previousTaskId ? { interrupt_task_id: previousTaskId } : {}),
+      },
+    };
+    await this.dispatchTurn(content, redirectOptions, true);
+  }
+
+  /** Alias for {@link interruptAndSend}. */
+  async sendNow(content: string | DistriPart[], options?: SendMessageOptions): Promise<void> {
+    return this.interruptAndSend(content, options);
+  }
+
+  private async dispatchTurn(
+    content: string | DistriPart[],
+    options?: SendMessageOptions,
+    isRedirect = false,
+  ): Promise<void> {
+    const { agent } = this;
+    if (!agent) return;
+
+    const {
+      setLoading,
+      setStreaming,
+      setTurnState,
+      setError,
+      setStreamingIndicator,
+      processMessage,
+      failAllPendingToolCalls,
+    } = this.store.getState();
+
+    const localTurnId = uuid();
+    this.activeLocalTurnId = localTurnId;
+    this.activeContentKey = normalizeQueuedContent(content);
+    this.activeTurnHooksFired = { started: false, ended: false };
 
     setLoading(true);
     setStreaming(true);
+    setTurnState('working', localTurnId);
     setError(null);
     setStreamingIndicator('typing');
 
-    // Cancel any existing stream. This send keeps its own controller: a dispose() or a later send while it awaits
-    // replaces `this.abortController`, and must abort this stream rather than leave it reading a null.
-    if (this.abortController) {
-      this.abortController.abort();
-    }
     const ac = new AbortController();
     this.abortController = ac;
 
@@ -273,10 +458,17 @@ export class ChatController {
       // by it (save: false) and downstream consumers see developer flags.
       const requestMetadata: Record<string, unknown> = {
         ...contextMetadata,
-        // Per-send metadata (load_skills / fork / …) overrides the chat-level
-        // getMetadata for this one invocation.
+        // Per-send metadata (load_skills / fork / delivery_mode / …) overrides
+        // the chat-level getMetadata for this one invocation.
         ...(options?.metadata ?? {}),
-        task_id: this.store.getState().currentTaskId,
+        ...(options?.idempotencyKey ? { idempotency_key: options.idempotencyKey } : {}),
+        ...(isRedirect
+          ? {
+              delivery_mode: 'interrupt',
+              'https://distri.dev/a2a/extensions/delivery/v1': { mode: 'interrupt' },
+            }
+          : {}),
+        task_id: isRedirect ? undefined : this.store.getState().currentTaskId,
       };
       if (partsMetadata && Object.keys(partsMetadata).length > 0) {
         requestMetadata.parts = { ...(contextMetadata.parts as object | undefined ?? {}), ...partsMetadata };
@@ -290,11 +482,29 @@ export class ChatController {
       // The server has the thread from its first send on.
       this.threadKnown = true;
 
+      this.emitTurnHook('start', {
+        turnId: this.store.getState().currentTaskId ?? localTurnId,
+        threadId: this.threadId,
+        taskId: this.store.getState().currentTaskId,
+        timestamp: this.clock(),
+      });
+
       await this.runStream(agent, stream, ac, durable);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         // Stream was cancelled, don't show error
+        const turnId = this.store.getState().activeTurnId ?? localTurnId;
+        this.emitTurnHook('abort', {
+          turnId,
+          threadId: this.threadId,
+          taskId: this.store.getState().currentTaskId,
+          success: false,
+          stopReason: 'cancelled',
+          reason: 'user_cancelled',
+          timestamp: this.clock(),
+        });
         setStreamingIndicator(undefined);
+        setTurnState('idle');
         setStreaming(false);
         setLoading(false);
         return;
@@ -302,19 +512,36 @@ export class ChatController {
       const error = err instanceof Error ? err : new Error('Failed to send message');
       setError(error);
       this.callbacks.onError?.(error);
+      this.emitTurnHook('end', {
+        turnId: this.store.getState().activeTurnId ?? localTurnId,
+        threadId: this.threadId,
+        taskId: this.store.getState().currentTaskId,
+        success: false,
+        stopReason: 'failed',
+        timestamp: this.clock(),
+      });
 
       // Fail all pending tool calls so input isn't blocked
       failAllPendingToolCalls(error.message);
 
       // Clear streaming indicators immediately on error
       setStreamingIndicator(undefined);
+      setTurnState('idle');
       setStreaming(false);
       setLoading(false);
     } finally {
-      setStreamingIndicator(undefined);
-      setLoading(false);
-      setStreaming(false);
-      if (this.abortController === ac) this.abortController = null;
+      if (this.abortController === ac) {
+        this.abortController = null;
+        this.activeContentKey = undefined;
+        this.activeLocalTurnId = undefined;
+        setStreamingIndicator(undefined);
+        setTurnState('idle');
+        setLoading(false);
+        setStreaming(false);
+        if (!this.suppressQueueFlush && !this.detached && this.store.getState().queuedMessages.length > 0) {
+          void this.flushQueue();
+        }
+      }
     }
   }
 
@@ -434,17 +661,91 @@ export class ChatController {
     return calls;
   }
 
-  stopStreaming(): void {
+  /**
+   * Clean mid-turn interrupt: coordinates server-side task cancellation (`CancelTask`
+   * or `interruptThread`) with local `AbortController.abort()` so server-side LLM/tool
+   * runs never orphan after client abort. Never sets an error state; clears active turn
+   * cleanly and optionally drains the next queued message.
+   */
+  async interrupt(options: InterruptOptions = {}): Promise<boolean> {
+    const state = this.store.getState();
+    const isBusy = Boolean(this.abortController) || state.turnState !== 'idle' || state.isStreaming;
+    if (!isBusy) return false;
+
+    const reason = options.reason ?? 'user_cancelled';
+    const taskId = state.currentTaskId;
+    const turnId = state.activeTurnId ?? taskId ?? this.activeLocalTurnId ?? uuid();
+    const { agent } = this;
+
+    state.setTurnState('interrupting', turnId);
+
+    // Cancel server-side execution FIRST (best-effort) alongside local abort so the
+    // backend immediately signals its CancellationToken and stops burning tokens.
+    const cancelServer = async () => {
+      if (!agent) return;
+      try {
+        if (taskId) {
+          if (typeof agent.cancelTask === 'function') {
+            await agent.cancelTask(taskId);
+          } else if (typeof agent.client?.cancelTask === 'function') {
+            await agent.client.cancelTask(agent.ref ?? agent.id, taskId);
+          }
+        } else if (this.threadKnown && typeof agent.client?.interruptThread === 'function') {
+          await agent.client.interruptThread(this.threadId);
+        }
+      } catch {
+        // Best-effort: task may have already completed or server may be older.
+      }
+    };
+
+    const serverCancelPromise = cancelServer();
+
     if (this.abortController) {
-      this.abortController.abort();
+      const ac = this.abortController;
+      this.abortController = null;
+      ac.abort();
     }
-    const { failAllPendingToolCalls, setStreamingIndicator, setStreaming, setLoading } = this.store.getState();
-    // Fail all pending tool calls so they don't complete after cancel
-    // and trigger the agent to restart via completeTool retry
-    failAllPendingToolCalls('User cancelled the operation');
-    setStreamingIndicator(undefined);
-    setStreaming(false);
-    setLoading(false);
+
+    await serverCancelPromise;
+
+    const latest = this.store.getState();
+    if (taskId) {
+      latest.updateTask(taskId, { status: 'canceled', endTime: this.clock() });
+    }
+    latest.failAllPendingToolCalls('User cancelled the operation');
+    this.activeContentKey = undefined;
+    this.activeLocalTurnId = undefined;
+    this.store.setState({
+      isStreaming: false,
+      isLoading: false,
+      turnState: 'idle',
+      activeTurnId: undefined,
+      currentTaskId: undefined,
+      currentRunId: undefined,
+      currentPlanId: undefined,
+      parkedRun: undefined,
+      streamingIndicator: undefined,
+      currentThought: undefined,
+    });
+
+    this.emitTurnHook('abort', {
+      turnId,
+      threadId: this.threadId,
+      taskId,
+      success: false,
+      stopReason: 'cancelled',
+      reason,
+      timestamp: this.clock(),
+    });
+
+    if (options.flushQueue !== false && !this.suppressQueueFlush && !this.detached) {
+      void this.flushQueue();
+    }
+    return true;
+  }
+
+  stopStreaming(): void {
+    void this.interrupt({ reason: 'user_cancelled', flushQueue: true });
   }
 
   async compact(): Promise<CompactTaskResult | undefined> {
@@ -626,7 +927,9 @@ export class ChatController {
           break;
         }
       }
-      const isTerminal = !!evt && isRoot && (evt.type === 'run_finished' || evt.type === 'run_error');
+      const isTerminal = !!evt && isRoot && (
+        evt.type === 'run_finished' || evt.type === 'run_error' || evt.type === 'turn_aborted'
+      );
 
       if (skipping) {
         const parkedHere = evt?.type === 'run_parked' && evt.data.pending.some((id) => skipping!.has(id));
@@ -643,6 +946,65 @@ export class ChatController {
       opts.record?.record(event);
       delivered = true;
       processMessage(event, opts.live);
+
+      // Fire deduplicated turn lifecycle callbacks for root events.
+      if (evt && isRoot) {
+        const turnId = evt.taskId ?? this.store.getState().activeTurnId ?? this.activeLocalTurnId ?? '';
+        const ts = evt.timestamp ?? this.clock();
+        if (evt.type === 'turn_started' || evt.type === 'run_started') {
+          if (turnId) {
+            this.emitTurnHook('start', {
+              turnId: evt.type === 'turn_started' ? (evt.data.turnId || turnId) : turnId,
+              threadId: this.threadId,
+              taskId: evt.taskId,
+              runId: evt.runId,
+              timestamp: ts,
+            });
+          }
+        } else if (evt.type === 'turn_aborted' || isTurnAbortEvent(evt)) {
+          this.emitTurnHook('abort', {
+            turnId: evt.type === 'turn_aborted' ? (evt.data.turnId || turnId) : turnId,
+            threadId: this.threadId,
+            taskId: evt.taskId,
+            runId: evt.runId,
+            success: false,
+            stopReason: 'cancelled',
+            reason: evt.type === 'turn_aborted' ? (evt.data.reason ?? 'user_cancelled') : 'user_cancelled',
+            timestamp: ts,
+          });
+        } else if (evt.type === 'turn_ended') {
+          this.emitTurnHook('end', {
+            turnId: evt.data.turnId || turnId,
+            threadId: this.threadId,
+            taskId: evt.taskId,
+            runId: evt.runId,
+            success: evt.data.success,
+            stopReason: evt.data.stopReason,
+            timestamp: ts,
+          });
+        } else if (evt.type === 'run_finished') {
+          this.emitTurnHook('end', {
+            turnId,
+            threadId: this.threadId,
+            taskId: evt.taskId,
+            runId: evt.runId,
+            success: evt.data.success !== false,
+            stopReason: (evt.data.stopReason ?? (evt.data.success === false ? 'failed' : 'completed')) as TurnStopReason,
+            timestamp: ts,
+          });
+        } else if (evt.type === 'run_error' && evt.data.code !== 'STREAM_ERROR') {
+          this.emitTurnHook('end', {
+            turnId,
+            threadId: this.threadId,
+            taskId: evt.taskId,
+            runId: evt.runId,
+            success: false,
+            stopReason: 'failed',
+            timestamp: ts,
+          });
+        }
+      }
+
       if (isTerminal && !(evt?.type === 'run_error' && evt.data.code === 'STREAM_ERROR')) {
         terminal = true;
       }

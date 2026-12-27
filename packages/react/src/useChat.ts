@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Agent, DistriBaseTool, DistriChatMessage, ToolExecutionOptions, DistriMessage, CompactTaskResult } from '@distri/core';
+import {
+  Agent,
+  DistriBaseTool,
+  DistriChatMessage,
+  ToolExecutionOptions,
+  DistriMessage,
+  CompactTaskResult,
+  TurnCapabilities,
+  TurnLifecycleHooks,
+  TurnState,
+} from '@distri/core';
 import { DistriPart } from '@distri/core';
-import { ChatController, SendMessageOptions } from '@distri/state';
+import { ChatController, InterruptOptions, QueuedMessage, SendMessageOptions } from '@distri/state';
 import { ChatStore, createChatStore } from './stores/chatStateStore';
 import { DistriAnyTool } from './types';
 
-export type { SendMessageOptions } from '@distri/state';
+export type { SendMessageOptions, InterruptOptions, QueuedMessage } from '@distri/state';
 
-export interface UseChatOptions {
+export interface UseChatOptions extends TurnLifecycleHooks {
   threadId: string;
   agent: Agent | null;
   onMessage?: (message: DistriChatMessage) => void;
@@ -44,8 +54,25 @@ export interface UseChatReturn {
   store: ChatStore;
   messages: (DistriChatMessage)[];
   isStreaming: boolean;
+  /** First-class turn lifecycle state (`'idle' | 'working' | 'interrupting'`). */
+  turnState: TurnState;
+  activeTurnId: string | undefined;
+  isWorking: boolean;
+  isInterrupting: boolean;
+  /** Deduplicated FIFO queue of follow-up messages waiting for the active turn to settle. */
+  queuedMessages: QueuedMessage[];
+  /** Explicit interrupt / send-now capability negotiation for the attached agent. */
+  capabilities: TurnCapabilities;
   sendMessage: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
   sendMessageStream: (content: string | DistriPart[], role?: 'user' | 'tool') => Promise<void>;
+  /** Coordinated server + client mid-turn interrupt (`CancelTask` + `AbortController`). */
+  interrupt: (options?: InterruptOptions) => Promise<boolean>;
+  /** Atomic interrupt-and-redirect: cancels the active turn and dispatches immediately. */
+  interruptAndSend: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
+  /** Alias for `interruptAndSend`. */
+  sendNow: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
+  removeQueuedMessage: (id: string) => void;
+  clearQueue: () => void;
   isLoading: boolean;
   error: Error | null;
   hasPendingToolCalls: () => boolean;
@@ -66,6 +93,9 @@ export interface UseChatReturn {
 export function useChat({
   threadId,
   onError,
+  onTurnStart,
+  onTurnEnd,
+  onTurnAbort,
   getMetadata,
   agent,
   externalTools,
@@ -101,8 +131,8 @@ export function useChat({
   }, [controller, externalTools]);
 
   useEffect(() => {
-    controller.setCallbacks({ onError, getMetadata, beforeSendMessage });
-  }, [controller, onError, getMetadata, beforeSendMessage]);
+    controller.setCallbacks({ onError, onTurnStart, onTurnEnd, onTurnAbort, getMetadata, beforeSendMessage });
+  }, [controller, onError, onTurnStart, onTurnEnd, onTurnAbort, getMetadata, beforeSendMessage]);
 
   const processMessage = useStore(store, state => state.processMessage);
   const clearAllStates = useStore(store, state => state.clearAllStates);
@@ -125,6 +155,17 @@ export function useChat({
 
   const isLoading = useStore(store, state => state.isLoading);
   const isStreaming = useStore(store, state => state.isStreaming);
+  const turnState = useStore(store, state => state.turnState);
+  const activeTurnId = useStore(store, state => state.activeTurnId);
+  const queuedMessages = useStore(store, state => state.queuedMessages);
+  const isWorking = turnState === 'working';
+  const isInterrupting = turnState === 'interrupting';
+  const capabilities = useMemo<TurnCapabilities>(() => {
+    if (!agent) {
+      return { interrupt: false, sendNow: false, interruptReason: 'No agent connected' };
+    }
+    return { interrupt: true, sendNow: true, interruptReason: null };
+  }, [agent]);
 
   // `initialMessages` is the thread's persisted history (fetched by the
   // parent via `useChatMessages`). It is **render-only** — we never pump
@@ -277,6 +318,26 @@ export function useChat({
     controller.stopStreaming();
   }, [controller]);
 
+  const interrupt = useCallback((options?: InterruptOptions) => {
+    return controller.interrupt(options);
+  }, [controller]);
+
+  const interruptAndSend = useCallback((content: string | DistriPart[], options?: SendMessageOptions) => {
+    return controller.interruptAndSend(content, options);
+  }, [controller]);
+
+  const sendNow = useCallback((content: string | DistriPart[], options?: SendMessageOptions) => {
+    return controller.sendNow(content, options);
+  }, [controller]);
+
+  const removeQueuedMessage = useCallback((id: string) => {
+    controller.removeQueuedMessage(id);
+  }, [controller]);
+
+  const clearQueue = useCallback(() => {
+    controller.clearQueue();
+  }, [controller]);
+
   const compact = useCallback((): Promise<CompactTaskResult | undefined> => {
     return controller.compact();
   }, [controller]);
@@ -294,9 +355,20 @@ export function useChat({
   return {
     store,
     isStreaming,
+    turnState,
+    activeTurnId,
+    isWorking,
+    isInterrupting,
+    queuedMessages,
+    capabilities,
     messages: displayedMessages,
     sendMessage,
     sendMessageStream,
+    interrupt,
+    interruptAndSend,
+    sendNow,
+    removeQueuedMessage,
+    clearQueue,
     isLoading,
     error: errorState,
     hasPendingToolCalls,

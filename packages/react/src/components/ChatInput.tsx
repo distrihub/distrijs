@@ -2,9 +2,9 @@ import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions';
-import { Send, Square, X, Mic, Globe, Plus, Braces, Headphones } from 'lucide-react';
+import { Send, Square, X, Mic, Globe, Plus, Braces, Headphones, Zap } from 'lucide-react';
 
-import { DistriPart } from '@distri/core';
+import { DistriPart, TurnCapabilities } from '@distri/core';
 import { VoiceInput } from './VoiceInput';
 import { cn } from '../lib/utils';
 import { SlashCommandExtension } from '../extensions/SlashCommandExtension';
@@ -22,13 +22,21 @@ export interface ChatInputProps {
   value: string;
   onChange: (value: string) => void;
   onSend: (content: string | DistriPart[]) => void;
+  /** Interrupt the active turn and immediately send the drafted message (`⌘↵` / `⚡`). */
+  onSendNow?: (content: string | DistriPart[]) => void;
   onStop?: () => void;
+  /** Clean mid-turn interrupt handler (defaults to `onStop` when omitted). */
+  onInterrupt?: () => void;
   browserEnabled?: boolean;
   browserHasSession?: boolean;
   onToggleBrowser?: (enabled: boolean) => void;
   placeholder?: string;
   disabled?: boolean;
   isStreaming?: boolean;
+  /** True while the active turn is interrupting. */
+  isInterrupting?: boolean;
+  /** Explicit interrupt / send-now capabilities. */
+  capabilities?: TurnCapabilities;
   className?: string;
   attachedImages?: AttachedImage[];
   onRemoveImage?: (id: string) => void;
@@ -56,10 +64,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   value,
   onChange,
   onSend,
+  onSendNow,
   onStop,
+  onInterrupt,
   placeholder = 'Type your message…',
   disabled = false,
   isStreaming = false,
+  isInterrupting = false,
+  capabilities,
   browserEnabled = false,
   browserHasSession = false,
   onToggleBrowser,
@@ -95,6 +107,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const imageAttachments = useMemo(() => attachedImages ?? [], [attachedImages]);
   const onChangeRef = useRef(onChange);
   const handleSendRef = useRef<() => void>(() => {});
+  const handleSendNowRef = useRef<() => void>(() => {});
 
   const isDarkMode = theme === 'dark';
 
@@ -138,6 +151,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         class: 'distri-editor-content outline-none h-full',
       },
       handleKeyDown: (_view, event) => {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          handleSendNowRef.current();
+          return true;
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
           event.preventDefault();
           handleSendRef.current();
@@ -285,43 +303,69 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     onSpeechTranscript?.(transcript);
   }, [onSpeechTranscript]);
 
+  const buildPayload = useCallback(async (): Promise<string | DistriPart[] | null> => {
+    if (!value.trim() && imageAttachments.length === 0) return null;
+    if (imageAttachments.length > 0) {
+      const parts: DistriPart[] = [];
+      if (value.trim()) {
+        parts.push({ part_type: 'text', data: value.trim() });
+      }
+      for (const image of imageAttachments) {
+        const base64Data = await convertFileToBase64(image.file);
+        parts.push({
+          part_type: 'image',
+          data: {
+            type: 'bytes',
+            mime_type: image.file.type,
+            bytes: base64Data,
+            name: image.name,
+          },
+        });
+      }
+      return parts;
+    }
+    return value;
+  }, [value, imageAttachments, convertFileToBase64]);
+
   const handleSend = useCallback(async () => {
-    if ((!value.trim() && imageAttachments.length === 0) || disabled || isStreaming) {
+    if ((!value.trim() && imageAttachments.length === 0) || disabled) {
       return;
     }
-
     try {
-      if (imageAttachments.length > 0) {
-        const parts: DistriPart[] = [];
-        if (value.trim()) {
-          parts.push({ part_type: 'text', data: value.trim() });
-        }
+      const payload = await buildPayload();
+      if (!payload) return;
+      onSend(payload);
+      onChange('');
+      editor?.commands.clearContent();
+    } catch (error) {
+      console.error('Error processing images:', error);
+    }
+  }, [value, imageAttachments, disabled, buildPayload, onSend, onChange, editor]);
 
-        for (const image of imageAttachments) {
-          const base64Data = await convertFileToBase64(image.file);
-          parts.push({
-            part_type: 'image',
-            data: {
-              type: 'bytes',
-              mime_type: image.file.type,
-              bytes: base64Data,
-              name: image.name,
-            },
-          });
-        }
-        onSend(parts);
+  const handleSendNow = useCallback(async () => {
+    if ((!value.trim() && imageAttachments.length === 0) || disabled || isInterrupting) {
+      return;
+    }
+    try {
+      const payload = await buildPayload();
+      if (!payload) return;
+      if (isStreaming && onSendNow && capabilities?.sendNow !== false) {
+        onSendNow(payload);
       } else {
-        onSend(value);
+        onSend(payload);
       }
       onChange('');
       editor?.commands.clearContent();
     } catch (error) {
       console.error('Error processing images:', error);
     }
-  }, [value, imageAttachments, disabled, isStreaming, onSend, onChange, convertFileToBase64, editor]);
+  }, [value, imageAttachments, disabled, isInterrupting, isStreaming, capabilities?.sendNow, buildPayload, onSendNow, onSend, onChange, editor]);
 
   const handleStop = () => {
-    if (isStreaming && onStop) {
+    if (!isStreaming || isInterrupting) return;
+    if (onInterrupt) {
+      onInterrupt();
+    } else if (onStop) {
       onStop();
     }
   };
@@ -329,6 +373,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   useEffect(() => {
     handleSendRef.current = handleSend;
   }, [handleSend]);
+
+  useEffect(() => {
+    handleSendNowRef.current = handleSendNow;
+  }, [handleSendNow]);
 
   const hasContent = value.trim().length > 0 || imageAttachments.length > 0;
   const isDisabled = disabled;
@@ -564,27 +612,83 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 ))}
               </div>
 
-              {/* Send button */}
-              <button
-                type="button"
-                onClick={() => (isStreaming ? handleStop() : void handleSend())}
-                disabled={isStreaming ? false : (!hasContent || isDisabled)}
-                className={cn(
-                  'flex h-10 w-10 items-center justify-center rounded-full transition-colors',
-                  isStreaming
-                    ? 'bg-amber-500 text-white hover:bg-amber-400'
-                    : hasContent
-                      ? isDarkMode
-                        ? 'bg-white text-black hover:bg-white/90'
-                        : 'bg-[var(--distri-accent,#3b82f6)] text-white hover:bg-[var(--distri-accent,#3b82f6)]/90'
-                      : isDarkMode
-                        ? 'bg-white/10 text-white/30'
-                        : 'bg-black/5 text-black/30'
+              {/* Send / Queue / Send Now / Interrupt controls */}
+              <div className="flex items-center gap-1.5">
+                {isStreaming && hasContent && onSendNow && capabilities?.sendNow !== false && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSendNow()}
+                    disabled={isDisabled || isInterrupting}
+                    className={cn(
+                      'flex h-10 items-center gap-1 rounded-full px-3 text-xs font-medium transition-colors',
+                      isDarkMode
+                        ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                        : 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25',
+                      (isDisabled || isInterrupting) && 'opacity-50 cursor-not-allowed',
+                    )}
+                    title="Send immediately (⌘↵)"
+                    data-testid="distri-send-now-button"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Send now
+                  </button>
                 )}
-                title={isStreaming ? 'Stop' : 'Send'}
-              >
-                {isStreaming ? <Square className="h-4 w-4" /> : <Send className="h-4 w-4" />}
-              </button>
+
+                {isStreaming && hasContent && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSend()}
+                    disabled={isDisabled}
+                    className={cn(
+                      'flex h-10 w-10 items-center justify-center rounded-full transition-colors',
+                      isDarkMode
+                        ? 'bg-white/15 text-white hover:bg-white/25'
+                        : 'bg-black/10 text-black hover:bg-black/15',
+                    )}
+                    title="Queue message (Enter)"
+                    data-testid="distri-queue-send-button"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                )}
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    disabled={isInterrupting || capabilities?.interrupt === false}
+                    className={cn(
+                      'flex h-10 w-10 items-center justify-center rounded-full transition-colors',
+                      isInterrupting || capabilities?.interrupt === false
+                        ? 'bg-amber-500/40 text-white/70 cursor-not-allowed'
+                        : 'bg-amber-500 text-white hover:bg-amber-400',
+                    )}
+                    title={isInterrupting ? 'Interrupting…' : 'Interrupt'}
+                    data-testid="distri-stop-button"
+                  >
+                    <Square className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSend()}
+                    disabled={!hasContent || isDisabled}
+                    className={cn(
+                      'flex h-10 w-10 items-center justify-center rounded-full transition-colors',
+                      hasContent
+                        ? isDarkMode
+                          ? 'bg-white text-black hover:bg-white/90'
+                          : 'bg-[var(--distri-accent,#3b82f6)] text-white hover:bg-[var(--distri-accent,#3b82f6)]/90'
+                        : isDarkMode
+                          ? 'bg-white/10 text-white/30'
+                          : 'bg-black/5 text-black/30'
+                    )}
+                    title="Send"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

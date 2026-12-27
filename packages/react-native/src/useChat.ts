@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import {
   Agent,
@@ -8,13 +8,16 @@ import {
   DistriMessage,
   DistriPart,
   ToolExecutionOptions,
+  TurnCapabilities,
+  TurnLifecycleHooks,
+  TurnState,
 } from '@distri/core';
-import { ChatController, SendMessageOptions, createChatStore } from '@distri/state';
+import { ChatController, InterruptOptions, QueuedMessage, SendMessageOptions, createChatStore } from '@distri/state';
 import type { ChatStore, DistriAnyTool } from '@distri/state';
 
-export type { SendMessageOptions } from '@distri/state';
+export type { SendMessageOptions, InterruptOptions, QueuedMessage } from '@distri/state';
 
-export interface UseChatOptions {
+export interface UseChatOptions extends TurnLifecycleHooks {
   threadId: string;
   agent: Agent | null;
   onMessage?: (message: DistriChatMessage) => void;
@@ -37,8 +40,19 @@ export interface UseChatReturn {
   store: ChatStore;
   messages: DistriChatMessage[];
   isStreaming: boolean;
+  turnState: TurnState;
+  activeTurnId: string | undefined;
+  isWorking: boolean;
+  isInterrupting: boolean;
+  queuedMessages: QueuedMessage[];
+  capabilities: TurnCapabilities;
   sendMessage: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
   sendMessageStream: (content: string | DistriPart[], role?: 'user' | 'tool') => Promise<void>;
+  interrupt: (options?: InterruptOptions) => Promise<boolean>;
+  interruptAndSend: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
+  sendNow: (content: string | DistriPart[], options?: SendMessageOptions) => Promise<void>;
+  removeQueuedMessage: (id: string) => void;
+  clearQueue: () => void;
   isLoading: boolean;
   error: Error | null;
   hasPendingToolCalls: () => boolean;
@@ -53,6 +67,9 @@ export function useChat({
   agent,
   onMessage,
   onError,
+  onTurnStart,
+  onTurnEnd,
+  onTurnAbort,
   getMetadata,
   externalTools,
   beforeSendMessage,
@@ -68,9 +85,12 @@ export function useChat({
   useEffect(() => controller.setThreadId(threadId, { known: loadedFromServer }), [controller, threadId, loadedFromServer]);
   useEffect(() => controller.setAgent(agent), [controller, agent]);
   useEffect(() => controller.setExternalTools(externalTools), [controller, externalTools]);
-  useEffect(() => controller.setCallbacks({ onError, getMetadata, beforeSendMessage }), [
+  useEffect(() => controller.setCallbacks({ onError, onTurnStart, onTurnEnd, onTurnAbort, getMetadata, beforeSendMessage }), [
     controller,
     onError,
+    onTurnStart,
+    onTurnEnd,
+    onTurnAbort,
     getMetadata,
     beforeSendMessage,
   ]);
@@ -88,6 +108,17 @@ export function useChat({
   const error = useStore(store, state => state.error);
   const isLoading = useStore(store, state => state.isLoading);
   const isStreaming = useStore(store, state => state.isStreaming);
+  const turnState = useStore(store, state => state.turnState);
+  const activeTurnId = useStore(store, state => state.activeTurnId);
+  const queuedMessages = useStore(store, state => state.queuedMessages);
+  const isWorking = turnState === 'working';
+  const isInterrupting = turnState === 'interrupting';
+  const capabilities = useMemo<TurnCapabilities>(() => {
+    if (!agent) {
+      return { interrupt: false, sendNow: false, interruptReason: 'No agent connected' };
+    }
+    return { interrupt: true, sendNow: true, interruptReason: null };
+  }, [agent]);
 
   // The shared controller sends external tool definitions to the server, but
   // the shared store also needs their handlers to execute streamed client tools.
@@ -167,6 +198,15 @@ export function useChat({
   }, [sendMessageStream, setResumeWithToolResult]);
 
   const stopStreaming = useCallback(() => controller.stopStreaming(), [controller]);
+  const interrupt = useCallback((options?: InterruptOptions) => controller.interrupt(options), [controller]);
+  const interruptAndSend = useCallback((content: string | DistriPart[], options?: SendMessageOptions) => (
+    controller.interruptAndSend(content, options)
+  ), [controller]);
+  const sendNow = useCallback((content: string | DistriPart[], options?: SendMessageOptions) => (
+    controller.sendNow(content, options)
+  ), [controller]);
+  const removeQueuedMessage = useCallback((id: string) => controller.removeQueuedMessage(id), [controller]);
+  const clearQueue = useCallback(() => controller.clearQueue(), [controller]);
   const compact = useCallback(() => controller.compact(), [controller]);
   const visibleMessages = initialMessages?.length ? [...initialMessages, ...messages] : messages;
 
@@ -185,8 +225,19 @@ export function useChat({
     store,
     messages: visibleMessages,
     isStreaming,
+    turnState,
+    activeTurnId,
+    isWorking,
+    isInterrupting,
+    queuedMessages,
+    capabilities,
     sendMessage,
     sendMessageStream,
+    interrupt,
+    interruptAndSend,
+    sendNow,
+    removeQueuedMessage,
+    clearQueue,
     isLoading,
     error,
     hasPendingToolCalls,

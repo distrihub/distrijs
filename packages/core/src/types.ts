@@ -103,6 +103,12 @@ export interface ExecutorContextMetadata {
   tags?: Record<string, string>;
   /** Inbound distributed trace context to continue an existing trace. */
   trace_context?: TraceContext;
+  /** Explicit task id to cancel atomically before starting this turn. */
+  interrupt_task_id?: string;
+  /** Delivery mode: `'next_turn'` (default) or `'interrupt'` (cancel active thread turn first). */
+  delivery_mode?: 'next_turn' | 'interrupt';
+  /** Client-supplied idempotency key for deduplicating retries and redirects. */
+  idempotency_key?: string;
   /**
    * Skills to auto-load at task start (by id), WITHOUT the agent having to
    * call `load_skill` first. Inline skills are injected up-front so the run

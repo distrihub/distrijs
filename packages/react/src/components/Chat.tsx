@@ -1,7 +1,8 @@
 import React, { useState, useCallback, useRef, useEffect, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { Agent, AgentDefinition, AgentVersion, DistriChatMessage, DistriMessage, DistriPart, DistriThread, ToolCall, ToolExecutionOptions, DistriClient, convertDistriMessageToA2A, uuid } from '@distri/core';
+import { Agent, AgentDefinition, AgentVersion, DistriChatMessage, DistriMessage, DistriPart, DistriThread, ToolCall, ToolExecutionOptions, DistriClient, TurnCapabilities, TurnLifecycleEvent, TurnState, convertDistriMessageToA2A, uuid } from '@distri/core';
 import { ChatInput, AttachedImage } from './ChatInput';
-import { useChat, type SendMessageOptions } from '../useChat';
+import { RunBar } from './RunBar';
+import { useChat, type InterruptOptions, type QueuedMessage, type SendMessageOptions } from '../useChat';
 import { ChatMessageList } from './ChatMessageList';
 import { useBackgroundTasks } from '../useBackgroundTasks';
 import { ContextRow } from './ContextRow';
@@ -31,10 +32,18 @@ export interface ModelOption {
 
 export interface ChatInstance {
   sendMessage: (content: string | DistriPart[], options?: import('../useChat').SendMessageOptions) => Promise<void>;
+  interrupt: (options?: InterruptOptions) => Promise<boolean>;
+  interruptAndSend: (content: string | DistriPart[], options?: import('../useChat').SendMessageOptions) => Promise<void>;
+  sendNow: (content: string | DistriPart[], options?: import('../useChat').SendMessageOptions) => Promise<void>;
   stopStreaming: () => void;
   triggerTool: (toolName: string, input: any) => Promise<void>;
   isStreaming: boolean;
   isLoading: boolean;
+  turnState: TurnState;
+  isWorking: boolean;
+  isInterrupting: boolean;
+  queuedMessages: QueuedMessage[];
+  capabilities: TurnCapabilities;
 }
 
 export interface ChatEmptyStateController {
@@ -69,6 +78,9 @@ export interface ChatProps extends TranscriptRenderingProps {
    */
   mcpApps?: McpAppsOptions;
   onError?: (error: Error) => void;
+  onTurnStart?: (event: TurnLifecycleEvent) => void;
+  onTurnEnd?: (event: TurnLifecycleEvent) => void;
+  onTurnAbort?: (event: TurnLifecycleEvent) => void;
   getMetadata?: () => Promise<any>;
   externalTools?: DistriAnyTool[];
   toolRenderers?: ToolRendererMap;
@@ -253,6 +265,9 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
   agent,
   onMessage,
   onError,
+  onTurnStart,
+  onTurnEnd,
+  onTurnAbort,
   getMetadata: getMetadataProp,
   externalTools,
   executionOptions,
@@ -418,9 +433,17 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
 
   const {
     sendMessage,
-    stopStreaming,
+    interrupt,
+    interruptAndSend,
+    sendNow,
+    removeQueuedMessage,
     isStreaming,
     isLoading,
+    turnState,
+    isWorking,
+    isInterrupting,
+    queuedMessages,
+    capabilities,
     error,
     messages
   } = useChat({
@@ -428,6 +451,9 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
     agent: agent as any,
     onMessage,
     onError,
+    onTurnStart,
+    onTurnEnd,
+    onTurnAbort,
     getMetadata: mergedMetadataProvider,
     externalTools: externalTools as any,
     executionOptions,
@@ -672,14 +698,11 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
       return [];
     });
 
-    // If streaming, add to pending message parts instead of sending immediately.
-    // Stash the per-send options (metadata.load_skills / partsMetadata / …) so
-    // the drain-on-stream-end forwards them — otherwise a queued send silently
-    // loses its skill preload + part metadata.
-    if (isStreaming) {
-      const newParts = contentToParts(content);
-      if (options) pendingOptionsRef.current = options;
-      setPendingMessage(prev => prev ? [...prev, ...newParts] : newParts);
+    // If streaming, queue through ChatController (deduplicated FIFO queue,
+    // flushed automatically on turn_ended or turn_aborted).
+    if (isStreaming || isWorking) {
+      await sendMessage(content, options);
+      return;
     } else {
       if (diagnoseModeEnabled && diagnoseConfig && threadId) {
         const diagnoseThreadId = getDiagnoseThreadId(threadId);
@@ -807,13 +830,21 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
     },
   }), [mcpApps, handleSendMessage]);
 
-  const handleStopStreaming = useCallback(() => {
-    console.log('handleStopStreaming called, about to call stopStreaming()');
-    stopStreaming();
+  const handleInterruptAndSend = useCallback(async (rawContent: string | DistriPart[], rawOptions?: SendMessageOptions) => {
+    if (typeof rawContent === 'string' && !rawContent.trim()) return;
+    if (Array.isArray(rawContent) && rawContent.length === 0) return;
+    const [content, options] = withAppContext(rawContent, rawOptions);
+    setInput('');
+    setAttachedImages(prev => {
+      prev.forEach(img => URL.revokeObjectURL(img.preview));
+      return [];
+    });
+    await interruptAndSend(content, options);
+  }, [interruptAndSend, withAppContext]);
 
-    // Reset all streaming states in the store
-    chatStore.getState().resetStreamingStates();
-  }, [stopStreaming]);
+  const handleStopStreaming = useCallback(() => {
+    void interrupt();
+  }, [interrupt]);
 
   // Built-in slash commands
   const builtInCommands: ChatCommand[] = useMemo(() => [
@@ -943,11 +974,32 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
   // Create ChatInstance API with useMemo to prevent recreation
   const chatInstance = useMemo<ChatInstance>(() => ({
     sendMessage: handleSendMessage,
+    interrupt,
+    interruptAndSend: handleInterruptAndSend,
+    sendNow: handleInterruptAndSend,
     stopStreaming: handleStopStreaming,
     triggerTool: handleTriggerTool,
     isStreaming,
     isLoading,
-  }), [handleSendMessage, handleStopStreaming, handleTriggerTool, isStreaming, isLoading]);
+    turnState,
+    isWorking,
+    isInterrupting,
+    queuedMessages,
+    capabilities,
+  }), [
+    handleSendMessage,
+    interrupt,
+    handleInterruptAndSend,
+    handleStopStreaming,
+    handleTriggerTool,
+    isStreaming,
+    isLoading,
+    turnState,
+    isWorking,
+    isInterrupting,
+    queuedMessages,
+    capabilities,
+  ]);
 
   // Expose ChatInstance via ref
   useImperativeHandle(ref, () => chatInstance, [chatInstance]);
@@ -1031,17 +1083,21 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
         value={input}
         onChange={setInput}
         onSend={handleSendMessage}
+        onSendNow={handleInterruptAndSend}
         onStop={handleStopStreaming}
+        onInterrupt={handleStopStreaming}
         browserEnabled={supportsBrowserStreaming && browserEnabled}
         browserHasSession={Boolean(browserSessionId)}
         onToggleBrowser={supportsBrowserStreaming ? handleToggleBrowser : undefined}
         placeholder={
-          isStreaming && showQueueHint
-            ? 'Message will be queued…'
+          (isStreaming || isWorking) && showQueueHint
+            ? 'Queue a follow-up (Enter) or press ⌘↵ to send now…'
             : basePlaceholder
         }
-        disabled={isLoading || hasPendingToolCalls}
-        isStreaming={isStreaming}
+        disabled={hasPendingToolCalls}
+        isStreaming={isStreaming || isWorking}
+        isInterrupting={isInterrupting}
+        capabilities={capabilities}
         attachedImages={attachedImages}
         onRemoveImage={removeImage}
         onAddImages={addImages}
@@ -1336,6 +1392,17 @@ export const ChatInner = forwardRef<ChatInstance, ChatProps>(function ChatInner(
                   </SelectContent>
                 </Select>
               </div>
+            )}
+
+            {showQueueHint && (
+              <RunBar
+                turnState={turnState}
+                queuedMessages={queuedMessages}
+                capabilities={capabilities}
+                onInterrupt={handleStopStreaming}
+                onSendQueuedNow={(item) => { void sendNow(item.content, item.options); }}
+                onRemoveQueued={removeQueuedMessage}
+              />
             )}
 
             {shouldRenderFooterComposer ? footerComposer : null}

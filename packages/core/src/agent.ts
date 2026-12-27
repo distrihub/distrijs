@@ -523,6 +523,53 @@ export class Agent {
   }
 
   /**
+   * Cancel an active task on this agent via A2A `CancelTask`.
+   */
+  async cancelTask(taskId: string): Promise<void> {
+    await this.client.cancelTask(this.ref, taskId);
+  }
+
+  /**
+   * Clean mid-turn interrupt of an active task (cancels server-side execution via A2A `CancelTask`).
+   */
+  async interrupt(taskId: string): Promise<{ interrupted: boolean; taskId: string }> {
+    await this.client.cancelTask(this.ref, taskId);
+    return { interrupted: true, taskId };
+  }
+
+  /**
+   * Atomic Interrupt-and-Redirect: cancels an active task (if `interruptTaskId` is given)
+   * and immediately streams a replacement turn with `delivery_mode: 'interrupt'` +
+   * A2A `delivery/v1` metadata so the server cancels any remaining active turn on the thread.
+   */
+  async interruptAndSend(
+    params: MessageSendParams,
+    tools?: DistriBaseTool[],
+    hooks?: Record<string, HookHandler>,
+    options?: { signal?: AbortSignal; interruptTaskId?: string; idempotencyKey?: string },
+  ): Promise<AsyncGenerator<DistriChatMessage>> {
+    if (options?.interruptTaskId) {
+      try {
+        await this.cancelTask(options.interruptTaskId);
+      } catch {
+        // Best-effort: server also enforces delivery_mode='interrupt' atomically on SendStreamingMessage.
+      }
+    }
+    const existingMeta = (params.metadata ?? {}) as Record<string, unknown>;
+    const redirectParams: MessageSendParams = {
+      ...params,
+      metadata: {
+        ...existingMeta,
+        delivery_mode: 'interrupt',
+        'https://distri.dev/a2a/extensions/delivery/v1': { mode: 'interrupt' },
+        ...(options?.interruptTaskId ? { interrupt_task_id: options.interruptTaskId } : {}),
+        ...(options?.idempotencyKey ? { idempotency_key: options.idempotencyKey } : {}),
+      },
+    };
+    return this.invokeStream(redirectParams, tools, hooks, { signal: options?.signal });
+  }
+
+  /**
    * List the agents the caller can use, from their cards (`GET /agents/cards`).
    */
   static async list(client: DistriClient): Promise<Agent[]> {
