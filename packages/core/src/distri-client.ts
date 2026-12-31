@@ -12,6 +12,7 @@ import {
   sleep,
 } from './rate-limit';
 import { backgroundCredentialKey, compareCredentialKeys } from './background-calls';
+import { DistriWikiClient, type DistriWikiClientConfig } from './wiki';
 import {
   endUserListQueryString,
   endUserPath,
@@ -3344,6 +3345,35 @@ export class DistriClient {
       message: a2aMessage,
       metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : contextMetadata,
     };
+  }
+
+  /**
+   * Create a `DistriWikiClient` pre-configured with this client's `baseUrl`,
+   * `accessToken`, `workspaceId`, `headers`, and `fetchImpl` for `/v1/wiki/*`,
+   * `/v1/analytics/*`, `/v1/wiki/export`, `/v1/tasks/query`, and reflection signals.
+   */
+  createWikiClient(
+    overrides: Partial<DistriWikiClientConfig> = {},
+  ): DistriWikiClient {
+    const version = this.config.apiVersion.replace(/^\/+|\/+$/g, '');
+    const rawBase = this.config.baseUrl.replace(/\/+$/, '');
+    const baseUrl =
+      overrides.baseUrl ??
+      (rawBase.endsWith(`/${version}`) ? rawBase : `${rawBase}/${version}`);
+    return new DistriWikiClient({
+      baseUrl,
+      accessToken: overrides.accessToken ?? this.accessToken,
+      workspaceId: overrides.workspaceId ?? this.config.workspaceId,
+      endUserKey: overrides.endUserKey,
+      headers: {
+        ...this.config.headers,
+        ...(overrides.headers ?? {}),
+      },
+      readScope: overrides.readScope,
+      protocol: overrides.protocol,
+      fetchImpl: overrides.fetchImpl ?? this.config.fetchImpl,
+      onReflectionSignal: overrides.onReflectionSignal,
+    });
   }
 }
 
