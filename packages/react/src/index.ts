@@ -17,6 +17,7 @@ export * from './components/TaskView';
 export * from './components/AgentList';
 export * from './components/AgentSelect';
 export * from './components/ChatInput';
+export * from './components/RunBar';
 export * from './components/VoiceInput';
 export * from './components/BrowserPreviewPanel';
 export * from './components/BrowserViewport';
@@ -39,6 +40,7 @@ export * from './types';
 
 // Hook exports
 export * from './hooks/useChatMessages';
+export * from './hooks/useTurnLifecycle';
 export * from './hooks/useTranscript';
 export * from './hooks/useAgentList';
 export * from './hooks/useTts';

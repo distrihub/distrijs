@@ -3,7 +3,9 @@ export type { DistriNativeProviderProps, DistriNativeContextValue } from './Dist
 export { useAgent } from './useAgent';
 export type { UseAgentOptions, UseAgentResult } from './useAgent';
 export { useChat } from './useChat';
-export type { UseChatOptions, UseChatReturn, SendMessageOptions } from './useChat';
+export type { UseChatOptions, UseChatReturn, SendMessageOptions, InterruptOptions, QueuedMessage } from './useChat';
+export { useTurnLifecycle } from './useTurnLifecycle';
+export type { UseTurnLifecycleResult } from './useTurnLifecycle';
 export { useTaskStreaming } from './useTaskStreaming';
 export type { UseTaskStreamingOptions, UseTaskStreamingReturn } from './useTaskStreaming';
 export { TaskView } from './TaskView';

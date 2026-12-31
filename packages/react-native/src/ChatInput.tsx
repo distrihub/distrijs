@@ -1,6 +1,6 @@
 import { ComponentType, ReactNode, useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import type { DistriPart } from '@distri/core';
+import type { DistriPart, TurnCapabilities } from '@distri/core';
 import { DistriNativeTheme, useDistriTheme } from './theme';
 
 /** A picked image, already base64-encoded by the app's picker. */
@@ -13,7 +13,14 @@ export interface NativeImageAttachment {
 
 export interface ChatInputProps {
   onSend: (content: string | DistriPart[]) => void | Promise<void>;
+  /** Interrupt the active turn and send immediately (`⚡`). */
+  onSendNow?: (content: string | DistriPart[]) => void | Promise<void>;
   onStop?: () => void;
+  /** Clean mid-turn interrupt handler (defaults to `onStop` when omitted). */
+  onInterrupt?: () => void;
+  isWorking?: boolean;
+  isInterrupting?: boolean;
+  capabilities?: TurnCapabilities;
   disabled?: boolean;
   placeholder?: string;
   /**
@@ -31,7 +38,12 @@ export interface ChatInputProps {
 
 export function ChatInput({
   onSend,
+  onSendNow,
   onStop,
+  onInterrupt,
+  isWorking = false,
+  isInterrupting = false,
+  capabilities,
   disabled = false,
   placeholder = 'Message…',
   onPickImage,
@@ -44,10 +56,12 @@ export function ChatInput({
   const [text, setText] = useState('');
   const [images, setImages] = useState<NativeImageAttachment[]>([]);
   const message = text.trim();
-  const sendDisabled = disabled || (message.length === 0 && images.length === 0);
+  const hasDraft = message.length > 0 || images.length > 0;
+  const sendDisabled = disabled || !hasDraft;
+  const working = isWorking || Boolean(onStop) || Boolean(onInterrupt);
+  const stopHandler = onInterrupt ?? onStop;
 
-  const send = () => {
-    if (sendDisabled) return;
+  const buildPayload = (): string | DistriPart[] => {
     const parts: DistriPart[] = [
       ...(message ? [{ part_type: 'text' as const, data: message }] : []),
       ...images.map(image => ({
@@ -55,9 +69,27 @@ export function ChatInput({
         data: { type: 'bytes' as const, mime_type: image.mimeType, bytes: image.base64, name: image.name ?? 'image' },
       })),
     ];
+    return images.length ? parts : message;
+  };
+
+  const send = () => {
+    if (sendDisabled) return;
+    const payload = buildPayload();
     setText('');
     setImages([]);
-    void onSend(images.length ? parts : message);
+    void onSend(payload);
+  };
+
+  const sendNow = () => {
+    if (sendDisabled || isInterrupting) return;
+    const payload = buildPayload();
+    setText('');
+    setImages([]);
+    if (working && onSendNow && capabilities?.sendNow !== false) {
+      void onSendNow(payload);
+    } else {
+      void onSend(payload);
+    }
   };
 
   const attach = async () => {
@@ -109,11 +141,37 @@ export function ChatInput({
           style={[styles.input, theme.styles.input]}
           textAlignVertical="top"
         />
-        {onStop ? <Pressable
+        {working && hasDraft && onSendNow && capabilities?.sendNow !== false ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send immediately"
+            accessibilityState={{ disabled: sendDisabled || isInterrupting }}
+            disabled={sendDisabled || isInterrupting}
+            onPress={sendNow}
+            style={({ pressed }) => [styles.button, styles.sendNowButton, (sendDisabled || isInterrupting) && styles.buttonDisabled, pressed && styles.pressed]}
+          >
+            <Text style={styles.sendNowText}>⚡</Text>
+          </Pressable>
+        ) : null}
+        {working && hasDraft ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Queue message"
+            accessibilityState={{ disabled: sendDisabled }}
+            disabled={sendDisabled}
+            onPress={send}
+            style={({ pressed }) => [styles.button, theme.styles.sendButton, sendDisabled && styles.buttonDisabled, pressed && !sendDisabled && styles.pressed]}
+          >
+            {typeof sendLabel === 'string' ? <Text style={[styles.buttonText, theme.styles.sendButtonText]}>{sendLabel}</Text> : sendLabel}
+          </Pressable>
+        ) : null}
+        {stopHandler ? <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Stop generation"
-          onPress={onStop}
-          style={({ pressed }) => [styles.button, styles.stopButton, pressed && styles.pressed]}
+          accessibilityLabel={isInterrupting ? 'Interrupting generation' : 'Stop generation'}
+          accessibilityState={{ disabled: isInterrupting || capabilities?.interrupt === false }}
+          disabled={isInterrupting || capabilities?.interrupt === false}
+          onPress={stopHandler}
+          style={({ pressed }) => [styles.button, styles.stopButton, (isInterrupting || capabilities?.interrupt === false) && styles.buttonDisabled, pressed && styles.pressed]}
         >
           <View style={styles.stopSquare} />
         </Pressable> : <Pressable
@@ -150,6 +208,8 @@ function makeStyles(theme: DistriNativeTheme) {
     button: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: theme.radii.button, backgroundColor: theme.colors.primary },
     buttonDisabled: { opacity: 0.45 },
     stopButton: { backgroundColor: theme.colors.mutedText },
+    sendNowButton: { backgroundColor: '#d97706' },
+    sendNowText: { color: '#ffffff', fontWeight: '700', fontFamily: theme.fonts.body },
     stopSquare: { width: 12, height: 12, borderRadius: 2, backgroundColor: theme.colors.surface },
     pressed: { opacity: 0.8 },
     buttonText: { color: theme.colors.onPrimary, fontWeight: '600', fontFamily: theme.fonts.body },

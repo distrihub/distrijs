@@ -116,7 +116,7 @@ describe('standard mode (no event-stream; golden frames)', () => {
     expect(out[7]).toMatchObject({ type: 'run_finished', taskId: 't-root', final: true, timestamp: Date.parse('2026-11-20T12:00:02.000Z') })
   })
 
-  it('failed / canceled / auth-required end the run with run_error', () => {
+  it('failed / auth-required end with run_error; canceled decodes to typed turn_aborted (not run_error)', () => {
     const end = (state: string, text: string) => ({
       statusUpdate: {
         taskId: 't', contextId: 'c',
@@ -125,8 +125,62 @@ describe('standard mode (no event-stream; golden frames)', () => {
     })
     const d = new A2AStreamDecoder({ eventStream: false })
     expect(d.decode(end('TASK_STATE_FAILED', 'boom'))).toEqual([expect.objectContaining({ type: 'run_error', data: { message: 'boom', code: 'EXECUTION_ERROR' } })])
-    expect(d.decode(end('TASK_STATE_CANCELED', 'stopped'))).toEqual([expect.objectContaining({ type: 'run_error', data: { message: 'stopped', code: 'CANCELLED' } })])
+    expect(d.decode(end('TASK_STATE_CANCELED', 'stopped'))).toEqual([
+      expect.objectContaining({
+        type: 'turn_aborted',
+        taskId: 't',
+        final: true,
+        data: { turnId: 't', taskId: 't', threadId: 'c', reason: 'stopped', stopReason: 'cancelled' },
+      }),
+    ])
     expect(d.decode(end('TASK_STATE_AUTH_REQUIRED', 'connect github'))).toEqual([expect.objectContaining({ type: 'run_error', data: { message: 'connect github', code: 'AUTH_REQUIRED' } })])
+  })
+
+  it('decodes first-class turn_started, turn_ended, and turn_aborted envelopes in event-stream mode', () => {
+    const d = new A2AStreamDecoder({ eventStream: true })
+    expect(d.decode({
+      statusUpdate: {
+        taskId: 't1', contextId: 'th1',
+        status: { state: 'TASK_STATE_WORKING', timestamp: '2026-12-27T12:00:00.000Z' },
+        metadata: { type: 'turn_started', turn_id: 't1', thread_id: 'th1', message_id: 'm1' },
+      },
+    })).toEqual([
+      expect.objectContaining({
+        type: 'turn_started',
+        taskId: 't1',
+        threadId: 'th1',
+        data: expect.objectContaining({ turnId: 't1', threadId: 'th1', messageId: 'm1' }),
+      }),
+    ])
+
+    expect(d.decode({
+      statusUpdate: {
+        taskId: 't1', contextId: 'th1',
+        status: { state: 'TASK_STATE_WORKING', timestamp: '2026-12-27T12:00:01.000Z' },
+        metadata: { type: 'turn_ended', turn_id: 't1', thread_id: 'th1', success: true, stop_reason: 'completed' },
+      },
+    })).toEqual([
+      expect.objectContaining({
+        type: 'turn_ended',
+        taskId: 't1',
+        data: expect.objectContaining({ turnId: 't1', success: true, stopReason: 'completed' }),
+      }),
+    ])
+
+    expect(d.decode({
+      statusUpdate: {
+        taskId: 't1', contextId: 'th1',
+        status: { state: 'TASK_STATE_CANCELED', timestamp: '2026-12-27T12:00:02.000Z' },
+        metadata: { type: 'turn_aborted', turn_id: 't1', thread_id: 'th1', reason: 'user_cancelled', stop_reason: 'cancelled', final: true },
+      },
+    })).toEqual([
+      expect.objectContaining({
+        type: 'turn_aborted',
+        taskId: 't1',
+        final: true,
+        data: expect.objectContaining({ turnId: 't1', reason: 'user_cancelled', stopReason: 'cancelled' }),
+      }),
+    ])
   })
 
   it('input-required lists the pending tool calls (tool_calls, then run_parked)', () => {

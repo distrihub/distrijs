@@ -441,6 +441,21 @@ export class ProtocolSession {
     return this.store.messageById(messageId);
   }
 
+  /**
+   * Send immediately with `delivery/v1` `mode: 'interrupt'`, cancelling the
+   * thread's active turn before delivering this message.
+   */
+  async sendImmediately(contextId: string, content: string | Part[], options: SendOptions = {}): Promise<MessageView | undefined> {
+    return this.send(contextId, content, { ...options, mode: 'interrupt' });
+  }
+
+  /**
+   * Interrupt an active task via A2A `CancelTask`.
+   */
+  async interrupt(taskId: string): Promise<Task> {
+    return this.client.cancelTask({ id: taskId });
+  }
+
   /** Open a direct thread with a member by sending to its card's tenant, with no thread named. Resolves to the new thread's id. */
   async sendTo(tenant: string, content: string | Part[], options: SendOptions = {}): Promise<string | undefined> {
     const parts: Part[] = typeof content === 'string' ? [{ text: content }] : content;

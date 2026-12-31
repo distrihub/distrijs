@@ -1,6 +1,6 @@
 import { Message, Part, FileWithBytes, FileWithUri } from '@a2a-js/sdk';
 import { DistriMessage, DistriMessageMetadata, PartMetadata, DistriPart, MessageRole, InvokeContext, ToolCall, ToolResult, FileUrl, FileBytes, DistriChatMessage } from './types';
-import { DistriEvent, RunStartedEvent, RunFinishedEvent, PlanStartedEvent, PlanFinishedEvent, ToolExecutionStartEvent, ToolExecutionEndEvent, TextMessageStartEvent, TextMessageContentEvent, TextMessageEndEvent, ToolCallsEvent, ToolResultsEvent, RunErrorEvent, InlineHookRequestedEvent, BrowserSessionStartedEvent, TodosUpdatedEvent, TodoItem, TodoStatus, LiveViewEvent } from './events';
+import { DistriEvent, TurnStartedEvent, TurnEndedEvent, TurnAbortedEvent, TurnStopReason, RunStartedEvent, RunFinishedEvent, PlanStartedEvent, PlanFinishedEvent, ToolExecutionStartEvent, ToolExecutionEndEvent, TextMessageStartEvent, TextMessageContentEvent, TextMessageEndEvent, ToolCallsEvent, ToolResultsEvent, RunErrorEvent, InlineHookRequestedEvent, BrowserSessionStartedEvent, TodosUpdatedEvent, TodoItem, TodoStatus, LiveViewEvent } from './events';
 import type { RunParkedEvent, StreamClosedEvent } from './durable-runs';
 import { PART_TYPE_KEY, createdAtOf, fromWire, normalizeRole, normalizeTaskState, parseA2ATimestamp } from './a2a';
 
@@ -126,6 +126,49 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
   const out = (e: DistriEvent) => stampEnvelope(e, statusUpdate);
 
   switch (metadata.type) {
+    case 'turn_started': {
+      return out({
+        type: 'turn_started',
+        data: {
+          turnId: metadata.turn_id ?? statusUpdate.taskId ?? statusUpdate.runId ?? '',
+          threadId: metadata.thread_id ?? statusUpdate.contextId,
+          taskId: statusUpdate.taskId,
+          runId: statusUpdate.runId,
+          ...(typeof metadata.message_id === 'string' ? { messageId: metadata.message_id } : {}),
+        },
+      } as TurnStartedEvent);
+    }
+
+    case 'turn_ended': {
+      return out({
+        type: 'turn_ended',
+        data: {
+          turnId: metadata.turn_id ?? statusUpdate.taskId ?? statusUpdate.runId ?? '',
+          threadId: metadata.thread_id ?? statusUpdate.contextId,
+          taskId: statusUpdate.taskId,
+          runId: statusUpdate.runId,
+          success: typeof metadata.success === 'boolean' ? metadata.success : true,
+          stopReason: (metadata.stop_reason ?? 'completed') as TurnStopReason,
+          ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
+        },
+      } as TurnEndedEvent);
+    }
+
+    case 'turn_aborted': {
+      return out({
+        type: 'turn_aborted',
+        data: {
+          turnId: metadata.turn_id ?? statusUpdate.taskId ?? statusUpdate.runId ?? '',
+          threadId: metadata.thread_id ?? statusUpdate.contextId,
+          taskId: statusUpdate.taskId,
+          runId: statusUpdate.runId,
+          ...(typeof metadata.reason === 'string' ? { reason: metadata.reason } : {}),
+          stopReason: (metadata.stop_reason ?? 'cancelled') as TurnStopReason,
+          ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
+        },
+      } as TurnAbortedEvent);
+    }
+
     case 'run_started': {
       return out({
         type: 'run_started',
@@ -151,6 +194,8 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
           taskId: statusUpdate.taskId,
           ...(typeof metadata.success === 'boolean' ? { success: metadata.success } : {}),
           ...(typeof metadata.failed_steps === 'number' ? { failedSteps: metadata.failed_steps } : {}),
+          ...(typeof metadata.aborted === 'boolean' ? { aborted: metadata.aborted } : {}),
+          ...(typeof metadata.stop_reason === 'string' ? { stopReason: metadata.stop_reason as TurnStopReason } : {}),
         },
       } as RunFinishedEvent);
     }
@@ -546,12 +591,24 @@ export class A2AStreamDecoder {
         out.push(this.envelope({ type: 'run_finished', data: { taskId, success: true } } as RunFinishedEvent, frame, { final: true }));
         return out;
       }
+      case 'canceled': {
+        const reason = messageText(message) || 'user_cancelled';
+        return [this.envelope({
+          type: 'turn_aborted',
+          data: {
+            turnId: taskId ?? '',
+            ...(typeof frame?.contextId === 'string' ? { threadId: frame.contextId } : {}),
+            ...(taskId ? { taskId } : {}),
+            reason,
+            stopReason: 'cancelled',
+          },
+        } as TurnAbortedEvent, frame, { final: true })];
+      }
       case 'failed':
       case 'rejected':
-      case 'canceled':
       case 'auth-required': {
-        const code = state === 'canceled' ? 'CANCELLED' : state === 'auth-required' ? 'AUTH_REQUIRED' : 'EXECUTION_ERROR';
-        const text = messageText(message) || (state === 'canceled' ? 'Canceled' : 'Run failed');
+        const code = state === 'auth-required' ? 'AUTH_REQUIRED' : 'EXECUTION_ERROR';
+        const text = messageText(message) || 'Run failed';
         return [this.envelope({ type: 'run_error', data: { message: text, code } } as RunErrorEvent, frame, { final: true })];
       }
       case 'input-required': {

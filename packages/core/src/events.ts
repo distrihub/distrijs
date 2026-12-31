@@ -3,6 +3,75 @@ import type { RunParkedEvent, StreamClosedEvent } from "./durable-runs";
 
 export type Role = 'user' | 'system' | 'assistant';
 
+/** Why a turn ended or was aborted. */
+export type TurnStopReason = 'completed' | 'cancelled' | 'failed' | 'max_iterations' | 'refusal';
+
+/** Reactive turn execution state for clients and UIs. */
+export type TurnState = 'idle' | 'working' | 'interrupting';
+
+/** Mid-turn interrupt & send-immediately capability descriptor. */
+export interface TurnCapabilities {
+  interrupt: boolean;
+  sendNow: boolean;
+  interruptReason?: string | null;
+}
+
+/** Normalized payload passed to turn lifecycle hooks (`onTurnStart`, `onTurnEnd`, `onTurnAbort`). */
+export interface TurnLifecycleEvent {
+  turnId: string;
+  threadId?: string;
+  taskId?: string;
+  runId?: string;
+  success?: boolean;
+  stopReason?: TurnStopReason;
+  reason?: string;
+  timestamp: number;
+}
+
+/** Optional callbacks notified at turn lifecycle boundaries (each fires at most once per turnId). */
+export interface TurnLifecycleHooks {
+  onTurnStart?: (event: TurnLifecycleEvent) => void;
+  onTurnEnd?: (event: TurnLifecycleEvent) => void;
+  onTurnAbort?: (event: TurnLifecycleEvent) => void;
+}
+
+export interface TurnStartedEvent {
+  type: 'turn_started';
+  data: {
+    turnId: string;
+    threadId?: string;
+    taskId?: string;
+    runId?: string;
+    messageId?: string;
+  };
+}
+
+export interface TurnEndedEvent {
+  type: 'turn_ended';
+  data: {
+    turnId: string;
+    threadId?: string;
+    taskId?: string;
+    runId?: string;
+    success: boolean;
+    stopReason: TurnStopReason;
+    usage?: unknown;
+  };
+}
+
+export interface TurnAbortedEvent {
+  type: 'turn_aborted';
+  data: {
+    turnId: string;
+    threadId?: string;
+    taskId?: string;
+    runId?: string;
+    reason?: string;
+    stopReason: TurnStopReason;
+    usage?: unknown;
+  };
+}
+
 // Each event is a concrete type
 export interface RunStartedEvent {
   type: 'run_started';
@@ -21,6 +90,9 @@ export interface RunFinishedEvent {
     /** `false` when the run ended with failed steps. Absent on older servers. */
     success?: boolean;
     failedSteps?: number;
+    /** `true` when emitted for a cancelled/aborted turn (e.g. Canopy ACP mapper). */
+    aborted?: boolean;
+    stopReason?: TurnStopReason;
   }
 }
 
@@ -329,6 +401,9 @@ type WithEnvelope<E> = E & DistriEventEnvelope;
 
 // Union of all event types — every variant carries `taskId` + `parentTaskId`.
 export type DistriEvent =
+  | WithEnvelope<TurnStartedEvent>
+  | WithEnvelope<TurnEndedEvent>
+  | WithEnvelope<TurnAbortedEvent>
   | WithEnvelope<RunStartedEvent>
   | WithEnvelope<RunFinishedEvent>
   | WithEnvelope<RunErrorEvent>
@@ -355,3 +430,20 @@ export type DistriEvent =
   | WithEnvelope<LiveViewEvent>
   | WithEnvelope<ContextBudgetUpdateEvent>
   | WithEnvelope<ContextCompactionStreamEvent>;
+
+/**
+ * True when an event represents an intentional turn cancellation/abort rather
+ * than an unexpected runtime failure. Supports both the first-class
+ * `turn_aborted` event and backward-compatible shapes (`run_finished { aborted: true }`
+ * and legacy `run_error { code: 'CANCELLED' }`).
+ */
+export function isTurnAbortEvent(event: DistriEvent): boolean {
+  if (event.type === 'turn_aborted') return true;
+  if (event.type === 'run_finished') {
+    return event.data.aborted === true || event.data.stopReason === 'cancelled';
+  }
+  if (event.type === 'run_error') {
+    return event.data.code === 'CANCELLED';
+  }
+  return false;
+}
