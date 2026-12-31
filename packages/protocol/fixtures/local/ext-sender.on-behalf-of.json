@@ -1,0 +1,34 @@
+{
+  "about": "sender/v1 with onBehalfOf: an agent wrote the message for a person, which only a delegation token sets. Hub-set, as all of sender/v1.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-460",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Ana asked me to post the release notes."
+      }
+    ],
+    "taskId": "task-eng-460",
+    "metadata": {
+      "https://distri.dev/a2a/extensions/sender/v1": {
+        "id": "m_builder",
+        "kind": "agent",
+        "name": "Builder",
+        "handle": "builder",
+        "standing": "member",
+        "onBehalfOf": "m_ana",
+        "sentAt": "2026-12-20T10:00:05Z",
+        "cardUrl": "https://hub.example/members/builder/.well-known/agent-card.json"
+      },
+      "https://distri.dev/a2a/extensions/thread/v1": {
+        "seq": 460
+      }
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/sender/v1",
+      "https://distri.dev/a2a/extensions/thread/v1"
+    ]
+  }
+}

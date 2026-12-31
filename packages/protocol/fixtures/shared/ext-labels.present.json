@@ -1,0 +1,21 @@
+{
+  "about": "labels/v1 on a task: read from its thread, never copied to each message.",
+  "type": "Task",
+  "value": {
+    "id": "task-eng-414",
+    "contextId": "th_eng",
+    "status": {
+      "state": "TASK_STATE_SUBMITTED",
+      "timestamp": "2026-12-20T10:00:00Z"
+    },
+    "metadata": {
+      "https://distri.dev/a2a/extensions/labels/v1": {
+        "scope": "canopy",
+        "tags": [
+          "core-3.0",
+          "protocol"
+        ]
+      }
+    }
+  }
+}

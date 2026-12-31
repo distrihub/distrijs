@@ -100,6 +100,8 @@ function stampEnvelope<T extends DistriEvent>(event: T, statusUpdate: any): T {
   return {
     ...event,
     taskId: statusUpdate?.taskId,
+    ...(typeof statusUpdate?.runId === 'string' ? { runId: statusUpdate.runId } : {}),
+    ...(typeof statusUpdate?.contextId === 'string' ? { threadId: statusUpdate.contextId } : {}),
     parentTaskId: parentTaskId || undefined,
     ...(parentToolCallId ? { parentToolCallId } : {}),
     ...(typeof agentId === 'string' && agentId ? { agentId } : {}),
@@ -217,7 +219,9 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
         data: {
           tool_call_id: metadata.tool_call_id,
           tool_call_name: metadata.tool_call_name || 'Tool',
-          parent_message_id: statusUpdate.taskId,
+          parent_message_id: metadata.parent_message_id ?? statusUpdate.taskId,
+          ...(typeof metadata.execution_scope === 'string' ? { execution_scope: metadata.execution_scope } : {}),
+          ...(metadata.input !== undefined ? { input: metadata.input } : {}),
         },
       } as ToolExecutionStartEvent);
     }
@@ -225,7 +229,11 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
     case 'tool_execution_end': {
       return out({
         type: 'tool_execution_end',
-        data: { tool_call_id: metadata.tool_call_id },
+        data: {
+          tool_call_id: metadata.tool_call_id,
+          ...(typeof metadata.execution_scope === 'string' ? { execution_scope: metadata.execution_scope } : {}),
+          ...(typeof metadata.success === 'boolean' ? { success: metadata.success } : {}),
+        },
       } as ToolExecutionEndEvent);
     }
 
@@ -282,7 +290,7 @@ export function convertA2AStatusUpdateToDistri(statusUpdate: any): DistriEvent |
             agent_id: statusUpdate.agentId,
             thread_id: statusUpdate.contextId,
             task_id: statusUpdate.taskId,
-            run_id: statusUpdate.agentId,
+            run_id: statusUpdate.runId,
           },
           timeout_ms: metadata.request?.timeout_ms || metadata.timeout_ms,
           fire_and_forget: metadata.request?.fire_and_forget ?? metadata.fire_and_forget,

@@ -1,0 +1,43 @@
+{
+  "about": "What a renderer sends back when a person presses a card's button: an A2UI action in a data part, with the text every such message has. An action never resolves an ask.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-417",
+    "contextId": "th_eng",
+    "role": "ROLE_USER",
+    "parts": [
+      {
+        "text": "Pressed: Open the release."
+      },
+      {
+        "data": [
+          {
+            "version": "1.0",
+            "action": {
+              "name": "open_release",
+              "surfaceId": "release",
+              "sourceComponentId": "open",
+              "timestamp": "2026-12-20T10:00:03Z",
+              "context": {
+                "version": "0.12.0"
+              }
+            }
+          }
+        ],
+        "mediaType": "application/a2ui+json",
+        "metadata": {
+          "mimeType": "application/a2ui+json"
+        }
+      }
+    ],
+    "metadata": {
+      "a2uiRendererCapabilities": {
+        "1.0": {
+          "supportedCatalogIds": [
+            "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+          ]
+        }
+      }
+    }
+  }
+}

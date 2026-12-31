@@ -1,0 +1,69 @@
+{
+  "about": "An interrupt to an agent whose card takes one: it goes in at once, and the task counts it as delivered.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-int-1",
+          "contextId": "th_ana_builder",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Stop: the migration is wrong."
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/addressing/v1": {
+              "kind": "work"
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/addressing/v1"
+          ]
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/delivery/v1": {
+            "mode": "interrupt",
+            "notify": "silent"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-int-1",
+          "contextId": "th_ana_builder",
+          "status": {
+            "state": "TASK_STATE_WORKING",
+            "timestamp": "2026-12-20T10:00:00Z"
+          },
+          "metadata": {
+            "https://distri.dev/a2a/extensions/delivery/v1": {
+              "counts": {
+                "queued": 0,
+                "delivered": 1,
+                "read": 0,
+                "rejected": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

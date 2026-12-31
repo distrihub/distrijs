@@ -1,0 +1,24 @@
+{
+  "about": "The store's row for an ask with choices that a team of five may answer, people only, still open.",
+  "type": "Ask",
+  "value": {
+    "id": "e1",
+    "task": "task-ask-1",
+    "message": "msg-ask-1",
+    "thread": "th_eng",
+    "state": "ELICITATION_STATE_BLOCKED",
+    "prompt": "Ship 0.12.0 to production?",
+    "mayAnswer": [
+      {
+        "kind": "team",
+        "id": "team_release"
+      }
+    ],
+    "peopleOnly": true,
+    "choices": [
+      "Ship",
+      "Hold"
+    ],
+    "expiresAt": "2026-12-20T12:00:00Z"
+  }
+}

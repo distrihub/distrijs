@@ -1,0 +1,2817 @@
+{
+  "methods": [
+    {
+      "description": "Lists members: people and agents.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "member.ls",
+      "params": {
+        "$defs": {
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Which members.",
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MemberKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only people, or only agents."
+          },
+          "pageSize": {
+            "description": "How many rows at most.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageToken": {
+            "description": "The `nextPageToken` of the page before; none for the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "Only the members of this team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "MemberLsParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Member": {
+            "description": "A person or an agent.",
+            "properties": {
+              "cardUrl": {
+                "description": "Where this member's own A2A card is served. A plain A2A client names the member it wants by this.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "handle": {
+                "description": "What people type to name it. Can be renamed, so nothing is keyed by it.",
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/MemberId",
+                "description": "Never changes."
+              },
+              "kind": {
+                "$ref": "#/$defs/MemberKind"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "handle",
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One page of a list. A2A's own lists, and the extension methods', name their rows (`tasks`, `members`) in place of\n`items`; everything else answers this.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Member"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Always written; empty when there is no more.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextPageToken"
+        ],
+        "title": "Paged",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Makes a member.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "admin",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "member.new",
+      "params": {
+        "$defs": {
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "A member to make. The hub gives the id.",
+        "properties": {
+          "cardUrl": {
+            "description": "Where its A2A card is served, for an agent that has one elsewhere.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "description": "What people type to name it. No other member has it.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/MemberKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "kind",
+          "name"
+        ],
+        "title": "MemberNewParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A person or an agent.",
+        "properties": {
+          "cardUrl": {
+            "description": "Where this member's own A2A card is served. A plain A2A client names the member it wants by this.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "description": "What people type to name it. Can be renamed, so nothing is keyed by it.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/MemberId",
+            "description": "Never changes."
+          },
+          "kind": {
+            "$ref": "#/$defs/MemberKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "handle",
+          "kind",
+          "name"
+        ],
+        "title": "Member",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Removes members.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "admin",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "member.rm",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of an `rm`: the ids to remove.",
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Rm",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What an `rm` answers: the ids that were there and are gone.",
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Removed",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Changes members: handle, name, where the card is.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "admin",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "member.set",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "What to change on members. A handle is one member's: `handle` with more than one id is refused.",
+        "properties": {
+          "cardUrl": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "ids": {
+            "description": "The records to change, each the same way.",
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "MemberSetParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Member": {
+            "description": "A person or an agent.",
+            "properties": {
+              "cardUrl": {
+                "description": "Where this member's own A2A card is served. A plain A2A client names the member it wants by this.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "handle": {
+                "description": "What people type to name it. Can be renamed, so nothing is keyed by it.",
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/MemberId",
+                "description": "Never changes."
+              },
+              "kind": {
+                "$ref": "#/$defs/MemberKind"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "handle",
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What a `set` answers: every record it named, as it now is.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Member"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Many",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Reads one member.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "member.show",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of a `show`: the one record's id.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/MemberId"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Show",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A person or an agent.",
+        "properties": {
+          "cardUrl": {
+            "description": "Where this member's own A2A card is served. A plain A2A client names the member it wants by this.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "description": "What people type to name it. Can be renamed, so nothing is keyed by it.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/MemberId",
+            "description": "Never changes."
+          },
+          "kind": {
+            "$ref": "#/$defs/MemberKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "handle",
+          "kind",
+          "name"
+        ],
+        "title": "Member",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Lists every method this hub has, with its guard and the schemas of its params and result.",
+      "guard": {
+        "apiKey": {
+          "kind": "any"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "own",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "methods",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of a method that takes none: `{}`. A key in it is refused, so a misspelt call is not a silent one.",
+        "title": "NoParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Assistant": {
+            "description": "Whether a person's assistant may call a method.",
+            "oneOf": [
+              {
+                "description": "It may, as far as its person reaches: every read, and the few writes that are its own (a message, a comment, an\nask it files).",
+                "properties": {
+                  "kind": {
+                    "const": "may",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It may, unless one of these params says otherwise: a decision it files and never makes.",
+                "properties": {
+                  "kind": {
+                    "const": "may_unless",
+                    "type": "string"
+                  },
+                  "params": {
+                    "items": {
+                      "$ref": "#/$defs/Unless"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "params"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It never does. `does` is the word for what it would be doing (`changes people`); empty for a write that is only\noutside its own folder.",
+                "properties": {
+                  "does": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "never",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "does"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "Effect": {
+            "description": "Whether a method changes anything.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "type": "string"
+          },
+          "Guard": {
+            "description": "What a method declares for the guard. Written with [`Guard::read`] or [`Guard::write`] and the builders after it.",
+            "properties": {
+              "apiKey": {
+                "$ref": "#/$defs/Key"
+              },
+              "assistant": {
+                "$ref": "#/$defs/Assistant"
+              },
+              "decides": {
+                "description": "It answers a decision, a question or an approval: never by an API key and never through distri.",
+                "type": "boolean"
+              },
+              "distri": {
+                "description": "Whether a distri sign-in may call it. Such a person is an admin at most.",
+                "type": "boolean"
+              },
+              "effect": {
+                "$ref": "#/$defs/Effect"
+              },
+              "lead": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/LeadRule"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "need": {
+                "$ref": "#/$defs/Need"
+              },
+              "on": {
+                "description": "Every param that names what the call acts on. None: the hub as a whole.",
+                "items": {
+                  "$ref": "#/$defs/On"
+                },
+                "type": "array"
+              },
+              "org": {
+                "$ref": "#/$defs/Org"
+              },
+              "session": {
+                "$ref": "#/$defs/Session"
+              }
+            },
+            "required": [
+              "need",
+              "effect",
+              "on",
+              "org",
+              "apiKey",
+              "session",
+              "distri",
+              "assistant",
+              "decides"
+            ],
+            "type": "object"
+          },
+          "Key": {
+            "description": "Whether an API key may call a method.",
+            "oneOf": [
+              {
+                "description": "No key may.",
+                "properties": {
+                  "kind": {
+                    "const": "never",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Any key of the hub may.",
+                "properties": {
+                  "kind": {
+                    "const": "any",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A key that was given this scope may, on the projects it was given.",
+                "properties": {
+                  "kind": {
+                    "const": "scope",
+                    "type": "string"
+                  },
+                  "scope": {
+                    "$ref": "#/$defs/KeyScope"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "scope"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "KeyScope": {
+            "description": "What an API key may be given: the hub's table of scopes (`src/next/keys_wiring.rs`, `SCOPES`), in its order.",
+            "enum": [
+              "threads:read",
+              "threads:post",
+              "threads:start",
+              "runs:read",
+              "runs:start",
+              "issues:read",
+              "issues:write",
+              "webhooks",
+              "notify"
+            ],
+            "type": "string"
+          },
+          "LeadRule": {
+            "description": "What more is asked of a project's lead on a [`Need::Lead`] method. The seat is the hub's record of the session,\nnever anything the call says; the call names at least one project and only the lead's own; an org's seat (`_org`)\nleads no project.",
+            "properties": {
+              "neverItself": {
+                "description": "The param that names an agent: a lead never names its own seat there.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "says": {
+                "description": "The params a lead has to send with something in them: adding an agent names it, and the one without a name is\nthe project's seed, which is an admin's.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "says"
+            ],
+            "type": "object"
+          },
+          "MethodInfo": {
+            "description": "One method of the list as a client reads it.",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "guard": {
+                "$ref": "#/$defs/Guard"
+              },
+              "name": {
+                "type": "string"
+              },
+              "params": {
+                "description": "The JSON Schema of the params."
+              },
+              "result": {
+                "description": "The JSON Schema of the result."
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "guard",
+              "params",
+              "result"
+            ],
+            "type": "object"
+          },
+          "Need": {
+            "description": "The permission word: what a method needs from whoever calls it, in the project's org.",
+            "oneOf": [
+              {
+                "const": "public",
+                "description": "No sign-in at all.",
+                "type": "string"
+              },
+              {
+                "const": "own",
+                "description": "Anyone signed in, about themselves or about nothing that is kept from them. No org and no role is asked.",
+                "type": "string"
+              },
+              {
+                "const": "read",
+                "description": "A viewer or more.",
+                "type": "string"
+              },
+              {
+                "const": "write",
+                "description": "A member or more.",
+                "type": "string"
+              },
+              {
+                "const": "lead",
+                "description": "An admin or the owner; or the session that holds the lead seat of the one project the call names\n([`LeadRule`]). Who leads a thread is [`On::Record`]'s `owner`, not this.",
+                "type": "string"
+              },
+              {
+                "const": "admin",
+                "description": "An admin or the owner; or a session whose agent holds the permission ([`Session`]).",
+                "type": "string"
+              },
+              {
+                "const": "owner",
+                "description": "The hub's owner. No session, whatever it holds.",
+                "type": "string"
+              }
+            ]
+          },
+          "On": {
+            "description": "One param that says what a call acts on. `param` is the param's name as the wire spells it; a dot goes into an\nobject (`labels.scope`). The value is one id or a list of them, and every one is checked as if it were named alone.",
+            "oneOf": [
+              {
+                "description": "The project, or projects, that param names.",
+                "properties": {
+                  "kind": {
+                    "const": "project",
+                    "type": "string"
+                  },
+                  "param": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "param"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The project in front of the colon of that param's id: a run's `zippy:527`, a job's `zippy:j12`.",
+                "properties": {
+                  "kind": {
+                    "const": "project_in",
+                    "type": "string"
+                  },
+                  "param": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "param"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The record, or records, that param names. The record's own project is checked where the record is read\n([`Owed::Reach`](crate::decide::Owed::Reach)).",
+                "properties": {
+                  "kind": {
+                    "const": "record",
+                    "type": "string"
+                  },
+                  "owner": {
+                    "description": "Only the record's owner may (a thread's), or an admin.",
+                    "type": "boolean"
+                  },
+                  "param": {
+                    "type": "string"
+                  },
+                  "record": {
+                    "$ref": "#/$defs/Record"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "record",
+                  "param",
+                  "owner"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "Org": {
+            "description": "The org fence: when a caller of another org than the hub's home org may make the call at all. A caller is always\nheld to its own org's projects; `public` and `own` methods ask no org.",
+            "oneOf": [
+              {
+                "description": "Never: the method is the home org's.",
+                "properties": {
+                  "kind": {
+                    "const": "home",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "When the call names at least one project, and each is of the caller's org.",
+                "properties": {
+                  "kind": {
+                    "const": "project",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "For a record it names by id. The record's project decides, where it is read.",
+                "properties": {
+                  "kind": {
+                    "const": "record",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "When that param is the caller's own address: its inbox.",
+                "properties": {
+                  "kind": {
+                    "const": "address",
+                    "type": "string"
+                  },
+                  "param": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "param"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "Permission": {
+            "description": "A permission an agent holds on a project, or through a role in one of the org's teams.",
+            "oneOf": [
+              {
+                "const": "admin",
+                "description": "Everything an admin of a project does.",
+                "type": "string"
+              },
+              {
+                "const": "workflows",
+                "description": "The switch of a workflow or a schedule, a system workflow's inputs and its copy.",
+                "type": "string"
+              },
+              {
+                "const": "apps",
+                "description": "An app turned on in a project.",
+                "type": "string"
+              }
+            ]
+          },
+          "Record": {
+            "description": "A record a call may name that is not a project.",
+            "enum": [
+              "thread",
+              "message",
+              "task",
+              "session"
+            ],
+            "type": "string"
+          },
+          "Session": {
+            "description": "Whether a session may call a method with its own token. It acts as a member at most, whoever owns it. A method\nthat needs an admin it calls by a permission its agent holds on every project named; with none named, in a role of\none of the org's teams.",
+            "oneOf": [
+              {
+                "description": "Only a person, or a key or sign-in that acts for one.",
+                "properties": {
+                  "kind": {
+                    "const": "never",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It may; an admin's method by the permission `admin`.",
+                "properties": {
+                  "kind": {
+                    "const": "allowed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It may; an admin's method by `admin` or by this narrower word.",
+                "properties": {
+                  "kind": {
+                    "const": "holding",
+                    "type": "string"
+                  },
+                  "permission": {
+                    "$ref": "#/$defs/Permission"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "permission"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It may; an admin's method by `admin` asked of the org, whatever project the call names beside it (a role is\nthe hub's, of no one project).",
+                "properties": {
+                  "kind": {
+                    "const": "of_org",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "Unless": {
+            "description": "A param that turns a call into one a person's assistant never makes.",
+            "properties": {
+              "param": {
+                "type": "string"
+              },
+              "when": {
+                "$ref": "#/$defs/When"
+              }
+            },
+            "required": [
+              "param",
+              "when"
+            ],
+            "type": "object"
+          },
+          "When": {
+            "oneOf": [
+              {
+                "const": "sent",
+                "description": "It was sent, whatever its value.",
+                "type": "string"
+              },
+              {
+                "const": "not_false",
+                "description": "It was sent as anything but `false`.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `methods` answers: every method a hub has, by name.",
+        "properties": {
+          "methods": {
+            "items": {
+              "$ref": "#/$defs/MethodInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "methods"
+        ],
+        "title": "MethodList",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Lists the projects threads are labelled with.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "project.ls",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Which projects: every one the caller may read.",
+        "properties": {
+          "pageSize": {
+            "description": "How many rows at most.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageToken": {
+            "description": "The `nextPageToken` of the page before; none for the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "ProjectLsParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Project": {
+            "description": "A project as the shared core knows it: a label, the thing `labels/v1`'s `scope` names. What else a project is belongs\nto whoever has projects as things (canopy does).",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "scope": {
+                "description": "Its key: the scope its threads carry. Never changes.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One page of a list. A2A's own lists, and the extension methods', name their rows (`tasks`, `members`) in place of\n`items`; everything else answers this.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Project"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Always written; empty when there is no more.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextPageToken"
+        ],
+        "title": "Paged",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Reads one project label.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [
+          {
+            "kind": "project",
+            "param": "id"
+          }
+        ],
+        "org": {
+          "kind": "project"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "project.show",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of a `show`: the one record's id.",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Show",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A project as the shared core knows it: a label, the thing `labels/v1`'s `scope` names. What else a project is belongs\nto whoever has projects as things (canopy does).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "description": "Its key: the scope its threads carry. Never changes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "name"
+        ],
+        "title": "Project",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Lists the tags in use.",
+      "guard": {
+        "apiKey": {
+          "kind": "scope",
+          "scope": "threads:read"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [
+          {
+            "kind": "project",
+            "param": "project"
+          }
+        ],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "tag.ls",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Which tags.",
+        "properties": {
+          "pageSize": {
+            "description": "How many rows at most.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageToken": {
+            "description": "The `nextPageToken` of the page before; none for the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "description": "Only the tags on threads of this project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "TagLsParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Tag": {
+            "description": "A tag in use, and on how many threads the caller may read.",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "threads": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "threads"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One page of a list. A2A's own lists, and the extension methods', name their rows (`tasks`, `members`) in place of\n`items`; everything else answers this.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Always written; empty when there is no more.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextPageToken"
+        ],
+        "title": "Paged",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Puts tags on threads and takes them off.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "record",
+            "owner": false,
+            "param": "ids",
+            "record": "thread"
+          }
+        ],
+        "org": {
+          "kind": "record"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "tag.set",
+      "params": {
+        "$defs": {
+          "ListEdit": {
+            "additionalProperties": false,
+            "description": "A change to a list field: what to add and what to take off. Never the whole list, so two callers do not undo each\nother.",
+            "properties": {
+              "add": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "remove": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Which tags to put on threads and take off them.",
+        "properties": {
+          "ids": {
+            "description": "The records to change, each the same way.",
+            "items": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "$ref": "#/$defs/ListEdit"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "TagSetParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Labels": {
+            "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+            "properties": {
+              "scope": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "MessageId": {
+            "description": "A message: A2A's `messageId`, made by whoever sends it.",
+            "type": "string"
+          },
+          "Thread": {
+            "description": "A conversation. The `thread/v1` Thread object.",
+            "properties": {
+              "closed": {
+                "description": "A closed thread takes no new message.",
+                "type": "boolean"
+              },
+              "id": {
+                "$ref": "#/$defs/ThreadId",
+                "description": "A2A's `contextId`."
+              },
+              "kind": {
+                "$ref": "#/$defs/ThreadKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Labels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "`labels/v1`: read from the thread, never copied to each message."
+              },
+              "lastSeq": {
+                "description": "The newest sequence number given in this thread; 0 before its first message.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "Its title. Empty where a thread has none of its own (a direct thread is shown by its other member).",
+                "type": "string"
+              },
+              "parentMessageId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MessageId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a `reply` thread: the message it hangs off."
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "lastSeq",
+              "closed"
+            ],
+            "type": "object"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          },
+          "ThreadKind": {
+            "description": "What a thread is.",
+            "enum": [
+              "direct",
+              "group",
+              "channel",
+              "inbox",
+              "reply"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What a `set` answers: every record it named, as it now is.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Thread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Many",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Lists teams.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "team.ls",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Which teams.",
+        "properties": {
+          "member": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MemberId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only the teams this member is in."
+          },
+          "pageSize": {
+            "description": "How many rows at most.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageToken": {
+            "description": "The `nextPageToken` of the page before; none for the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "TeamLsParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Team": {
+            "description": "A team: a named set of members that a message or an ask may be addressed to (`addressing/v1`, kind `team`). Who is\nin it is a paged list of member ids, not a field: a team may be large.",
+            "properties": {
+              "id": {
+                "description": "Never changes.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One page of a list. A2A's own lists, and the extension methods', name their rows (`tasks`, `members`) in place of\n`items`; everything else answers this.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Team"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Always written; empty when there is no more.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextPageToken"
+        ],
+        "title": "Paged",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Makes a team.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "admin",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "team.new",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "A team to make. The hub gives the id.",
+        "properties": {
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TeamNewParams",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A team: a named set of members that a message or an ask may be addressed to (`addressing/v1`, kind `team`). Who is\nin it is a paged list of member ids, not a field: a team may be large.",
+        "properties": {
+          "id": {
+            "description": "Never changes.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Team",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Removes teams.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "admin",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "team.rm",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of an `rm`: the ids to remove.",
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Rm",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What an `rm` answers: the ids that were there and are gone.",
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Removed",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Changes teams: name, who joins and who leaves.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "changes people",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": false,
+        "effect": "write",
+        "need": "write",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "team.set",
+      "params": {
+        "$defs": {
+          "ListEdit": {
+            "additionalProperties": false,
+            "description": "A change to a list field: what to add and what to take off. Never the whole list, so two callers do not undo each\nother.",
+            "properties": {
+              "add": {
+                "items": {
+                  "$ref": "#/$defs/MemberId"
+                },
+                "type": "array"
+              },
+              "remove": {
+                "items": {
+                  "$ref": "#/$defs/MemberId"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "What to change on teams.",
+        "properties": {
+          "ids": {
+            "description": "The records to change, each the same way.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "members": {
+            "$ref": "#/$defs/ListEdit",
+            "description": "Who joins and who leaves."
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "TeamSetParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Team": {
+            "description": "A team: a named set of members that a message or an ask may be addressed to (`addressing/v1`, kind `team`). Who is\nin it is a paged list of member ids, not a field: a team may be large.",
+            "properties": {
+              "id": {
+                "description": "Never changes.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What a `set` answers: every record it named, as it now is.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Team"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Many",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Reads one team. Who is in it is `member.ls` with that team.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "kind": "may"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "read",
+        "need": "read",
+        "on": [],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "team.show",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of a `show`: the one record's id.",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Show",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A team: a named set of members that a message or an ask may be addressed to (`addressing/v1`, kind `team`). Who is\nin it is a paged list of member ids, not a field: a team may be large.",
+        "properties": {
+          "id": {
+            "description": "Never changes.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Team",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Puts members in a thread.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "record",
+            "owner": true,
+            "param": "id",
+            "record": "thread"
+          }
+        ],
+        "org": {
+          "kind": "record"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "thread.add",
+      "params": {
+        "$defs": {
+          "Level": {
+            "description": "What of a thread reaches a member.",
+            "enum": [
+              "all",
+              "mentions",
+              "none"
+            ],
+            "type": "string"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          },
+          "ThreadMemberParams": {
+            "additionalProperties": false,
+            "description": "A member to put in a thread. Without a role: `member`. Without a level: `all`.",
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Level"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "$ref": "#/$defs/MemberId"
+              },
+              "role": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ThreadRole"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "member"
+            ],
+            "type": "object"
+          },
+          "ThreadRole": {
+            "description": "A member's part in a thread.",
+            "oneOf": [
+              {
+                "enum": [
+                  "owner",
+                  "member"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "guest",
+                "description": "May read; what it may send is the hub's rule for guests.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Members to put in one thread.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/ThreadId"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/$defs/ThreadMemberParams"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "members"
+        ],
+        "title": "ThreadAddParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Level": {
+            "description": "What of a thread reaches a member.",
+            "enum": [
+              "all",
+              "mentions",
+              "none"
+            ],
+            "type": "string"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MemberKind": {
+            "description": "What a member is.",
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "ThreadMember": {
+            "description": "A member as a thread lists it: the `thread/v1` Member object (`ListMembers`).",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/MemberId"
+              },
+              "joinedSeq": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "$ref": "#/$defs/MemberKind"
+              },
+              "leftSeq": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "level": {
+                "$ref": "#/$defs/Level"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "$ref": "#/$defs/ThreadRole"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "role",
+              "level",
+              "joinedSeq"
+            ],
+            "type": "object"
+          },
+          "ThreadRole": {
+            "description": "A member's part in a thread.",
+            "oneOf": [
+              {
+                "enum": [
+                  "owner",
+                  "member"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "guest",
+                "description": "May read; what it may send is the hub's rule for guests.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What a `set` answers: every record it named, as it now is.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ThreadMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Many",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Takes members out of a thread.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "record",
+            "owner": true,
+            "param": "id",
+            "record": "thread"
+          }
+        ],
+        "org": {
+          "kind": "record"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "thread.drop",
+      "params": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Members to take out of one thread. Each reads up to where it left and no further.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/ThreadId"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "members"
+        ],
+        "title": "ThreadDropParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What an `rm` answers: the ids that were there and are gone.",
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/$defs/MemberId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Removed",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Opens a thread with its first members.",
+      "guard": {
+        "apiKey": {
+          "kind": "scope",
+          "scope": "threads:start"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "project",
+            "param": "labels.scope"
+          }
+        ],
+        "org": {
+          "kind": "home"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "thread.new",
+      "params": {
+        "$defs": {
+          "Labels": {
+            "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+            "properties": {
+              "scope": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "Level": {
+            "description": "What of a thread reaches a member.",
+            "enum": [
+              "all",
+              "mentions",
+              "none"
+            ],
+            "type": "string"
+          },
+          "MemberId": {
+            "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+            "type": "string"
+          },
+          "MessageId": {
+            "description": "A message: A2A's `messageId`, made by whoever sends it.",
+            "type": "string"
+          },
+          "ThreadKind": {
+            "description": "What a thread is.",
+            "enum": [
+              "direct",
+              "group",
+              "channel",
+              "inbox",
+              "reply"
+            ],
+            "type": "string"
+          },
+          "ThreadMemberParams": {
+            "additionalProperties": false,
+            "description": "A member to put in a thread. Without a role: `member`. Without a level: `all`.",
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Level"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "member": {
+                "$ref": "#/$defs/MemberId"
+              },
+              "role": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ThreadRole"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "member"
+            ],
+            "type": "object"
+          },
+          "ThreadRole": {
+            "description": "A member's part in a thread.",
+            "oneOf": [
+              {
+                "enum": [
+                  "owner",
+                  "member"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "guest",
+                "description": "May read; what it may send is the hub's rule for guests.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "A thread to make. The caller is its owner and need not be listed. The hub gives the id.",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/ThreadKind"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Labels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its scope (a project) and tags. A scope needs permission on that project."
+          },
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/ThreadMemberParams"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parentMessageId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MessageId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `reply` thread: the message it hangs off."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ThreadNewParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Labels": {
+            "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+            "properties": {
+              "scope": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "MessageId": {
+            "description": "A message: A2A's `messageId`, made by whoever sends it.",
+            "type": "string"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          },
+          "ThreadKind": {
+            "description": "What a thread is.",
+            "enum": [
+              "direct",
+              "group",
+              "channel",
+              "inbox",
+              "reply"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A conversation. The `thread/v1` Thread object.",
+        "properties": {
+          "closed": {
+            "description": "A closed thread takes no new message.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/$defs/ThreadId",
+            "description": "A2A's `contextId`."
+          },
+          "kind": {
+            "$ref": "#/$defs/ThreadKind"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Labels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`labels/v1`: read from the thread, never copied to each message."
+          },
+          "lastSeq": {
+            "description": "The newest sequence number given in this thread; 0 before its first message.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its title. Empty where a thread has none of its own (a direct thread is shown by its other member).",
+            "type": "string"
+          },
+          "parentMessageId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MessageId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `reply` thread: the message it hangs off."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "lastSeq",
+          "closed"
+        ],
+        "title": "Thread",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Removes threads with everything in them.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "record",
+            "owner": true,
+            "param": "ids",
+            "record": "thread"
+          }
+        ],
+        "org": {
+          "kind": "record"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "thread.rm",
+      "params": {
+        "$defs": {
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The params of an `rm`: the ids to remove.",
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Rm",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What an `rm` answers: the ids that were there and are gone.",
+        "properties": {
+          "ids": {
+            "items": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "Removed",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Changes threads: name, closed or open.",
+      "guard": {
+        "apiKey": {
+          "kind": "never"
+        },
+        "assistant": {
+          "does": "",
+          "kind": "never"
+        },
+        "decides": false,
+        "distri": true,
+        "effect": "write",
+        "need": "write",
+        "on": [
+          {
+            "kind": "record",
+            "owner": true,
+            "param": "ids",
+            "record": "thread"
+          }
+        ],
+        "org": {
+          "kind": "record"
+        },
+        "session": {
+          "kind": "allowed"
+        }
+      },
+      "name": "thread.set",
+      "params": {
+        "$defs": {
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "What to change on threads. Tags are `tag.set`'s; members are `thread.add` and `thread.drop`'s.",
+        "properties": {
+          "closed": {
+            "description": "A closed thread takes no new message.",
+            "type": "boolean"
+          },
+          "ids": {
+            "description": "The records to change, each the same way.",
+            "items": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ThreadSetParams",
+        "type": "object"
+      },
+      "result": {
+        "$defs": {
+          "Labels": {
+            "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+            "properties": {
+              "scope": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "MessageId": {
+            "description": "A message: A2A's `messageId`, made by whoever sends it.",
+            "type": "string"
+          },
+          "Thread": {
+            "description": "A conversation. The `thread/v1` Thread object.",
+            "properties": {
+              "closed": {
+                "description": "A closed thread takes no new message.",
+                "type": "boolean"
+              },
+              "id": {
+                "$ref": "#/$defs/ThreadId",
+                "description": "A2A's `contextId`."
+              },
+              "kind": {
+                "$ref": "#/$defs/ThreadKind"
+              },
+              "labels": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Labels"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "`labels/v1`: read from the thread, never copied to each message."
+              },
+              "lastSeq": {
+                "description": "The newest sequence number given in this thread; 0 before its first message.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "Its title. Empty where a thread has none of its own (a direct thread is shown by its other member).",
+                "type": "string"
+              },
+              "parentMessageId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MessageId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a `reply` thread: the message it hangs off."
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "lastSeq",
+              "closed"
+            ],
+            "type": "object"
+          },
+          "ThreadId": {
+            "description": "A thread. This is A2A's `contextId`.",
+            "type": "string"
+          },
+          "ThreadKind": {
+            "description": "What a thread is.",
+            "enum": [
+              "direct",
+              "group",
+              "channel",
+              "inbox",
+              "reply"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What a `set` answers: every record it named, as it now is.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Thread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Many",
+        "type": "object"
+      }
+    }
+  ]
+}

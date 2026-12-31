@@ -51,7 +51,7 @@ function makeApprovalAgent(): Agent {
 
 async function* assistantReply(id: string, text: string): AsyncGenerator<DistriChatMessage | DistriEvent> {
   const step = `${id}-step`;
-  yield { type: 'text_message_start', data: { message_id: id, step_id: step, role: 'assistant', is_final: true } } as DistriEvent;
+  yield { type: 'text_message_start', data: { message_id: id, step_id: step, role: 'assistant' } } as DistriEvent;
   yield { type: 'text_message_content', data: { message_id: id, step_id: step, delta: text } } as DistriEvent;
   yield { type: 'text_message_end', data: { message_id: id, step_id: step } } as DistriEvent;
 }

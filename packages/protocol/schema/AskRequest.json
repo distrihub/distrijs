@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "Target": {
+      "additionalProperties": false,
+      "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+      "properties": {
+        "id": {
+          "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[ASK_URI]` on a message of kind `ask`: how a member raises an ask. Client-set. The form, if any, is\nnot here: it is an `input_schema` data part of the same message.",
+  "properties": {
+    "blocking": {
+      "description": "The asker's work waits for the answer: the elicitation starts blocked, not waiting.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "choices": {
+      "description": "The answers offered.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "expiresAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mayAnswer": {
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "type": "array"
+    },
+    "peopleOnly": {
+      "description": "Only a person's reply resolves it.",
+      "type": "boolean"
+    },
+    "prompt": {
+      "description": "The question in words.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "prompt",
+    "mayAnswer",
+    "peopleOnly"
+  ],
+  "title": "AskRequest",
+  "type": "object"
+}

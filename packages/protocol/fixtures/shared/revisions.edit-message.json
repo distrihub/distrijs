@@ -1,0 +1,65 @@
+{
+  "about": "EditMessage by its author, with the revision it was read at: the edited message comes back at the next revision.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/sender/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "EditMessage",
+      "params": {
+        "messageId": "msg-eng-400",
+        "parts": [
+          {
+            "text": "Release notes are in the wiki (edited)."
+          }
+        ],
+        "ifRev": 1
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/sender/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "messageId": "msg-eng-400",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Release notes are in the wiki (edited)."
+          }
+        ],
+        "taskId": "task-eng-400",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/revisions/v1": {
+            "rev": 2,
+            "editedAt": "2026-12-20T10:00:03Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 400
+          },
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_ravi",
+            "kind": "person",
+            "name": "Ravi Shah",
+            "handle": "ravi",
+            "standing": "member",
+            "sentAt": "2026-12-20T10:00:00Z"
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/revisions/v1",
+          "https://distri.dev/a2a/extensions/thread/v1",
+          "https://distri.dev/a2a/extensions/sender/v1"
+        ]
+      }
+    }
+  }
+}

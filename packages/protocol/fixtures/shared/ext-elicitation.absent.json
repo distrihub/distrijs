@@ -1,0 +1,23 @@
+{
+  "about": "The same ask for a client that does not know the draft: plain text, which it may answer in text.",
+  "type": "Task",
+  "value": {
+    "id": "task-ask-1",
+    "contextId": "th_eng",
+    "status": {
+      "state": "TASK_STATE_WORKING",
+      "timestamp": "2026-12-20T10:00:00Z",
+      "message": {
+        "messageId": "msg-ask-1-status",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+          }
+        ],
+        "taskId": "task-ask-1"
+      }
+    }
+  }
+}

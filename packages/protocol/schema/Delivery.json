@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "DeliveryState": {
+      "description": "Where one message stands with one receiver.",
+      "oneOf": [
+        {
+          "enum": [
+            "read"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "queued",
+          "description": "Accepted by the hub, not yet handed over.",
+          "type": "string"
+        },
+        {
+          "const": "delivered",
+          "description": "Handed over at the receiver's turn, or pushed to a person's device.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Handed over at once, in the middle of the receiver's turn.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "It will not arrive; the reason says why.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "Mode": {
+      "description": "When it goes in. An interrupt is on the receiver's card, needs a grant, and is never available for a person.",
+      "enum": [
+        "next_turn",
+        "interrupt"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One message reaching one receiver: the store's row. A message to 40 members is one A2A task and 40 of these.\n\nThe states are `delivery/v1`'s. In the plan's words: accepted is `queued`, handed over is `delivered` (or\n`interrupted`, when it went in at once), failed is `rejected` with its reason.",
+  "properties": {
+    "attempts": {
+      "description": "How many times the hub tried to hand it over.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "deliveredAt": {
+      "description": "When it was handed over, at a turn or as an interrupt.",
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "member": {
+      "$ref": "#/$defs/MemberId"
+    },
+    "message": {
+      "$ref": "#/$defs/MessageId"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode",
+      "description": "How the sender asked for it to arrive."
+    },
+    "queuedAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "readAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reason": {
+      "description": "Why it was rejected.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rejectedAt": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": {
+      "$ref": "#/$defs/DeliveryState"
+    }
+  },
+  "required": [
+    "message",
+    "member",
+    "state",
+    "mode",
+    "attempts",
+    "queuedAt"
+  ],
+  "title": "Delivery",
+  "type": "object"
+}

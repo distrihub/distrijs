@@ -1,0 +1,12 @@
+{
+  "about": "The store's row for one member in one thread: an owner who reads everything and has read up to 410.",
+  "type": "Participant",
+  "value": {
+    "thread": "th_eng",
+    "member": "m_ana",
+    "role": "owner",
+    "level": "all",
+    "lastReadSeq": 410,
+    "joinedSeq": 0
+  }
+}

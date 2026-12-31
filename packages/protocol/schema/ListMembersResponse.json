@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "Level": {
+      "description": "What of a thread reaches a member.",
+      "enum": [
+        "all",
+        "mentions",
+        "none"
+      ],
+      "type": "string"
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "MemberKind": {
+      "description": "What a member is.",
+      "enum": [
+        "person",
+        "agent"
+      ],
+      "type": "string"
+    },
+    "ThreadMember": {
+      "additionalProperties": false,
+      "description": "A member as a thread lists it: the `thread/v1` Member object (`ListMembers`).",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MemberId"
+        },
+        "joinedSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemberKind"
+        },
+        "leftSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/Level"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/ThreadRole"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "role",
+        "level",
+        "joinedSeq"
+      ],
+      "type": "object"
+    },
+    "ThreadRole": {
+      "description": "A member's part in a thread.",
+      "oneOf": [
+        {
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "guest",
+          "description": "May read; what it may send is the hub's rule for guests.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "members": {
+      "items": {
+        "$ref": "#/$defs/ThreadMember"
+      },
+      "type": "array"
+    },
+    "nextPageToken": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "members",
+    "nextPageToken"
+  ],
+  "title": "ListMembersResponse",
+  "type": "object"
+}

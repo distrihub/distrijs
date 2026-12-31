@@ -1,0 +1,8 @@
+{
+  "about": "Which page of a list: how many rows, and the token of the page before. Both may be left out.",
+  "type": "Page",
+  "value": {
+    "pageSize": 2,
+    "pageToken": "m_builder"
+  }
+}

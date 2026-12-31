@@ -1,0 +1,62 @@
+{
+  "about": "The status update that tells the thread an ask is open: what changed is on the status message, as the draft has it. A stream's delta does not say mine; ListTasks does.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000419",
+    "contextId": "th_eng",
+    "at": "2026-12-20T10:00:00Z",
+    "a2a": {
+      "statusUpdate": {
+        "taskId": "task-ask-1",
+        "contextId": "th_eng",
+        "status": {
+          "state": "TASK_STATE_INPUT_REQUIRED",
+          "timestamp": "2026-12-20T10:00:00Z",
+          "message": {
+            "messageId": "msg-ask-1-status",
+            "contextId": "th_eng",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+              }
+            ],
+            "taskId": "task-ask-1",
+            "metadata": {
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                "elicitations": [
+                  {
+                    "elicitationId": "e1",
+                    "state": "ELICITATION_STATE_BLOCKED",
+                    "data": {
+                      "prompt": "Ship 0.12.0 to production?",
+                      "choices": [
+                        "Ship",
+                        "Hold"
+                      ]
+                    },
+                    "metadata": {
+                      "https://distri.dev/a2a/extensions/ask/v1": {
+                        "mayAnswer": [
+                          {
+                            "kind": "team",
+                            "id": "team_release"
+                          }
+                        ],
+                        "peopleOnly": true,
+                        "expiresAt": "2026-12-20T12:00:00Z"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "extensions": [
+              "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

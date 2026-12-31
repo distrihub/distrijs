@@ -1,0 +1,33 @@
+{
+  "about": "One elicitation the hub closed itself: it timed out, so no message resolved it and its resolution has no messageId.",
+  "type": "Elicitation",
+  "value": {
+    "elicitationId": "e1",
+    "state": "ELICITATION_STATE_RESOLVED",
+    "data": {
+      "prompt": "Ship 0.12.0 to production?",
+      "choices": [
+        "Ship",
+        "Hold"
+      ]
+    },
+    "resolution": {
+      "data": {
+        "outcome": "timed_out",
+        "at": "2026-12-20T12:00:00Z"
+      }
+    },
+    "metadata": {
+      "https://distri.dev/a2a/extensions/ask/v1": {
+        "mayAnswer": [
+          {
+            "kind": "team",
+            "id": "team_release"
+          }
+        ],
+        "peopleOnly": true,
+        "expiresAt": "2026-12-20T12:00:00Z"
+      }
+    }
+  }
+}

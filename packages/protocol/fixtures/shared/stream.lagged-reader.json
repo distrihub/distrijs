@@ -1,0 +1,84 @@
+{
+  "about": "A reader that falls behind: it gets what the hub still held for it, then lagged (whose cursor is after the newest event the feed had), and its stream closes; it pages what it missed (ListMessages, GetReadState, ListTasks) and subscribes again. Every other reader of the thread keeps receiving: lagged is one reader's, never the thread's.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SubscribeToThread",
+      "params": {
+        "contextIds": [
+          "th_eng"
+        ],
+        "cursor": "c_000000001900"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1",
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "c_000000002001",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000002001",
+            "contextId": "th_eng",
+            "seq": 500,
+            "at": "2026-12-20T10:05:00Z",
+            "a2a": {
+              "message": {
+                "messageId": "msg-eng-500",
+                "contextId": "th_eng",
+                "role": "ROLE_AGENT",
+                "parts": [
+                  {
+                    "text": "Batch 14 is green."
+                  }
+                ],
+                "taskId": "task-eng-500",
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/sender/v1": {
+                    "id": "m_ana",
+                    "kind": "person",
+                    "name": "Ana Lima",
+                    "handle": "ana",
+                    "standing": "owner",
+                    "sentAt": "2026-12-20T10:05:00Z"
+                  },
+                  "https://distri.dev/a2a/extensions/thread/v1": {
+                    "seq": 500
+                  }
+                },
+                "extensions": [
+                  "https://distri.dev/a2a/extensions/sender/v1",
+                  "https://distri.dev/a2a/extensions/thread/v1"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000002009.l",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000002009.l",
+            "contextId": "th_eng",
+            "at": "2026-12-20T10:05:01Z",
+            "lagged": {}
+          }
+        }
+      }
+    ]
+  }
+}

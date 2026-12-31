@@ -1,0 +1,15 @@
+{
+  "about": "The same message for a receiver that cannot render: the text part alone.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-415",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "0.12.0 is live on 3 nodes."
+      }
+    ],
+    "taskId": "task-eng-415"
+  }
+}

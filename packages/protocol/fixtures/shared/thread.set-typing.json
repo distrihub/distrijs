@@ -1,0 +1,27 @@
+{
+  "about": "SetTyping: others get a typing change with no seq.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SetTyping",
+      "params": {
+        "contextId": "th_eng"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/thread/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {}
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "about": "An ask with a form: the status message carries the form as a Structured Input data part beside its text.",
+  "type": "Task",
+  "value": {
+    "id": "task-ask-2",
+    "contextId": "th_ana_ravi",
+    "status": {
+      "state": "TASK_STATE_WORKING",
+      "timestamp": "2026-12-20T10:00:00Z",
+      "message": {
+        "messageId": "msg-ask-2-status",
+        "contextId": "th_ana_ravi",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Which region and how many nodes?"
+          },
+          {
+            "data": {
+              "type": "object",
+              "required": [
+                "region"
+              ],
+              "properties": {
+                "region": {
+                  "type": "string"
+                },
+                "nodes": {
+                  "type": "integer"
+                }
+              }
+            },
+            "mediaType": "application/schema+json",
+            "metadata": {
+              "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {
+                "type": "input_schema",
+                "id": "e2"
+              }
+            }
+          }
+        ],
+        "taskId": "task-ask-2",
+        "metadata": {
+          "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+            "elicitations": [
+              {
+                "elicitationId": "e2",
+                "state": "ELICITATION_STATE_WAITING",
+                "data": {
+                  "prompt": "Which region and how many nodes?",
+                  "form": {
+                    "type": "object",
+                    "required": [
+                      "region"
+                    ],
+                    "properties": {
+                      "region": {
+                        "type": "string"
+                      },
+                      "nodes": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/ask/v1": {
+                    "mayAnswer": [
+                      {
+                        "kind": "member",
+                        "id": "m_ravi"
+                      }
+                    ],
+                    "peopleOnly": false
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "extensions": [
+          "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1",
+          "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1"
+        ]
+      }
+    }
+  }
+}

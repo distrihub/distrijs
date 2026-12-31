@@ -10,10 +10,11 @@
     "storybook:ios": "EXPO_PUBLIC_STORYBOOK_ENABLED=true expo start --ios",
     "ios": "expo run:ios",
     "android": "expo run:android",
-    "type-check": "tsc --noEmit"
+    "type-check": "sb-rn-get-stories && tsc --noEmit"
   },
   "dependencies": {
     "@distri/core": "workspace:*",
+    "@distri/protocol": "workspace:*",
     "@distri/react-native": "workspace:*",
     "@gorhom/bottom-sheet": "^5.2.14",
     "@react-native-community/datetimepicker": "8.6.0",

@@ -1,0 +1,26 @@
+{
+  "about": "A status update that says one receiver read the message: delivery/v1 on the event, hub-set.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000413",
+    "contextId": "th_eng",
+    "at": "2026-12-20T10:00:03Z",
+    "a2a": {
+      "statusUpdate": {
+        "taskId": "task-eng-412",
+        "contextId": "th_eng",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-20T10:00:03Z"
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/delivery/v1": {
+            "receiver": "m_ravi",
+            "state": "read",
+            "at": "2026-12-20T10:00:03Z"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "$defs": {
+    "StructuredInputType": {
+      "description": "What a part is, in the Structured Input draft's words.",
+      "oneOf": [
+        {
+          "const": "input_schema",
+          "description": "Hub to client: the form, a JSON Schema.",
+          "type": "string"
+        },
+        {
+          "const": "structured_input",
+          "description": "Client to hub: the values.",
+          "type": "string"
+        },
+        {
+          "const": "validation_error",
+          "description": "Hub to client: what was wrong with the values.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Part.metadata[STRUCTURED_INPUT_URI]`.",
+  "properties": {
+    "id": {
+      "description": "Ties the values to the form: for an ask, its elicitation id.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "type": {
+      "$ref": "#/$defs/StructuredInputType"
+    }
+  },
+  "required": [
+    "type"
+  ],
+  "title": "StructuredInput",
+  "type": "object"
+}

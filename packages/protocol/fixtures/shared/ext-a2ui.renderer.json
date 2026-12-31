@@ -1,0 +1,23 @@
+{
+  "about": "What a renderer sends with its message: the catalogs it can show, under A2UI's own bare key, keyed by A2UI version.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-416",
+    "contextId": "th_eng",
+    "role": "ROLE_USER",
+    "parts": [
+      {
+        "text": "Show me the release."
+      }
+    ],
+    "metadata": {
+      "a2uiRendererCapabilities": {
+        "1.0": {
+          "supportedCatalogIds": [
+            "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+          ]
+        }
+      }
+    }
+  }
+}

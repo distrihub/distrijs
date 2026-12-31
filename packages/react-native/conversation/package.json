@@ -1,0 +1,8 @@
+{
+  "name": "@distri/react-native-conversation-entry",
+  "private": true,
+  "description": "@distri/react-native/conversation for resolvers that ignore package exports (Metro before 0.82)",
+  "main": "../dist/conversation/index.cjs",
+  "module": "../dist/conversation/index.js",
+  "types": "../dist/conversation/index.d.ts"
+}

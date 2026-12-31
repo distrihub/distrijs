@@ -1,0 +1,63 @@
+{
+  "about": "A target that is not in the thread: refused with -32602 and NOT_A_MEMBER; the sentence and what to try are in the ErrorInfo's metadata.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-eng-451",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Zed, look."
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/addressing/v1": {
+              "to": [
+                {
+                  "kind": "member",
+                  "id": "m_zed"
+                }
+              ]
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/addressing/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32602,
+        "message": "Invalid params",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "NOT_A_MEMBER",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "m_zed is not in this thread.",
+              "try": "Add the member to the thread, or send without it."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

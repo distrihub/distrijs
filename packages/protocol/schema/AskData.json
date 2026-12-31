@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Elicitation.data` for an ask of ours.",
+  "properties": {
+    "choices": {
+      "description": "The answers offered. A plain text reply resolves the ask only when it equals one of these.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "form": {
+      "description": "The form, as a JSON Schema: the same schema the message carries as its `input_schema` data part."
+    },
+    "prompt": {
+      "description": "The question in words, also the text part a plain client is shown.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "prompt"
+  ],
+  "title": "AskData",
+  "type": "object"
+}

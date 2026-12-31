@@ -1,0 +1,53 @@
+{
+  "about": "A request that names an extension the hub does not know: it succeeds, and the answer's A2A-Extensions lists only the ones activated.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://example.com/ext/trace/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-eng-440",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Hello."
+            }
+          ],
+          "metadata": {
+            "https://example.com/ext/trace/v1": {
+              "traceId": "abc"
+            }
+          },
+          "extensions": [
+            "https://example.com/ext/trace/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-eng-440",
+          "contextId": "th_eng",
+          "status": {
+            "state": "TASK_STATE_SUBMITTED",
+            "timestamp": "2026-12-20T10:00:00Z"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "note": "A vendored copy of canopy's schema files. Never edited by hand: pnpm fixtures:fetch writes it.",
+  "repository": "distrihub/canopy",
+  "path": "crates/shared/schema",
+  "commit": "f5d654326cfab6c2dc938dc61752a91c41fa5128",
+  "files": 79,
+  "sha256": "a42d435354ca64a385935752c2347905ccb275593175472ef7cc4195bcd06dbf"
+}

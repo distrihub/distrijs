@@ -1,0 +1,150 @@
+{
+  "about": "The first valid reply to an ask: SendMessage with the ask's taskId, replyTo the asking message and elicitationIds, from a member who may answer. It is a message in the ask's task, not a new task: that task comes back with the elicitation resolved and the reply's id.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-answer-1",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Ship"
+            }
+          ],
+          "taskId": "task-ask-1",
+          "metadata": {
+            "https://distri.dev/a2a/extensions/thread/v1": {
+              "replyTo": "msg-ask-1"
+            },
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+              "elicitationIds": [
+                "e1"
+              ]
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/thread/v1",
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1, https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "task-ask-1",
+          "contextId": "th_eng",
+          "status": {
+            "state": "TASK_STATE_WORKING",
+            "timestamp": "2026-12-20T10:00:02Z",
+            "message": {
+              "messageId": "msg-ask-1-resolved",
+              "contextId": "th_eng",
+              "role": "ROLE_AGENT",
+              "parts": [
+                {
+                  "text": "Ana Lima answered: Ship."
+                }
+              ],
+              "taskId": "task-ask-1",
+              "metadata": {
+                "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+                  "elicitations": [
+                    {
+                      "elicitationId": "e1",
+                      "state": "ELICITATION_STATE_RESOLVED",
+                      "data": {
+                        "prompt": "Ship 0.12.0 to production?",
+                        "choices": [
+                          "Ship",
+                          "Hold"
+                        ]
+                      },
+                      "metadata": {
+                        "https://distri.dev/a2a/extensions/ask/v1": {
+                          "mayAnswer": [
+                            {
+                              "kind": "team",
+                              "id": "team_release"
+                            }
+                          ],
+                          "peopleOnly": true,
+                          "expiresAt": "2026-12-20T12:00:00Z"
+                        }
+                      },
+                      "resolution": {
+                        "messageId": "msg-answer-1",
+                        "data": {
+                          "outcome": "accept",
+                          "by": "m_ana",
+                          "choice": "Ship",
+                          "at": "2026-12-20T10:00:02Z"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "extensions": [
+                "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+              ]
+            }
+          },
+          "metadata": {
+            "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+              "elicitations": [
+                {
+                  "elicitationId": "e1",
+                  "state": "ELICITATION_STATE_RESOLVED",
+                  "data": {
+                    "prompt": "Ship 0.12.0 to production?",
+                    "choices": [
+                      "Ship",
+                      "Hold"
+                    ]
+                  },
+                  "metadata": {
+                    "https://distri.dev/a2a/extensions/ask/v1": {
+                      "mayAnswer": [
+                        {
+                          "kind": "team",
+                          "id": "team_release"
+                        }
+                      ],
+                      "peopleOnly": true,
+                      "expiresAt": "2026-12-20T12:00:00Z"
+                    }
+                  },
+                  "resolution": {
+                    "messageId": "msg-answer-1",
+                    "data": {
+                      "outcome": "accept",
+                      "by": "m_ana",
+                      "choice": "Ship",
+                      "at": "2026-12-20T10:00:02Z"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

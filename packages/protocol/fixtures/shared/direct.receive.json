@@ -1,0 +1,40 @@
+{
+  "about": "The same message on the other person's stream (hop: hub to app, ROLE_AGENT): the hub stamped the sender and the seq.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000903",
+    "contextId": "th_ana_ravi",
+    "seq": 3,
+    "at": "2026-12-20T10:00:00Z",
+    "a2a": {
+      "message": {
+        "messageId": "msg-d-3",
+        "contextId": "th_ana_ravi",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Lunch at one?"
+          }
+        ],
+        "taskId": "task-d-3",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_ana",
+            "kind": "person",
+            "name": "Ana Lima",
+            "handle": "ana",
+            "standing": "owner",
+            "sentAt": "2026-12-20T10:00:00Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 3
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/sender/v1",
+          "https://distri.dev/a2a/extensions/thread/v1"
+        ]
+      }
+    }
+  }
+}

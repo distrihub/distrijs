@@ -12,15 +12,16 @@ The agent server, the CLI and the [samples gallery](https://distri.dev/samples/)
 |---|---|
 | [`@distri/core`](packages/core) | A2A client for Distri agents: streaming, tasks, client-side tools, durable runs |
 | [`@distri/state`](packages/state) | Framework-agnostic state for chat, tasks and workflows, used by the React, React Native and Angular packages |
-| [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat`, the tool hooks, and the task parts and hooks for React |
-| [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo |
+| [`@distri/protocol`](packages/protocol) | The shared conversation protocol: A2A 1.0.1 with people (sender, threads, addressing, delivery, revisions, labels), a JSON-RPC client, resumable streams and state for React and React Native |
+| [`@distri/react`](packages/react) | `DistriProvider`, `<Chat>`, `useChat` and the tool hooks for React |
+| [`@distri/react-native`](packages/react-native) | Hooks and chat UI for React Native and Expo; `/conversation` draws `@distri/protocol`'s conversations |
 | [`@distri/angular`](packages/angular) | Signal-based services and chat components for Angular |
 | [`@distri/components`](packages/components) | Tailwind and shadcn primitives the chat UIs are built from |
 | [`@distri/fs`](packages/fs) | IndexedDB filesystem tools and workspace components |
 
-Versions: `@distri/core`, `@distri/state`, `@distri/react` and `@distri/react-native` are 0.6.0 and released together; `@distri/angular` (0.4.7), `@distri/components` (0.4.5) and `@distri/fs` (0.4.5) are unchanged and not part of the release.
+See the [0.6.0 upgrade notes](CHANGELOG.md#060) for the new protocol, runtime record handling and changes to client tools. The [conversation sample](samples/conversation) runs locally without a server.
 
-## Use it in React
+## Use it
 
 ```bash
 npm i @distri/react @distri/core
@@ -197,6 +198,7 @@ Each runs against a Distri backend; its README says which agent to register.
 | [lesson-planner](samples/lesson-planner) | Reads a scheme of work and generates a lesson |
 | [maps-demo](samples/maps-demo) | Drives a Google Map |
 | [react-native-chat](samples/react-native-chat) | Expo chat app on `@distri/react-native` |
+| [conversation](samples/conversation) | Recorded conversations drawn with `@distri/react-native/conversation`, in a browser |
 
 ## Develop
 

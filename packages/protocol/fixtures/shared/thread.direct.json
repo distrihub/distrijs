@@ -1,0 +1,11 @@
+{
+  "about": "A direct thread between two members. It has no name of its own and no labels.",
+  "type": "Thread",
+  "value": {
+    "id": "th_ana_ravi",
+    "kind": "direct",
+    "name": "",
+    "lastSeq": 2,
+    "closed": false
+  }
+}

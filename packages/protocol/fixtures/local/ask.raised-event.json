@@ -1,0 +1,44 @@
+{
+  "about": "The ask as the thread's members see it arrive: the message that asked, with its sender and seq, its kind ask, and the task it belongs to. A reply names this message as replyTo and this task as taskId.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000418",
+    "contextId": "th_eng",
+    "seq": 418,
+    "at": "2026-12-20T10:00:00Z",
+    "a2a": {
+      "message": {
+        "messageId": "msg-ask-1",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+          }
+        ],
+        "taskId": "task-ask-1",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_builder",
+            "kind": "agent",
+            "name": "Builder",
+            "handle": "builder",
+            "standing": "member",
+            "sentAt": "2026-12-20T10:00:00Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 418
+          },
+          "https://distri.dev/a2a/extensions/addressing/v1": {
+            "kind": "ask"
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/sender/v1",
+          "https://distri.dev/a2a/extensions/thread/v1",
+          "https://distri.dev/a2a/extensions/addressing/v1"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What one side supports: a member's card params for A2UI, and the entry for one version in a renderer's capabilities.",
+  "properties": {
+    "acceptsInlineCatalogs": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "supportedCatalogIds": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    }
+  },
+  "title": "A2uiParams",
+  "type": "object"
+}

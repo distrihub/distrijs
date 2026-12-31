@@ -1,0 +1,83 @@
+{
+  "about": "methods, the one control method whose name has no dot: every method this hub has, with its guard and the schemas of its params and result.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "methods",
+      "params": {}
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "methods": [
+          {
+            "description": "Reads one project label.",
+            "guard": {
+              "apiKey": {
+                "kind": "never"
+              },
+              "assistant": {
+                "kind": "may"
+              },
+              "decides": false,
+              "distri": true,
+              "effect": "read",
+              "need": "read",
+              "on": [
+                {
+                  "kind": "project",
+                  "param": "id"
+                }
+              ],
+              "org": {
+                "kind": "project"
+              },
+              "session": {
+                "kind": "allowed"
+              }
+            },
+            "name": "project.show",
+            "params": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "description": "The params of a `show`: the one record's id.",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "title": "Show",
+              "type": "object"
+            },
+            "result": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "A project as the shared core knows it: a label, the thing `labels/v1`'s `scope` names. What else a project is belongs\nto whoever has projects as things (canopy does).",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "scope": {
+                  "description": "Its key: the scope its threads carry. Never changes.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "scope",
+                "name"
+              ],
+              "title": "Project",
+              "type": "object"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

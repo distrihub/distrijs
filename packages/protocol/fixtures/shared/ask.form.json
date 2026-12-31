@@ -1,0 +1,38 @@
+{
+  "about": "An ask with a form (a JSON Schema) that one member may answer; it timed out, so the hub closed it and no message resolved it.",
+  "type": "Ask",
+  "value": {
+    "id": "e2",
+    "task": "task-ask-2",
+    "message": "msg-ask-2",
+    "thread": "th_ana_ravi",
+    "state": "ELICITATION_STATE_RESOLVED",
+    "prompt": "Which region and how many nodes?",
+    "mayAnswer": [
+      {
+        "kind": "member",
+        "id": "m_ravi"
+      }
+    ],
+    "peopleOnly": false,
+    "form": {
+      "type": "object",
+      "required": [
+        "region"
+      ],
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "integer"
+        }
+      }
+    },
+    "expiresAt": "2026-12-20T10:30:00Z",
+    "resolution": {
+      "outcome": "timed_out",
+      "at": "2026-12-20T10:30:00Z"
+    }
+  }
+}

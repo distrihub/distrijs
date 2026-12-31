@@ -1,4 +1,32 @@
 import { uuid } from './uuid';
+import {
+  DEFAULT_RETRY_AFTER_MS,
+  RateLimitGate,
+  WRITE_RETRY_TOTAL_MS,
+  fingerprint,
+  isRequestFailure,
+  markRequestFailure,
+  peekJson,
+  retryAfterMs,
+  sendWithRetry,
+  sleep,
+} from './rate-limit';
+import { backgroundCredentialKey, compareCredentialKeys } from './background-calls';
+import {
+  endUserListQueryString,
+  endUserPath,
+  type EndUser,
+  type EndUserDeleted,
+  type EndUserDetail,
+  type EndUserExportJob,
+  type EndUserExportStatus,
+  type EndUserFacets,
+  type EndUserListQuery,
+  type EndUserPage,
+  type EndUserPatch,
+  type EndUserRef,
+  type NewEndUser,
+} from './end-users';
 import { Message, MessageSendParams, Task, Part } from '@a2a-js/sdk';
 import {
   DistriMessage,
@@ -57,10 +85,18 @@ import {
   TaskCounts,
   TaskCountsQuery,
   TaskDetail,
+  TaskDetailQuery,
   TaskEvent,
   TaskKind,
   TaskListQuery,
+  TaskPage,
+  TaskRetryConflictError,
+  TaskRetryOptions,
+  TaskRetryResult,
   TaskRow,
+  TaskStateFilter,
+  TaskThreadPage,
+  TaskThreadQuery,
   childTasksFromRun,
   isQuestionCall,
   newTaskToWire,
@@ -69,9 +105,55 @@ import {
   taskCountsFromWire,
   taskEventFromWire,
   taskKindFromWire,
+  taskPageFromWire,
+  taskQuestionsFromWire,
   taskRowFromWire,
   taskRowStateToWire,
+  taskStepsFromWire,
+  taskThreadPageFromWire,
 } from './durable-runs';
+
+/**
+ * The states a list query names (`state` and `states`), deduplicated. `unknown`
+ * is not a server state (it would be a 400) and is dropped, also when a caller
+ * without types passes it.
+ */
+function queryStates(query: TaskListQuery): TaskStateFilter[] {
+  const all = [...(query.state ? [query.state] : []), ...(query.states ?? [])];
+  return all.filter((s, i) => (s as string) !== 'unknown' && all.indexOf(s) === i);
+}
+
+/** Whether a list query makes the server send `no_reply` (and so is read strictly). */
+function asksNoReply(query: TaskListQuery): boolean {
+  return !!query.withNoReply || queryStates(query).includes('no_reply');
+}
+
+function timeParam(v: string | Date): string {
+  return v instanceof Date ? v.toISOString() : v;
+}
+
+/** The `GET /v1/tasks` query string of a {@link TaskListQuery}. */
+function taskListParams(query: TaskListQuery): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (query.kind) sp.set('kind', query.kind);
+  for (const tag of query.tags ?? []) sp.append('tag', tag);
+  if (query.agentId) sp.set('agent_id', query.agentId);
+  if (query.startedBy) sp.set('started_by', query.startedBy);
+  if (query.startedOnly) sp.set('started_only', 'true');
+  const states = queryStates(query);
+  if (states.length) sp.set('state', states.map(taskRowStateToWire).join(','));
+  if (query.rootsOnly) sp.set('roots_only', 'true');
+  if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
+  if (query.threadId) sp.set('thread_id', query.threadId);
+  if (query.order) sp.set('order', query.order);
+  if (query.search?.trim()) sp.set('search', query.search.trim());
+  if (query.since) sp.set('since', timeParam(query.since));
+  if (query.until) sp.set('until', timeParam(query.until));
+  if (query.withNoReply) sp.set('with_no_reply', '1');
+  if (query.limit !== undefined) sp.set('limit', String(query.limit));
+  if (query.offset !== undefined) sp.set('offset', String(query.offset));
+  return sp;
+}
 import {
   A2A_EXTENSIONS_HEADER,
   A2A_METHODS,
@@ -255,6 +337,19 @@ export interface IssueTokenOptions {
   permissions?: Partial<Record<ResourceKind, TokenActionValue>>;
   identifier_id?: string;
   limits?: TokenLimits;
+  /**
+   * The end user's groups. Only a server key minting `scope: 'user'` may
+   * send them; with none, cloud puts the record's groups on the token.
+   */
+  groups?: string[];
+  /** Saved on the end-user record (server key, `scope: 'user'` only; else 403). */
+  name?: string;
+  /** A label the product picks, such as `school:42` (server key only). */
+  account?: string;
+  /** Kept on the record for members; agents and end users never read it (server key only). */
+  notes?: string;
+  /** Free JSON on the record, ≤ 16 KB; agents and end users never read it (server key only). */
+  metadata?: Record<string, unknown>;
 }
 
 /** Cloud's response body for `POST /v1/token`. Fields beyond `access_token`,
@@ -280,11 +375,38 @@ function serializeIssueTokenOptions(opts: IssueTokenOptions): Record<string, unk
   if (opts.permissions !== undefined) out.permissions = opts.permissions;
   if (opts.identifier_id !== undefined) out.identifier_id = opts.identifier_id;
   if (opts.limits !== undefined) out.limits = opts.limits;
+  if (opts.groups !== undefined) out.groups = opts.groups;
+  if (opts.name !== undefined) out.name = opts.name;
+  if (opts.account !== undefined) out.account = opts.account;
+  if (opts.notes !== undefined) out.notes = opts.notes;
+  if (opts.metadata !== undefined) out.metadata = opts.metadata;
   return out;
 }
 
-/** Errors thrown by `fetchImpl` itself: the request failed on the way (see completeTool). */
-const requestFailures = new WeakSet<object>();
+
+/**
+ * A write that must not be lost was waiting to be sent again when the client
+ * was signed in as someone else, switched workspace, or signed out: it is not
+ * sent under the new identity. The caller decides (the chat shows it on the call).
+ */
+export class CredentialsChangedError extends DistriError {
+  constructor(message: string) {
+    super(message, 'CREDENTIALS_CHANGED');
+    this.name = 'CredentialsChangedError';
+  }
+}
+
+/**
+ * A write that must not be lost found no token to send with: the client
+ * manages tokens and its refresh gave none (signed out, the refresh failed).
+ * Nothing was sent. A passing error: the same write may go after sign-in.
+ */
+export class NoTokenError extends DistriError {
+  constructor(cause: unknown) {
+    super('No token to send this write with: it was not sent', 'NO_TOKEN', cause);
+    this.name = 'NoTokenError';
+  }
+}
 
 export class DistriClient {
   private config: ResolvedConfig;
@@ -301,6 +423,18 @@ export class DistriClient {
   /** Per-agent durable-runs answer from the agent card. */
   private durableRunsByAgent = new Map<string, Promise<boolean>>();
   private a2aRequestId = 0;
+  /**
+   * Until when the server rate limits this client (a 429's `Retry-After`),
+   * shared with the other tabs of this origin, which count in the same bucket.
+   * Polls ask {@link rateLimitedForMs} and wait it out.
+   */
+  readonly rateLimit: RateLimitGate;
+  /** Told when whom the client sends as changes (see {@link onCredentialsChange}). */
+  private credentialListeners = new Set<() => void>();
+  /** The credential key last announced. */
+  private announcedKey?: string;
+  /** The client has been given a token, a refresh token or a refresh callback: it manages tokens. */
+  private tokensManaged = false;
 
   constructor(config: DistriClientConfig) {
     const headers: Record<string, string> = { ...config.headers };
@@ -329,12 +463,18 @@ export class DistriClient {
         attempts: config.completeToolRetry?.attempts ?? 7,
         baseDelayMs: config.completeToolRetry?.baseDelayMs ?? 1000,
         maxDelayMs: config.completeToolRetry?.maxDelayMs ?? 8000,
+        totalMs: config.completeToolRetry?.totalMs ?? WRITE_RETRY_TOTAL_MS,
       },
       onTokenRefresh: config.onTokenRefresh,
       clientId: config.clientId,
       workspaceId: config.workspaceId,
       a2aExtensions: config.a2aExtensions ?? DEFAULT_CLIENT_EXTENSIONS,
+      runTree: config.runTree ?? true,
     };
+    // Only a browser page has other tabs to tell.
+    this.rateLimit = new RateLimitGate(typeof window !== 'undefined' ? `distri-rate-limit:${this.config.baseUrl}` : undefined);
+    this.tokensManaged = config.accessToken !== undefined || !!config.refreshToken || !!config.onTokenRefresh;
+    this.credentialsChanged();
 
     // Auto-register distri_request so agents can call the platform API
     this.registerHttpTool('distri_request', {
@@ -415,6 +555,73 @@ export class DistriClient {
     } else {
       delete this.config.headers['X-Workspace-Id'];
     }
+    this.credentialsChanged();
+  }
+
+  /**
+   * Told whenever whom the client sends as changes: another person's token
+   * (`setTokens`, a refresh that names someone else), a sign-out, another
+   * workspace. A refresh of the same person's token is not a change. Returns
+   * the unsubscribe.
+   */
+  onCredentialsChange(listener: () => void): () => void {
+    this.credentialListeners.add(listener);
+    return () => this.credentialListeners.delete(listener);
+  }
+
+  /**
+   * Whether requests carry a fixed auth header from `config.headers` (an API
+   * key, a non-Bearer `Authorization`) rather than a token the client manages:
+   * then the client cannot say whom it signs in as.
+   */
+  hasStaticAuth(): boolean {
+    return this.hasStaticAuthHeader();
+  }
+
+  /**
+   * Whom the client sends as, as it last announced it (`workspace#identity`,
+   * {@link backgroundCredentialKey}; the identity is a token's `sub` or a
+   * fingerprint, never the token). Stable while a refresh runs: the token the
+   * client clears meanwhile is not a sign-out. Changes only with
+   * {@link onCredentialsChange}.
+   */
+  credentialKey(): string {
+    return this.announcedKey ?? backgroundCredentialKey(this);
+  }
+
+  /**
+   * Whether the client manages tokens (it was given a token, a refresh token or
+   * a refresh callback). One that does and holds none is signed out, or not
+   * signed in yet; one that does not (a local server, cookie auth) never will.
+   */
+  managesTokens(): boolean {
+    return this.tokensManaged && !this.hasStaticAuthHeader();
+  }
+
+  /**
+   * Closes what the client holds open (the rate-limit channel to the other
+   * tabs). Safe to call twice. `DistriProvider` does not call it (React's
+   * StrictMode would close a client still in use): a host that makes its own
+   * clients calls it when it drops one.
+   */
+  dispose(): void {
+    this.rateLimit.close();
+    this.credentialListeners.clear();
+  }
+
+  /** Re-keys the rate-limit gate and tells the listeners when whom the client sends as changed. */
+  private credentialsChanged(): void {
+    const key = backgroundCredentialKey(this);
+    if (key === this.announcedKey) return;
+    this.announcedKey = key;
+    this.rateLimit?.setIdentity(fingerprint(key));
+    this.credentialListeners?.forEach((l) => {
+      try {
+        l();
+      } catch {
+        // one listener's failure never stops the others
+      }
+    });
   }
 
   /**
@@ -565,6 +772,10 @@ export class DistriClient {
    *    `'blinksheets'`); when set, cloud mints a `scope=user` token bound
    *    to that external actor.
    *  - `limits`: per-token rate-limit overrides.
+   *  - `groups`, `name`, `account`, `notes`, `metadata`: saved on the end
+   *    user's record (`/v1/end-users`). Only a server key minting
+   *    `scope: 'user'` may send them; any other caller gets 403. Fields left
+   *    out are kept as they are on the record.
    *
    * Defaults (no body) → cloud mints a `scope=workspace` token with
    * full workspace-member permissions, suitable for typical SDK usage.
@@ -635,10 +846,12 @@ export class DistriClient {
    * Update the access/refresh tokens in memory.
    */
   setTokens(tokens: { accessToken?: string; refreshToken?: string }): void {
+    if (tokens.accessToken || tokens.refreshToken) this.tokensManaged = true;
     this.accessToken = tokens.accessToken;
     if (tokens.refreshToken) {
       this.refreshToken = tokens.refreshToken;
     }
+    this.credentialsChanged();
   }
 
   /**
@@ -647,6 +860,7 @@ export class DistriClient {
   resetTokens(): void {
     this.accessToken = undefined;
     this.refreshToken = undefined;
+    this.credentialsChanged();
   }
 
   /**
@@ -1970,9 +2184,16 @@ export class DistriClient {
    *  - treats `200 {status:"duplicate"}` (the same answer was already stored) as success;
    *  - throws {@link ToolCallClosedError} on 409 (`expired` or `conflict`), so callers
    *    can show the call as expired instead of failing the run;
-   *  - throws {@link ApiError} 400 when the server knows no such pending call (as before).
+   *  - throws {@link ApiError} 404 when the server knows no such pending call (400 from a
+   *    server before distri-cloud#393).
    */
-  async completeTool(agentId: string, result: ToolResult): Promise<CompleteToolOutcome> {
+  /**
+   * `options.asIdentity`: whom the result belongs to (a `credentialKey()` taken
+   * when it was first sent). A result kept and sent again later goes only as
+   * that person and workspace: anyone else (signed in since) gets a
+   * {@link CredentialsChangedError} and nothing is sent.
+   */
+  async completeTool(agentId: string, result: ToolResult, options: { signal?: AbortSignal; asIdentity?: string } = {}): Promise<CompleteToolOutcome> {
     const body = JSON.stringify({
       tool_call_id: result.tool_call_id,
       tool_response: {
@@ -1982,61 +2203,134 @@ export class DistriClient {
         parts_metadata: result.parts_metadata
       }
     });
-    const { attempts, baseDelayMs, maxDelayMs } = this.config.completeToolRetry as Required<CompleteToolRetryOptions>;
+    const { attempts, baseDelayMs, maxDelayMs, totalMs } = this.config.completeToolRetry as Required<CompleteToolRetryOptions>;
     const url = `${this.config.baseUrl}/agents/${agentRefPath(agentId)}/complete-tool`;
-    let lastError: unknown;
 
-    for (let attempt = 1; attempt <= Math.max(1, attempts); attempt++) {
-      let response: Response;
-      try {
-        // Send parts in Distri format (part_type/data) - backend expects this format
-        response = await this.fetchAbsolute(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...this.config.headers,
-          },
-          body,
-        }, { retryAttempts: 0 });
-      } catch (error) {
-        // Only the request failing on the way (thrown by fetchImpl, whatever
-        // its class) may work on a retry. An error before the request (an
-        // expired token with no refresh, an interceptor that throws) is the
-        // caller's to see: thrown as it is, never retried or kept.
-        if (!(error !== null && typeof error === 'object' && requestFailures.has(error))) throw error;
-        lastError = new DistriError(
-          `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
-          'COMPLETE_TOOL_ERROR',
-          error,
-        );
-        if (attempt < attempts) {
-          await this.delay(Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)));
-          continue;
-        }
-        throw lastError;
-      }
-
-      if (response.ok) {
-        const payload = await this.readJson(response);
-        const duplicate = payload && typeof payload === 'object' && (payload as { status?: unknown }).status === 'duplicate';
-        this.debug(`Tool ${duplicate ? 'already completed' : 'completed'}: ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`);
-        return { status: duplicate ? 'duplicate' : 'completed' };
-      }
-
-      if (response.status === 409) {
-        const payload = await this.readJson(response);
-        const reason = (payload as { status?: unknown } | undefined)?.status === 'expired' ? 'expired' : 'conflict';
-        throw new ToolCallClosedError(result.tool_call_id, reason, payload);
-      }
-
-      lastError = new ApiError(`Failed to complete tool: ${response.statusText || response.status}`, response.status);
-      if (response.status >= 500 && attempt < attempts) {
-        await this.delay(Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)));
-        continue;
-      }
-      throw lastError;
+    let response: Response;
+    try {
+      response = await this.sendWrite(
+        (pinned) =>
+          // Send parts in Distri format (part_type/data) - backend expects this format
+          this.fetchAbsolute(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...this.config.headers,
+              ...pinned,
+            },
+            body,
+            ...(options.signal ? { signal: options.signal } : {}),
+          }, { retryAttempts: 0, retryOnAuth: false, signal: options.signal }),
+        { attempts: Math.max(1, attempts), baseDelayMs, maxDelayMs, totalMs, signal: options.signal, asIdentity: options.asIdentity },
+      );
+    } catch (error) {
+      // Signed in as someone else (or signed out) during a wait: the write
+      // is theirs no more, and never goes out under the new identity.
+      if (error instanceof CredentialsChangedError || error instanceof NoTokenError) throw error;
+      // Only the request failing on the way (thrown by fetchImpl, whatever
+      // its class) was tried again. An error before the request (an expired
+      // token with no refresh, an interceptor that throws) is the caller's to
+      // see: thrown as it is, never retried or kept.
+      if (!isRequestFailure(error)) throw error;
+      throw new DistriError(
+        `Failed to complete tool ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`,
+        'COMPLETE_TOOL_ERROR',
+        error,
+      );
     }
-    throw lastError;
+
+    if (response.ok) {
+      const payload = await this.readJson(response);
+      const duplicate = payload && typeof payload === 'object' && (payload as { status?: unknown }).status === 'duplicate';
+      this.debug(`Tool ${duplicate ? 'already completed' : 'completed'}: ${result.tool_name} (${result.tool_call_id}) for agent ${agentId}`);
+      return { status: duplicate ? 'duplicate' : 'completed' };
+    }
+
+    if (response.status === 409) {
+      const payload = await this.readJson(response);
+      const reason = (payload as { status?: unknown } | undefined)?.status === 'expired' ? 'expired' : 'conflict';
+      throw new ToolCallClosedError(result.tool_call_id, reason, payload);
+    }
+
+    throw await this.writeError(response, `Failed to complete tool: ${response.statusText || response.status}`);
+  }
+
+  /**
+   * Sends a write that must not be lost (see `rate-limit.ts`): again on a 429
+   * (after its `Retry-After`), on the request failing on the way and on a 5xx,
+   * with backoff and jitter, for at most `totalMs` (5 minutes). Resolves with
+   * the last response; throws when the last try failed on the way, or at once
+   * for an error raised before the request.
+   */
+  private sendWrite(
+    send: (pinned: Record<string, string>) => Promise<Response>,
+    options: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number; totalMs?: number; signal?: AbortSignal; asIdentity?: string } = {},
+  ): Promise<Response> {
+    const { asIdentity, ...retry } = options;
+    // Whom the write is from: every try goes as exactly that person and workspace, or not at all.
+    // A given identity (a kept answer's owner) is never replaced.
+    let from = asIdentity ?? this.credentialKey();
+    // Started before any token was known (an embed's first one on its way): the first try's identity is the writer's.
+    // Adopted once only: a 401's refresh that names someone else is compared, never adopted.
+    let adopt = asIdentity === undefined && from.slice(from.indexOf('#') + 1) === '';
+    /** Waits for the token (a refresh in progress), checks whom it names, and pins it with the workspace. */
+    const checked = async (attempt: number): Promise<Record<string, string>> => {
+      if (this.managesTokens()) {
+        let refusal: unknown;
+        await this.ensureAccessToken().catch((e) => {
+          refusal = e;
+        });
+        // No token after the wait: send nothing (fetchAbsolute's own refresh would skip the check).
+        if (!this.accessToken) throw new NoTokenError(refusal);
+      }
+      if (attempt === 1 && adopt) {
+        from = this.credentialKey();
+        adopt = false;
+      }
+      if (compareCredentialKeys(from, this.credentialKey()) !== 'same') {
+        throw new CredentialsChangedError('Signed in as someone else, or signed out, while this write waited: it was not sent');
+      }
+      // The token and workspace checked, pinned on the request (a set header is never replaced).
+      const pinned: Record<string, string> = {};
+      if (this.accessToken && !this.hasStaticAuthHeader()) pinned.Authorization = `Bearer ${this.accessToken}`;
+      if (this.config.workspaceId) pinned['X-Workspace-Id'] = this.config.workspaceId;
+      return pinned;
+    };
+    return sendWithRetry(async (attempt) => {
+      const pinned = await checked(attempt);
+      const response = await send(pinned);
+      // The server refused the pinned token (revoked, clock skew): one more try with a
+      // refreshed token, checked again; never the refused one again.
+      if (response.status !== 401 || !pinned.Authorization || !(this.refreshToken || this.onTokenRefresh)) return response;
+      const refreshed = await this.refreshTokens().then(() => true, () => false);
+      if (!refreshed || !this.accessToken) return response;
+      const again = await checked(attempt);
+      if (again.Authorization === pinned.Authorization) return response;
+      return send(again);
+    }, {
+      ...retry,
+      isRetryableError: isRequestFailure,
+      sleep: (ms, signal) => sleep(ms, signal),
+    });
+  }
+
+  /** The error for a write's last refusal; a 429 says how long the server asked to wait (`retryAfterMs`). */
+  private async writeError(response: Response, message: string): Promise<ApiError> {
+    const payload = await this.readJson(response);
+    const error = new ApiError(
+      response.status === 429 ? `${message} (still rate limited after retrying; try again later)` : message,
+      response.status,
+      payload,
+    );
+    if (response.status === 429) {
+      (error as ApiError & { retryAfterMs?: number }).retryAfterMs = retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS;
+    }
+    return error;
+  }
+
+  /** How long this client is still rate limited for (ms, 0: not). Polls wait this out. */
+  rateLimitedForMs(): number {
+    return this.rateLimit.remainingMs();
   }
 
   /**
@@ -2122,12 +2416,19 @@ export class DistriClient {
    * tool: `POST /pending-calls/{id}/claim {instance_id}`. A 409 means another
    * instance holds the claim (`claimed: false`).
    */
-  async claimPendingCall(id: string, instanceId: string): Promise<ClaimPendingCallResult> {
-    const response = await this.fetch(`/pending-calls/${encodeURIComponent(id)}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instance_id: instanceId }),
-    });
+  async claimPendingCall(id: string, instanceId: string, options: { signal?: AbortSignal } = {}): Promise<ClaimPendingCallResult> {
+    // Sent again on a 429, the network failing or a 5xx (bounded): a claim refused
+    // by the rate limit would leave the call to run nowhere. `signal` stops the
+    // tries (a chat that unmounts): the last answer, or an abort, is thrown.
+    const response = await this.sendWrite(
+      (pinned) =>
+        this.fetchAbsolute(`${this.config.baseUrl}/pending-calls/${encodeURIComponent(id)}/claim`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...pinned },
+          body: JSON.stringify({ instance_id: instanceId }),
+        }, { retryAttempts: 0, retryOnAuth: false, signal: options.signal }),
+      { signal: options.signal },
+    );
     const payload = (await this.readJson(response)) as Record<string, unknown> | undefined;
     if (response.status === 409) {
       return {
@@ -2137,7 +2438,9 @@ export class DistriClient {
       };
     }
     if (!response.ok) {
-      throw new ApiError(`Failed to claim pending call ${id}: ${response.statusText || response.status}`, response.status, payload);
+      const error = new ApiError(`Failed to claim pending call ${id}: ${response.statusText || response.status}`, response.status, payload);
+      if (response.status === 429) (error as ApiError & { retryAfterMs?: number }).retryAfterMs = retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS;
+      throw error;
     }
     return { claimed: true, ...(typeof payload?.until === 'string' ? { until: payload.until } : {}) };
   }
@@ -2150,21 +2453,16 @@ export class DistriClient {
   // passes a user. Rows come back as camelCase TaskRow via the tolerant
   // `*FromWire` mappers in durable-runs.ts.
 
-  /** `GET /v1/tasks` with the phase-1 filters, as {@link TaskRow}s. */
+  /**
+   * `GET /v1/tasks` with the filters, as {@link TaskRow}s (a bare array).
+   * A query that asks for `no_reply` (`withNoReply`, or a `no_reply` state)
+   * is read strictly: a state word this client does not know is `unknown`,
+   * never `working`. For the total use {@link listTaskPage}.
+   */
   async listTaskRows(query: TaskListQuery = {}): Promise<TaskRow[]> {
-    const sp = new URLSearchParams();
-    if (query.kind) sp.set('kind', query.kind);
-    for (const tag of query.tags ?? []) sp.append('tag', tag);
-    if (query.agentId) sp.set('agent_id', query.agentId);
-    if (query.startedBy) sp.set('started_by', query.startedBy);
-    if (query.startedOnly) sp.set('started_only', 'true');
-    if (query.state) sp.set('state', taskRowStateToWire(query.state));
-    if (query.rootsOnly) sp.set('roots_only', 'true');
-    if (query.parentTaskId) sp.set('parent_task_id', query.parentTaskId);
-    if (query.threadId) sp.set('thread_id', query.threadId);
-    if (query.limit !== undefined) sp.set('limit', String(query.limit));
-    if (query.offset !== undefined) sp.set('offset', String(query.offset));
-    const qs = sp.toString();
+    const strict = asksNoReply(query);
+    const states = queryStates(query);
+    const qs = taskListParams(query).toString();
     const payload = await this.getJson(qs ? `/tasks?${qs}` : '/tasks', 'list tasks');
     const rows = Array.isArray(payload)
       ? payload
@@ -2175,11 +2473,11 @@ export class DistriClient {
     // /v1/tasks reads only thread_id, parent_task_id and status) still
     // returns what was asked.
     return rows
-      .map((r) => taskRowFromWire(r))
+      .map((r) => taskRowFromWire(r, { strict }))
       .filter(
         (t) =>
           (!query.rootsOnly || !t.parentTaskId) &&
-          (!query.state || t.state === query.state) &&
+          (states.length === 0 || (states as string[]).includes(t.state)) &&
           (!query.kind || t.kind === query.kind) &&
           (!query.agentId || t.agentId === query.agentId) &&
           // 'me' is known only to the server (the token).
@@ -2189,22 +2487,87 @@ export class DistriClient {
   }
 
   /**
+   * One page of `GET /v1/tasks` with its total (`with_total=1`): `{rows,
+   * total, hasMore}`. Always asks for `no_reply` (`with_no_reply=1`) and
+   * reads states strictly: an unknown word is `unknown`, never `working`.
+   */
+  async listTaskPage(query: TaskListQuery = {}): Promise<TaskPage> {
+    const sp = taskListParams({ ...query, withNoReply: true });
+    sp.set('with_total', '1');
+    const payload = await this.getJson(`/tasks?${sp.toString()}`, 'list tasks');
+    return taskPageFromWire(payload, query.offset ?? 0);
+  }
+
+  /**
+   * `GET /v1/task-threads`: the caller's own conversations (phase 1: Mine),
+   * each with its root tasks rolled up, paged by thread. `no_reply` comes as
+   * its own state; states are read strictly.
+   */
+  async listTaskThreads(query: TaskThreadQuery = {}): Promise<TaskThreadPage> {
+    const sp = new URLSearchParams();
+    if (query.status === 'open') sp.set('open', '1');
+    if (query.status === 'ended') sp.set('ended', '1');
+    const tags = (query.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    if (tags.length) sp.set('tags', tags.join(','));
+    if (query.kind) sp.set('kind', query.kind);
+    if (query.agentId) sp.set('agent_id', query.agentId);
+    if (query.search?.trim()) sp.set('search', query.search.trim());
+    if (query.order) sp.set('order', query.order);
+    if (query.limit !== undefined) sp.set('limit', String(query.limit));
+    if (query.offset !== undefined) sp.set('offset', String(query.offset));
+    const qs = sp.toString();
+    const payload = await this.getJson(qs ? `/task-threads?${qs}` : '/task-threads', 'list threads');
+    return taskThreadPageFromWire(payload, query.offset ?? 0);
+  }
+
+  /**
+   * `POST /v1/tasks/{id}/retry`: start a failed, canceled or no-reply task
+   * again, as the caller now (only its starter may). Sent once, never
+   * retried by the client: pass a `clientRef` so that sending it again
+   * answers with the same new task (`existing: true`).
+   *
+   * @throws TaskRetryConflictError (409) when `clientRef` names another
+   *   task's start, or the task cannot be retried.
+   * @throws ApiError for any other refusal (402, 403, 404, 429, …).
+   */
+  async retryTask(taskId: string, options: TaskRetryOptions = {}): Promise<TaskRetryResult> {
+    const body = options.clientRef ? { client_ref: options.clientRef } : {};
+    const response = await this.postOnce(`/tasks/${encodeURIComponent(taskId)}/retry`, body);
+    const payload = await this.readJson(response);
+    if (response.status === 409) {
+      const message = typeof (payload as { error?: unknown })?.error === 'string'
+        ? (payload as { error: string }).error
+        : typeof (payload as { message?: unknown })?.message === 'string'
+          ? (payload as { message: string }).message
+          : `Task ${taskId} cannot be retried`;
+      throw new TaskRetryConflictError(taskId, message, payload);
+    }
+    if (!response.ok) {
+      throw new ApiError(`Failed to retry task ${taskId}: ${response.statusText || response.status}`, response.status, payload);
+    }
+    const raw = (payload as { task?: unknown })?.task ?? payload;
+    return { task: taskRowFromWire(raw, { strict: true }), existing: response.status === 200 };
+  }
+
+  /**
    * One task with its smaller tasks: the row from `GET /v1/tasks/{id}`,
    * the children from the run tree `GET /v1/runs/{id}` (falling back to
    * `GET /v1/tasks?parent_task_id=` direct children when the run route is
-   * closed to the caller).
+   * closed to the caller). With `runTree: false` (distri cloud, which has no
+   * run tree route) the run tree is never asked for.
    *
    * @throws ApiError 404 when the task is unknown or not the caller's.
    */
-  async getTaskDetail(taskId: string): Promise<TaskDetail> {
+  async getTaskDetail(taskId: string, query: TaskDetailQuery = {}): Promise<TaskDetail> {
     const id = encodeURIComponent(taskId);
+    const strict = !!query.withNoReply;
     const [rowRaw, runRaw, filesRaw] = await Promise.all([
-      this.getJson(`/tasks/${id}`, `fetch task ${taskId}`),
-      this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined),
+      this.getJson(strict ? `/tasks/${id}?with_no_reply=1` : `/tasks/${id}`, `fetch task ${taskId}`),
+      this.config.runTree ? this.getJson(`/runs/${id}`, `fetch run ${taskId}`).catch(() => undefined) : Promise.resolve(undefined),
       // Signed links (15 min) are made only here, not on list rows.
       this.getJson(`/tasks/${id}/files`, `list files of ${taskId}`).catch(() => undefined),
     ]);
-    const row = taskRowFromWire(rowRaw);
+    const row = taskRowFromWire(rowRaw, { strict });
     if (row.files.length === 0 && filesRaw) {
       const files = Array.isArray(filesRaw) ? filesRaw : (filesRaw as { files?: unknown })?.files;
       row.files = taskRowFromWire({ files }).files;
@@ -2230,10 +2593,14 @@ export class DistriClient {
       const open = calls.find((c) => isQuestionCall(c) && c.status === 'pending');
       row.question = open ? questionFromWire(open, taskId) : null;
     }
-    const inputs = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown }).inputs : undefined;
+    const rawObj = rowRaw && typeof rowRaw === 'object' ? (rowRaw as { inputs?: unknown; steps?: unknown; questions?: unknown }) : undefined;
+    const inputs = rawObj?.inputs;
     return {
       ...row,
       childTasks,
+      // Only from a server that sends them (the Tasks redesign); absent otherwise.
+      ...(Array.isArray(rawObj?.steps) ? { steps: taskStepsFromWire(rawObj!.steps) } : {}),
+      ...(Array.isArray(rawObj?.questions) ? { questions: taskQuestionsFromWire(rawObj!.questions, row.id || taskId) } : {}),
       ...(inputs && typeof inputs === 'object' && !Array.isArray(inputs) ? { inputs: inputs as Record<string, unknown> } : {}),
     };
   }
@@ -2273,6 +2640,10 @@ export class DistriClient {
     const params = new URLSearchParams();
     if (query.startedOnly) params.set('started_only', 'true');
     if (query.startedBy) params.set('started_by', query.startedBy);
+    if (query.kind) params.set('kind', query.kind);
+    const tags = (query.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    if (tags.length) params.set('tags', tags.join(','));
+    if (query.withNoReply) params.set('with_no_reply', '1');
     const qs = params.toString();
     return taskCountsFromWire(await this.getJson(qs ? `/runs/counts?${qs}` : '/runs/counts', 'fetch task counts'));
   }
@@ -2289,8 +2660,8 @@ export class DistriClient {
    * text, a choice or an approval. The server checks the caller may read the
    * task and wakes the run. A 409 means it was already answered or closed.
    */
-  async answerQuestion(callId: string, answer: QuestionAnswer): Promise<void> {
-    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer));
+  async answerQuestion(callId: string, answer: QuestionAnswer, options?: { headers?: Record<string, string> }): Promise<void> {
+    const response = await this.postOnce(`/pending-calls/${encodeURIComponent(callId)}/answer`, questionAnswerToWire(answer), options?.headers);
     if (response.status === 409) {
       throw new ToolCallClosedError(callId, 'conflict', await this.readJson(response));
     }
@@ -2307,11 +2678,18 @@ export class DistriClient {
    */
   async subscribeEvents(
     onEvent: (event: TaskEvent) => void,
-    options?: { signal?: AbortSignal; lastEventId?: string; onOpen?: () => void },
+    options?: {
+      signal?: AbortSignal;
+      lastEventId?: string;
+      onOpen?: () => void;
+      /** Sent as they are (e.g. the exact `Authorization` a caller checked). */
+      headers?: Record<string, string>;
+    },
   ): Promise<void> {
     const response = await this.fetch('/events', {
       method: 'GET',
       headers: {
+        ...options?.headers,
         Accept: 'text/event-stream',
         ...(options?.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),
       },
@@ -2372,6 +2750,66 @@ export class DistriClient {
     }
   }
 
+  // ============================================================
+  // End-user records (`/v1/end-users`): members and server keys only
+  // ============================================================
+
+  /** `GET /v1/end-users`: records with their counts, most recently seen first, keyset paged. */
+  async listEndUsers(query: EndUserListQuery = {}): Promise<EndUserPage> {
+    const qs = endUserListQueryString(query);
+    const payload = (await this.getJson(qs ? `/end-users?${qs}` : '/end-users', 'list end users')) as Partial<EndUserPage> | undefined;
+    const items = payload?.items ?? [];
+    return { items, next_cursor: payload?.next_cursor ?? null, total: typeof payload?.total === 'number' ? payload.total : items.length };
+  }
+
+  /** `GET /v1/end-users/facets`: the distinct accounts and groups of live records (at most 200 each), for filters. */
+  async getEndUserFacets(): Promise<EndUserFacets> {
+    const payload = (await this.getJson('/end-users/facets', 'fetch end-user facets')) as Partial<EndUserFacets> | undefined;
+    return { accounts: payload?.accounts ?? [], groups: payload?.groups ?? [] };
+  }
+
+  /** `GET /v1/end-users/{external_id}`: the record, counts and cap. @throws ApiError 404 when missing or deleted. */
+  async getEndUser(ref: EndUserRef): Promise<EndUserDetail> {
+    return (await this.getJson(endUserPath(ref), `fetch end user ${ref.externalId}`)) as EndUserDetail;
+  }
+
+  /** `POST /v1/end-users`: create a record ahead of the first pass. @throws ApiError 409 when it exists. */
+  async createEndUser(record: NewEndUser): Promise<EndUser> {
+    return (await this.sendJson('/end-users', record, 'create end user')) as EndUser;
+  }
+
+  /** `PATCH /v1/end-users/{external_id}`: change fields; `null` clears one. */
+  async updateEndUser(ref: EndUserRef, patch: EndUserPatch): Promise<EndUser> {
+    return (await this.sendEndUser('PATCH', endUserPath(ref), patch, `update end user ${ref.externalId}`)) as EndUser;
+  }
+
+  /** `DELETE /v1/end-users/{external_id}`: remove the person's data (idempotent). */
+  async deleteEndUser(ref: EndUserRef): Promise<EndUserDeleted> {
+    return (await this.sendEndUser('DELETE', endUserPath(ref), undefined, `delete end user ${ref.externalId}`)) as EndUserDeleted;
+  }
+
+  /** `POST /v1/end-users/{external_id}/export`: start an export job. */
+  async exportEndUser(ref: EndUserRef): Promise<EndUserExportJob> {
+    return (await this.sendJson(endUserPath(ref, '/export'), {}, `export end user ${ref.externalId}`)) as EndUserExportJob;
+  }
+
+  /** `GET /v1/end-users/{external_id}/export/{job_id}`: the job's state and, when ready, a 15-minute link. */
+  async getEndUserExport(ref: EndUserRef, jobId: string): Promise<EndUserExportStatus> {
+    return (await this.getJson(endUserPath(ref, `/export/${encodeURIComponent(jobId)}`), `fetch export ${jobId}`)) as EndUserExportStatus;
+  }
+
+  /** A PATCH or DELETE sent once (no retries), like {@link sendJson}. */
+  private async sendEndUser(method: 'PATCH' | 'DELETE', path: string, body: unknown, what: string): Promise<unknown> {
+    const response = await this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
+      method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    }, { retryAttempts: 0 });
+    if (!response.ok) {
+      throw new ApiError(`Failed to ${what}: ${response.statusText || response.status}`, response.status, await this.readJson(response));
+    }
+    return this.readJson(response);
+  }
+
   private async getJson(path: string, what: string): Promise<unknown> {
     const response = await this.fetch(path);
     if (!response.ok) {
@@ -2385,10 +2823,10 @@ export class DistriClient {
    * start a task twice when the first try reached the server and only the reply was lost, and turn an
    * answer that went through into a 409.
    */
-  private postOnce(path: string, body: unknown): Promise<Response> {
+  private postOnce(path: string, body: unknown, headers?: Record<string, string>): Promise<Response> {
     return this.fetchAbsolute(`${this.config.baseUrl}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     }, { retryAttempts: 0 });
   }
@@ -2443,6 +2881,8 @@ export class DistriClient {
     if (refreshToken) {
       this.refreshToken = refreshToken;
     }
+    // The token cleared while a refresh runs is not announced: only whom the new one names.
+    this.credentialsChanged();
   }
 
   /**
@@ -2650,6 +3090,8 @@ export class DistriClient {
         const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
         let response: Response;
+        // Whom the request leaves as (a 429 is charged to that identity, not to one that came since).
+        const sentAs = this.rateLimit.currentIdentity;
         try {
           response = await this.config.fetchImpl(url, {
             ...init,
@@ -2659,10 +3101,18 @@ export class DistriClient {
         } catch (fetchError) {
           // The request itself failed (any fetch: the platform's TypeError,
           // expo/fetch's FetchError, a timeout's abort): a retry may work.
-          if (fetchError !== null && typeof fetchError === 'object') requestFailures.add(fetchError);
+          markRequestFailure(fetchError);
           throw fetchError;
         } finally {
           clearTimeout(timeoutId);
+        }
+        if (response.status === 429) {
+          // Every tab of this person shares the server's bucket: polls wait this out.
+          // The wait is in the body (`retry_after`): a cross-origin page cannot read Retry-After.
+          // Noted against whom the request was sent as: a switch meanwhile drops it.
+          void peekJson(response).then((payload) =>
+            this.rateLimit.note(retryAfterMs(response.headers, payload) ?? DEFAULT_RETRY_AFTER_MS, sentAs),
+          );
         }
         if (!skipAuth && retryOnAuth && response.status === 401 && (this.refreshToken || this.onTokenRefresh)) {
           const refreshed = await this.refreshTokens().then(() => true).catch(() => false);
@@ -2754,10 +3204,15 @@ export class DistriClient {
     return resp.json()
   }
 
-  public async fetch(input: RequestInfo | URL, initialInit?: RequestInit): Promise<Response> {
+  /**
+   * `fetch` against the base URL, with the client's auth. `retryAttempts`
+   * overrides how often a request that failed on the way is sent again (a
+   * caller with its own retries passes 0).
+   */
+  public async fetch(input: RequestInfo | URL, initialInit?: RequestInit, options?: { retryAttempts?: number }): Promise<Response> {
     // Construct the full URL using baseUrl
     const url = `${this.config.baseUrl}${input}`;
-    return this.fetchAbsolute(url, initialInit);
+    return this.fetchAbsolute(url, initialInit, options?.retryAttempts !== undefined ? { retryAttempts: options.retryAttempts } : undefined);
   }
 
   /**

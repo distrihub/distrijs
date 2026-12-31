@@ -1,0 +1,31 @@
+{
+  "about": "Who is in a team is a paged list and no field of it: member.ls with that team.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "member.ls",
+      "params": {
+        "team": "team_release",
+        "pageSize": 1
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "items": [
+          {
+            "id": "m_ana",
+            "handle": "ana",
+            "kind": "person",
+            "name": "Ana Lima"
+          }
+        ],
+        "nextPageToken": "m_ana"
+      }
+    }
+  }
+}

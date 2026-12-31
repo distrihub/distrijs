@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+  "properties": {
+    "scope": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tags": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    }
+  },
+  "title": "Labels",
+  "type": "object"
+}

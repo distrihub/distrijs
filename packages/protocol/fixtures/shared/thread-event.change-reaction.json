@@ -1,0 +1,25 @@
+{
+  "about": "A reaction: the message id and its revisions after the change, as this reader sees it (mine is the reader's). A reaction adds one to rev, so a copy replayed late never rolls a count back.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000416",
+    "contextId": "th_eng",
+    "seq": 416,
+    "at": "2026-12-20T10:00:05Z",
+    "change": {
+      "type": "reaction",
+      "messageId": "msg-eng-412",
+      "memberId": "m_ravi",
+      "revisions": {
+        "rev": 2,
+        "reactions": [
+          {
+            "emoji": "👍",
+            "count": 1,
+            "mine": false
+          }
+        ]
+      }
+    }
+  }
+}

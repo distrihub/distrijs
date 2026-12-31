@@ -1,0 +1,86 @@
+{
+  "about": "An agent member's own card: one interface whose tenant is its handle, and the eight extensions declared, none required, with the two that have params (delivery: it takes an interrupt; A2UI: the catalogs it can write).",
+  "type": "AgentCard",
+  "value": {
+    "name": "Builder",
+    "description": "Writes the code on the tree and opens the PR.",
+    "version": "3.0.0",
+    "supportedInterfaces": [
+      {
+        "url": "https://hub.example.com/a2a/canopy/builder",
+        "protocolBinding": "JSONRPC",
+        "tenant": "canopy/builder",
+        "protocolVersion": "1.0"
+      }
+    ],
+    "capabilities": {
+      "streaming": true,
+      "extensions": [
+        {
+          "uri": "https://distri.dev/a2a/extensions/sender/v1",
+          "description": "Who wrote a message, stamped by the hub.",
+          "required": false
+        },
+        {
+          "uri": "https://distri.dev/a2a/extensions/thread/v1",
+          "description": "Threads, members, history and one stream over many threads.",
+          "required": false
+        },
+        {
+          "uri": "https://distri.dev/a2a/extensions/addressing/v1",
+          "description": "Who a message is for, mentions, and its kind.",
+          "required": false
+        },
+        {
+          "uri": "https://distri.dev/a2a/extensions/delivery/v1",
+          "description": "Next turn or interrupt, and where a message stands with each receiver.",
+          "required": false,
+          "params": {
+            "interrupt": true
+          }
+        },
+        {
+          "uri": "https://distri.dev/a2a/extensions/revisions/v1",
+          "description": "Edits, deletes, reactions and pins.",
+          "required": false
+        },
+        {
+          "uri": "https://distri.dev/a2a/extensions/labels/v1",
+          "description": "A scope and tags on a thread.",
+          "required": false
+        },
+        {
+          "uri": "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1",
+          "description": "Asks: who may answer, resolved once.",
+          "required": false
+        },
+        {
+          "uri": "https://a2ui.org/a2a-extension/a2ui/v1.0",
+          "description": "Cards as A2UI surfaces.",
+          "required": false,
+          "params": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+            ]
+          }
+        }
+      ]
+    },
+    "defaultInputModes": [
+      "text/plain"
+    ],
+    "defaultOutputModes": [
+      "text/plain"
+    ],
+    "skills": [
+      {
+        "id": "build",
+        "name": "Build",
+        "description": "Writes a change and opens its pull request.",
+        "tags": [
+          "code"
+        ]
+      }
+    ]
+  }
+}

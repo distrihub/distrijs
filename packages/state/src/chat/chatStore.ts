@@ -32,6 +32,7 @@ import {
   ApiError,
   uuid,
 } from '@distri/core';
+import { compareCredentialKeys } from '@distri/core';
 import { DistriAnyTool, DistriUiToolLike, ToolCallStatus, RenderingMode, ChatSessionSettings, StreamingIndicator } from './types';
 import { AttemptFilter, windowInstanceId } from './durable';
 
@@ -299,6 +300,8 @@ export interface ChatStateStore extends ChatState {
   addMessage: (message: DistriChatMessage) => void;
   processMessage: (message: DistriChatMessage, isFromStream?: boolean) => void;
   clearAllStates: () => void;
+  /** Stop the claims still retrying (a 429, the network): the chat unmounts or starts afresh. */
+  abortPendingClaims: () => void;
   clearTask: (taskId: string) => void;
   getToolByName: (toolName: string) => ChatStateTool | undefined;
   completeRunningSteps: () => void;
@@ -334,6 +337,12 @@ export interface ChatStateStore extends ChatState {
   setOnToolDelivered: (fn: ((taskId: string | undefined, toolCallId: string) => void) | undefined) => void;
   /** Durable runs: send again every answer kept as `undelivered`. */
   resendUndelivered: () => Promise<void>;
+  /**
+   * The client now sends as `identity` (`credentialKey()`): kept answers of
+   * anyone else stop being resent and show as not delivered. A sign-out (no
+   * identity) keeps them; the same person signing back in sends them.
+   */
+  dropResendsOfOthers: (identity: string) => void;
   /** Durable runs: set whether the server parks runs (see `durableRuns`). */
   setDurableRuns: (durable: boolean) => void;
   /** `durableRuns`: the agent card declares the durable-runs extension. */
@@ -420,6 +429,42 @@ export function resetStartedInThisPage(): void {
   startedInThisPage.clear();
 }
 
+/**
+ * Adds a `tool_calls` event to the transcript, deduped by call id: the same
+ * call arriving again (a resubscribe replay, a poll, another tab's run) is one
+ * step, kept as its newest copy. An event that repeats an earlier one replaces
+ * it where it stands; calls an earlier event also carried are taken out of it
+ * (an event left with none goes) and the new event is appended.
+ */
+export function mergeToolCallsEvent(messages: DistriChatMessage[], event: DistriEvent): DistriChatMessage[] {
+  const incoming = (event as Extract<DistriEvent, { type: 'tool_calls' }>).data?.tool_calls ?? [];
+  const ids = new Set(incoming.map((c) => c.tool_call_id).filter(Boolean));
+  if (ids.size === 0) return [...messages, event];
+  const isToolCalls = (m: DistriChatMessage): m is Extract<DistriEvent, { type: 'tool_calls' }> =>
+    isDistriEvent(m) && (m as DistriEvent).type === 'tool_calls';
+  const sameSet = (calls: ToolCall[]) => calls.length === ids.size && calls.every((c) => ids.has(c.tool_call_id));
+  const at = messages.findIndex((m) => isToolCalls(m) && sameSet(m.data?.tool_calls ?? []));
+  let replaced = false;
+  const out: DistriChatMessage[] = [];
+  messages.forEach((m, i) => {
+    if (!isToolCalls(m)) {
+      out.push(m);
+      return;
+    }
+    if (i === at) {
+      out.push(event);
+      replaced = true;
+      return;
+    }
+    const calls = m.data?.tool_calls ?? [];
+    const kept = calls.filter((c) => !ids.has(c.tool_call_id));
+    if (kept.length === calls.length) out.push(m);
+    else if (kept.length > 0) out.push({ ...m, data: { ...m.data, tool_calls: kept } } as DistriChatMessage);
+  });
+  if (!replaced) out.push(event);
+  return out;
+}
+
 export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore {
   const { renderTool } = options;
 
@@ -439,6 +484,54 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     const r = resends.get(id);
     if (r?.timer) clearTimeout(r.timer);
     resends.delete(id);
+    forgetOwner(id);
+  };
+  /**
+   * Whom each answer belongs to: the client's `credentialKey()` when its tool
+   * started RUNNING (after a successful claim, or just before running where
+   * there is no claim). Set again on every run; forgotten when a start is
+   * undone. Every send passes it as `asIdentity`, so an answer goes only as
+   * that person and workspace, never as someone who signed in since. No
+   * identity is ever adopted.
+   */
+  const answerAs = new Map<string, string>();
+  const NOT_DELIVERED_OTHER = 'Not delivered: someone else signed in before this answer could be sent';
+  type IdentityClient = { credentialKey?: () => string; managesTokens?: () => boolean };
+  const clientOf = (agent: unknown) => (agent as { client?: IdentityClient } | undefined)?.client;
+  const namesSomeone = (key: string) => key.slice(key.indexOf('#') + 1) !== '';
+  /** A client that may get a token later (a missing `managesTokens` counts as one: the safe side). */
+  const mayChangeIdentity = (client: IdentityClient | undefined) => client?.managesTokens?.() ?? true;
+  function forgetOwner(id: string) {
+    answerAs.delete(id);
+  }
+  /** Binds a call's answer to whom the client sends as now: called as its tool starts running. */
+  const recordOwner = (agent: unknown, id: string) => {
+    const key = clientOf(agent)?.credentialKey?.();
+    if (key === undefined) answerAs.delete(id); // a client that announces no identity: nothing to bind
+    else answerAs.set(id, key);
+  };
+  /**
+   * Whom to send an answer as now: `{asIdentity}` (its owner), `{}` (a client
+   * with no notion of identity), or `null`: it has no one it may be sent as.
+   *
+   * - Owner names someone: sent only as them.
+   * - Owner is nobody (`ws#`): a client with no tokens to manage (no auth) sends
+   *   as nobody, which never changes; a token-managing client could not have
+   *   claimed it signed out, so it is not sent.
+   * - No owner (a direct `completeTool` this chat never ran): bound at this
+   *   first send if it names someone, under the same rules otherwise.
+   */
+  const ownerForSend = (agent: unknown, id: string): { asIdentity?: string } | null => {
+    const client = clientOf(agent);
+    let owner = answerAs.get(id);
+    if (owner === undefined) {
+      const key = client?.credentialKey?.();
+      if (key === undefined) return {};
+      answerAs.set(id, key);
+      owner = key;
+    }
+    if (namesSomeone(owner)) return { asIdentity: owner };
+    return mayChangeIdentity(client) ? null : { asIdentity: owner };
   };
 
   // Durable runs: tool calls this store has started (claimed and run). A
@@ -447,6 +540,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   const startedToolCallIds = new Set<string>();
   // Drops events of a superseded segment attempt (crash re-run).
   const attemptFilter = new AttemptFilter();
+
+  /** Aborted when the chat unmounts or clears: claims still retrying stop. */
+  let claimsAbort = new AbortController();
 
   // Claim a client tool call, then run it once.
   const claimAndRun = async (get: () => ChatStateStore, toolCall: ToolCall, tool: DistriAnyTool): Promise<void> => {
@@ -464,11 +560,14 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     startedToolCallIds.add(id);
     if (durable) startedInThisPage.add(id);
     if (durable && agent) {
+      const signal = claimsAbort.signal;
       try {
-        const claim = await agent.claimPendingCall(id, get().instanceId);
+        const claim = await agent.claimPendingCall(id, get().instanceId, { signal });
+        if (signal.aborted) return;
         if (!claim.claimed) {
           // Another window runs it. Forget it here so a later sync can take
           // over if that window goes away (its claim lease runs out).
+          forgetOwner(id);
           startedToolCallIds.delete(id);
           startedInThisPage.delete(id);
           get().updateToolCallStatus(id, { status: 'running', remoteStatus: 'running_elsewhere' });
@@ -476,9 +575,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           return;
         }
       } catch (err) {
+        // The chat unmounted or cleared while the claim was retrying: nothing more here.
+        if (signal.aborted) {
+          forgetOwner(id);
+          startedToolCallIds.delete(id);
+          startedInThisPage.delete(id);
+          return;
+        }
         // A server with durable runs but no claim route (404) cannot
         // arbitrate; run it. Anything else: do not risk a double run.
         if (!(err instanceof ApiError && err.statusCode === 404)) {
+          forgetOwner(id);
           startedToolCallIds.delete(id);
           startedInThisPage.delete(id);
           get().updateToolCallStatus(id, {
@@ -521,12 +628,14 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     err instanceof ToolCallClosedError || (err as { name?: string } | null)?.name === 'ToolCallClosedError';
 
   /**
-   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`)
-   * or the server answered 5xx. Any other error (a 4xx) will not.
+   * A send that may succeed later: the network failed (`COMPLETE_TOOL_ERROR`),
+   * the server answered 5xx, or it still rate limited us (429) after the
+   * client's own retries (about 5 minutes). Any other error (a 4xx) will not.
    */
   const isTransientSendError = (err: unknown): boolean => {
     const e = err as { code?: string; statusCode?: number } | null;
-    return e?.code === 'COMPLETE_TOOL_ERROR' || (typeof e?.statusCode === 'number' && e.statusCode >= 500);
+    // NO_TOKEN: signed out or the refresh failed; nothing was sent, and it goes after sign-in.
+    return e?.code === 'COMPLETE_TOOL_ERROR' || e?.code === 'NO_TOKEN' || (typeof e?.statusCode === 'number' && (e.statusCode >= 500 || e.statusCode === 429));
   };
 
   return createStore<ChatStateStore>((set, get) => ({
@@ -766,6 +875,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
             'tool_results'
           ];
 
+          if (event.type === 'tool_calls') {
+            return { ...state, messages: mergeToolCallsEvent(state.messages, event) };
+          }
           if (!stateOnlyEvents.includes(event.type)) {
             // For other event types, just append
             const messages = [...state.messages, message];
@@ -1386,6 +1498,17 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   onToolDelivered: undefined,
   setOnToolDelivered: (fn) => set({ onToolDelivered: fn }),
 
+  dropResendsOfOthers: (identity: string) => {
+    for (const call of [...get().toolCalls.values()]) {
+      const id = call.tool_call_id;
+      const owner = answerAs.get(id);
+      if (!call.undelivered || owner === undefined) continue;
+      if (compareCredentialKeys(owner, identity) !== 'different') continue;
+      stopResend(id);
+      get().updateToolCallStatus(id, { status: 'error', undelivered: undefined, error: NOT_DELIVERED_OTHER });
+    }
+  },
+
   resendUndelivered: async () => {
     const sends: Promise<void>[] = [];
     for (const call of get().toolCalls.values()) {
@@ -1504,7 +1627,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       //    by `isStreaming`.
       const resume = get().resumeWithToolResult;
       if (get().isDurable()) {
-        await agent.completeTool(result);
+        // Whom this answer belongs to: taken when its tool started running, kept for every resend.
+        const as = ownerForSend(agent, toolCall.tool_call_id);
+        if (as === null) throw Object.assign(new Error(NOT_DELIVERED_OTHER), { code: 'CREDENTIALS_CHANGED' });
+        await (as.asIdentity ? agent.completeTool(result, { asIdentity: as.asIdentity }) : agent.completeTool(result));
         // The send can take up to ~31 s: the chat may have been cleared or
         // switched agent meanwhile. Only a call still shown here, on the same
         // agent, updates the chat or follows its task.
@@ -1530,6 +1656,19 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       console.log(`✅ Tool completion sent to agent`);
 
     } catch (error) {
+      if ((error as { code?: string } | null)?.code === 'CREDENTIALS_CHANGED') {
+        // Someone else signed in (or another workspace) before it could go: it is
+        // never sent as them. Shown as not delivered; no more resends.
+        stopResend(toolCall.tool_call_id);
+        startedToolCallIds.delete(toolCall.tool_call_id);
+        get().updateToolCallStatus(toolCall.tool_call_id, {
+          status: 'error',
+          undelivered: undefined,
+          error: NOT_DELIVERED_OTHER,
+          endTime: Date.now(),
+        });
+        return;
+      }
       if (isClosedCallError(error)) {
         stopResend(toolCall.tool_call_id);
         // 409: the call is closed. Expired → the agent got a timed-out
@@ -1616,6 +1755,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
   },
 
   executeTool: (toolCall: ToolCall, distriTool: DistriAnyTool) => {
+    // The tool starts running here (after its claim, where there is one): its
+    // answer belongs to whom the client sends as now.
+    recordOwner(get().agent, toolCall.tool_call_id);
     const completeToolFn = (result: ToolResult) => {
       try {
         get().completeTool(toolCall, result);
@@ -1899,8 +2041,15 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
     );
   },
 
+  abortPendingClaims: () => {
+    claimsAbort.abort();
+    claimsAbort = new AbortController();
+  },
+
   clearAllStates: () => {
     for (const id of [...resends.keys()]) stopResend(id);
+    answerAs.clear();
+    get().abortPendingClaims();
     set({
       contextBudgets: new Map(),
       tasks: new Map(),

@@ -402,7 +402,7 @@ export class Agent {
         parameters: tool.parameters,
         is_final: tool.is_final,
         // Only the two values the server accepts; anything else would fail the request.
-        ...(isToolWaitsOnPerson(tool.waits_on_person) ? { waits_on_person: tool.waits_on_person } : {}),
+        ...(isToolWaitsOnPerson(tool.waits_on_person ?? tool.waitsOnPerson) ? { waits_on_person: tool.waits_on_person ?? tool.waitsOnPerson } : {}),
       })),
     };
 
@@ -495,8 +495,8 @@ export class Agent {
   /**
    * Complete an external tool call by sending the result back to the server
    */
-  async completeTool(result: ToolResult): Promise<CompleteToolOutcome> {
-    return this.client.completeTool(this.ref, result);
+  async completeTool(result: ToolResult, options: { signal?: AbortSignal; asIdentity?: string } = {}): Promise<CompleteToolOutcome> {
+    return this.client.completeTool(this.ref, result, options);
   }
 
   /** Whether the server runs this agent durably (`durable_runs`, see DistriClient). */
@@ -510,8 +510,8 @@ export class Agent {
   }
 
   /** Claim a pending call before running it; `claimed: false` means another window has it. */
-  async claimPendingCall(id: string, instanceId: string): Promise<ClaimPendingCallResult> {
-    return this.client.claimPendingCall(id, instanceId);
+  async claimPendingCall(id: string, instanceId: string, options: { signal?: AbortSignal } = {}): Promise<ClaimPendingCallResult> {
+    return this.client.claimPendingCall(id, instanceId, options);
   }
 
   /**

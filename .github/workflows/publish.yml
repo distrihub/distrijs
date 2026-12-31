@@ -1,24 +1,35 @@
 name: Publish Packages
 
-# Publishes @distri/core, @distri/state, @distri/react and @distri/react-native
-# to npm when a tag v<version> is pushed. The tag's commit must have all four
-# package.json files at <version>; the build and tests run before anything is
-# published. A version with a prerelease part (0.5.0-rc.1) goes to the npm
-# dist-tag `next`, any other to `latest`. A package already on npm at
-# <version> is skipped, so a re-run after a partial failure finishes the rest.
+# Publishes @distri/core, @distri/state, @distri/protocol, @distri/react and @distri/react-native
+# to npm `latest` when a stable tag v<version> (no prerelease part) is pushed,
+# or to `release-<x>.<y>` when `latest` already holds a newer version (0.5.2
+# once 0.6.0 is latest), so `latest` never moves back to an older line.
+# The tag's commit must have all five package.json files at <version>; the
+# build and tests run before anything is published. A package already on npm
+# at <version> is skipped, so a re-run after a partial failure finishes the rest.
+#
+# Prereleases never publish. A tag with a prerelease part (v0.5.0-rc.1) does
+# not start this workflow (the trigger excludes 'v*-*'), and the version step
+# refuses one on a push all the same. Release candidates are internal:
+# distri-cloud's `canopy run rc-distrijs` packs them and files the packs on
+# canopy's hub, and pushes its v<version>-rc.N tag only as a marker.
 #
 # Pushed by distri-cloud's `canopy run release-distrijs -- <version>`
 # (scripts/release/distrijs.sh there). workflow_dispatch is a dry run on any
 # ref: build, test, pack and `npm publish --dry-run`.
 #
-# Auth: npm trusted publishing (OIDC) when the package names this repository
-# and publish.yml as its trusted publisher on npmjs.com; otherwise the
-# NPM_TOKEN secret. Either way npm records provenance.
+# Auth: npm trusted publishing (OIDC) in the `npm` environment is the only
+# way this workflow publishes, and npm records provenance. Each @distri/*
+# package's trusted publisher on npmjs.com must name this repository,
+# publish.yml and the environment `npm`: only that pin makes npm refuse a
+# token minted outside the environment. No npm token is read: there is no
+# NPM_TOKEN fallback, so a token secret created later is never used here.
 
 on:
   push:
     tags:
       - 'v*'
+      - '!v*-*'   # prereleases (v0.5.0-rc.1) are internal: never published
   workflow_dispatch:
 
 permissions:
@@ -26,11 +37,28 @@ permissions:
   id-token: write   # trusted publishing and provenance
 
 env:
-  PACKAGES: core state react react-native
+  # Publish the new package first. If its npm trust is missing, no existing
+  # package advances. Turbo orders builds by dependency independently.
+  PACKAGES: protocol core state react react-native
 
 jobs:
   publish:
     runs-on: ubuntu-22.04
+    # A tag push runs in the repository's `npm` environment, which gates every
+    # publish (its required reviewer and its v*-tags-only deployment policy
+    # are set in the repository's settings, not here). A workflow_dispatch dry
+    # run publishes nothing and runs with no environment: an empty name means
+    # none, so the tag-only policy does not refuse it and it waits for no
+    # approval.
+    environment: ${{ github.event_name == 'push' && 'npm' || '' }}
+    # One publish at a time; a second tag's run waits rather than racing the
+    # first, and nothing running is cancelled. GitHub keeps one waiting run
+    # per group, so a third tag pushed meanwhile replaces the waiting one
+    # (re-run it). Dry runs have their own group per ref, so they never hold
+    # up or replace a waiting publish.
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'npm-publish' || format('npm-dry-run-{0}', github.ref) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +87,51 @@ jobs:
             v=$(node -p "require('./packages/$p/package.json').version")
             [ "$v" = "$VERSION" ] || { echo "::error::packages/$p is $v, not $VERSION"; exit 1; }
           done
-          case "$VERSION" in *-*) TAG=next ;; *) TAG=latest ;; esac
+          # Only stable versions publish. A prerelease is refused on a push;
+          # a dry run of one checks the build and packs, tagged `next`, and
+          # publishes nothing.
+          case "$VERSION" in
+            *-*)
+              if [ "$DRY" != true ]; then
+                echo "::error::$VERSION is a prerelease: prereleases are internal (rc-distrijs files packs on the hub) and never go to npm"
+                exit 1
+              fi
+              TAG=next ;;
+            *) TAG=latest ;;
+          esac
+          # npm's dist-tag never moves back to an older line: a version below
+          # what the tag holds now (0.5.2 once 0.6.0 is latest) goes to its
+          # line's tag instead, release-<x>.<y> (stable) or next-<x>.<y> (a
+          # prerelease). The same rule as distri-cloud's
+          # scripts/release/distrijs.sh. A real publish stops when npm cannot
+          # be read (exit non-zero) or prints no version for the tag (empty,
+          # or not x.y.z): it never falls back to the plain tag without
+          # knowing what that tag holds. A dry run warns and goes on.
+          BASE=${VERSION%%-*}
+          LINE=${BASE%.*}
+          if ! CURRENT=$(NPM_CONFIG_USERCONFIG=/dev/null npm view "@distri/core" "dist-tags.$TAG"); then
+            CURRENT=""
+          fi
+          if ! printf '%s\n' "$CURRENT" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            if [ "$DRY" != true ]; then
+              echo "::error::npm gave no version for @distri/core's dist-tag $TAG (got '$CURRENT'): not publishing without knowing which dist-tag is safe"
+              exit 1
+            fi
+            echo "::warning::npm gave no version for @distri/core's dist-tag $TAG (got '$CURRENT'; dry run): dist-tag left at $TAG"
+            CURRENT=""
+          fi
+          if [ -n "$CURRENT" ]; then
+            OLDER=$(node -e '
+              const n = (v) => v.split("-")[0].split(".").map(Number);
+              const [a, b] = [n(process.argv[1]), n(process.argv[2])];
+              for (let i = 0; i < 3; i++) if (a[i] !== b[i]) { console.log(a[i] < b[i]); process.exit(0); }
+              console.log(false);' "$VERSION" "$CURRENT")
+            if [ "$OLDER" = true ]; then
+              HELD_BY=$TAG
+              case "$TAG" in latest) TAG="release-$LINE" ;; next) TAG="next-$LINE" ;; esac
+              echo "npm's $HELD_BY is $CURRENT, newer than $VERSION: it goes to the dist-tag $TAG"
+            fi
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "dry=$DRY" >> "$GITHUB_OUTPUT"
@@ -67,8 +139,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm exec turbo build --filter=./packages/core --filter=./packages/state --filter=./packages/react --filter=./packages/react-native
+      - name: Build and type-check
+        run: |
+          filters=()
+          for p in $PACKAGES; do filters+=("--filter=./packages/$p"); done
+          pnpm exec turbo run build type-check "${filters[@]}"
 
       - name: Test
         run: |
@@ -77,6 +152,13 @@ jobs:
             pnpm --filter ./packages/$p test
             echo "::endgroup::"
           done
+
+      - name: Conversation sample (dry run only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pnpm --filter @distri/conversation-sample exec playwright-core install --with-deps chromium-headless-shell
+          pnpm --filter @distri/conversation-sample smoke
+          pnpm --filter @distri/conversation-sample screens
 
       - name: Pack
         # `pnpm pack` replaces workspace:* with the version.
@@ -90,7 +172,6 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
           TAG: ${{ steps.v.outputs.tag }}
           DRY: ${{ steps.v.outputs.dry }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for p in $PACKAGES; do
             tgz="./packed/distri-$p-$VERSION.tgz"
@@ -104,8 +185,12 @@ jobs:
           done
 
       - name: Summary
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+          DRY: ${{ steps.v.outputs.dry }}
         run: |
           {
-            echo "## @distri ${{ steps.v.outputs.version }} (npm ${{ steps.v.outputs.tag }}, dry run: ${{ steps.v.outputs.dry }})"
-            for p in $PACKAGES; do echo "- https://www.npmjs.com/package/@distri/$p/v/${{ steps.v.outputs.version }}"; done
+            echo "## @distri $VERSION (npm $TAG, dry run: $DRY)"
+            for p in $PACKAGES; do echo "- https://www.npmjs.com/package/@distri/$p/v/$VERSION"; done
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,31 @@
+{
+  "about": "The same ask after its first valid reply: resolved once, with who answered and what they chose.",
+  "type": "Ask",
+  "value": {
+    "id": "e1",
+    "task": "task-ask-1",
+    "message": "msg-ask-1",
+    "thread": "th_eng",
+    "state": "ELICITATION_STATE_RESOLVED",
+    "prompt": "Ship 0.12.0 to production?",
+    "mayAnswer": [
+      {
+        "kind": "team",
+        "id": "team_release"
+      }
+    ],
+    "peopleOnly": true,
+    "choices": [
+      "Ship",
+      "Hold"
+    ],
+    "expiresAt": "2026-12-20T12:00:00Z",
+    "resolution": {
+      "outcome": "accept",
+      "messageId": "msg-answer-1",
+      "by": "m_ana",
+      "choice": "Ship",
+      "at": "2026-12-20T10:00:02Z"
+    }
+  }
+}

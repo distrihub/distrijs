@@ -1,0 +1,37 @@
+{
+  "about": "revisions/v1 on a message that was edited once, has two reactions and is pinned. All hub-set.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-400",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "Release notes are in the wiki (edited)."
+      }
+    ],
+    "taskId": "task-eng-400",
+    "metadata": {
+      "https://distri.dev/a2a/extensions/revisions/v1": {
+        "rev": 2,
+        "editedAt": "2026-12-20T10:00:03Z",
+        "reactions": [
+          {
+            "emoji": "👍",
+            "count": 3,
+            "mine": true
+          },
+          {
+            "emoji": "🎉",
+            "count": 1,
+            "mine": false
+          }
+        ],
+        "pinned": true
+      }
+    },
+    "extensions": [
+      "https://distri.dev/a2a/extensions/revisions/v1"
+    ]
+  }
+}

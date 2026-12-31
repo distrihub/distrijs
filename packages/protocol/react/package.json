@@ -1,0 +1,8 @@
+{
+  "name": "@distri/protocol-react-entry",
+  "private": true,
+  "description": "@distri/protocol/react for resolvers that ignore package exports (Metro before 0.82)",
+  "main": "../dist/react/index.js",
+  "module": "../dist/react/index.mjs",
+  "types": "../dist/react/index.d.ts"
+}

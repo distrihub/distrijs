@@ -1,0 +1,14 @@
+{
+  "about": "A delivery that will not arrive, with why: a person takes no interrupt.",
+  "type": "Delivery",
+  "value": {
+    "message": "msg-int-2",
+    "member": "m_ravi",
+    "state": "rejected",
+    "mode": "interrupt",
+    "attempts": 0,
+    "reason": "INTERRUPT_UNAVAILABLE",
+    "queuedAt": "2026-12-20T10:00:00Z",
+    "rejectedAt": "2026-12-20T10:00:00Z"
+  }
+}

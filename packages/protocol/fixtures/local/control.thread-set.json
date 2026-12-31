@@ -1,0 +1,40 @@
+{
+  "about": "set takes ids[] and only what is to change, and answers every record it named as it now is.",
+  "request": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "thread.set",
+      "params": {
+        "ids": [
+          "th_eng"
+        ],
+        "name": "engineering (3.0)"
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "items": [
+          {
+            "id": "th_eng",
+            "kind": "channel",
+            "name": "engineering (3.0)",
+            "lastSeq": 413,
+            "closed": false,
+            "labels": {
+              "scope": "canopy",
+              "tags": [
+                "core-3.0",
+                "protocol"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

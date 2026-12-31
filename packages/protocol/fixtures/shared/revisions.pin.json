@@ -1,0 +1,28 @@
+{
+  "about": "Pin a message in its thread; others get a pin change with a seq of its own.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "Pin",
+      "params": {
+        "contextId": "th_eng",
+        "messageId": "msg-eng-400"
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {}
+    }
+  }
+}

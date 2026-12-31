@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A team: a named set of members that a message or an ask may be addressed to (`addressing/v1`, kind `team`). Who is\nin it is a paged list of member ids, not a field: a team may be large.",
+  "properties": {
+    "id": {
+      "description": "Never changes.",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "Team",
+  "type": "object"
+}

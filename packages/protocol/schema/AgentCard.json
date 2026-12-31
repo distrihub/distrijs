@@ -1,0 +1,66 @@
+{
+  "$defs": {
+    "AgentCapabilities": {
+      "additionalProperties": true,
+      "properties": {
+        "extensions": {
+          "items": {
+            "$ref": "#/$defs/AgentExtension"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentExtension": {
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "additionalProperties": true,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Only what this crate reads of a card: its name and the extensions it declares. The rest is A2A's.",
+  "properties": {
+    "capabilities": {
+      "$ref": "#/$defs/AgentCapabilities"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "capabilities"
+  ],
+  "title": "AgentCard",
+  "type": "object"
+}

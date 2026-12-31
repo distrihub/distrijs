@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "Mention": {
+      "additionalProperties": false,
+      "description": "A mention inside one text part. Offsets count Unicode code points of that part's text, `end` exclusive.",
+      "properties": {
+        "end": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/MemberId"
+        },
+        "part": {
+          "description": "The index of the part in `Message.parts`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "part",
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "MessageKind": {
+      "description": "What a message is. `work` is taken only from a sender whose standing is owner, lead or engine.",
+      "enum": [
+        "note",
+        "work",
+        "report",
+        "debrief",
+        "decision",
+        "ask"
+      ],
+      "type": "string"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+      "properties": {
+        "id": {
+          "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[ADDRESSING_URI]`.",
+  "properties": {
+    "kind": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageKind"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Absent: a note."
+    },
+    "mentions": {
+      "items": {
+        "$ref": "#/$defs/Mention"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "to": {
+      "description": "Absent: every participant, each by their level.",
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    }
+  },
+  "title": "Addressing",
+  "type": "object"
+}

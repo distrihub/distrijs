@@ -1,4 +1,5 @@
 import {
+  TaskRetryConflictError,
   ToolCallClosedError,
   type NewTask,
   type Question,
@@ -9,8 +10,15 @@ import {
   type TaskEvent,
   type TaskKind,
   type TaskListQuery,
+  type TaskPage,
+  type TaskRetryOptions,
+  type TaskRetryResult,
   type TaskRow,
+  type TaskRowState,
   type TaskStartedBy,
+  type TaskThread,
+  type TaskThreadPage,
+  type TaskThreadQuery,
 } from '@distri/core';
 import type { TaskApi } from './TaskApiContext';
 
@@ -92,6 +100,13 @@ export function mockTaskRow(partial: Partial<TaskRow> & { id: string }): TaskRow
   };
 }
 
+/** What a client that did not ask for `no_reply` sees: such a task as done (the mock keeps no run status). */
+function hideNoReply(t: TaskRow): TaskRow {
+  return t.state === 'no_reply' ? { ...t, state: t.error ? 'failed' : 'done' } : t;
+}
+
+const ENDED: TaskRowState[] = ['done', 'failed', 'canceled', 'no_reply'];
+
 function matches(t: TaskRow, q: TaskListQuery, me: TaskStartedBy): boolean {
   // As the server: a task with a kind or a starter.
   if (q.startedOnly && !t.startedBy && !t.kind) return false;
@@ -101,9 +116,28 @@ function matches(t: TaskRow, q: TaskListQuery, me: TaskStartedBy): boolean {
   if (q.threadId && t.threadId !== q.threadId) return false;
   if (q.kind && t.kind !== q.kind) return false;
   if (q.agentId && t.agentId !== q.agentId) return false;
-  if (q.state && t.state !== q.state) return false;
+  const states: TaskRowState[] = [...(q.state ? [q.state] : []), ...(q.states ?? [])];
+  const asks = !!q.withNoReply || states.includes('no_reply');
+  const state = asks ? t.state : hideNoReply(t).state;
+  if (states.length && !states.includes(state)) return false;
   if (q.tags?.some((tag) => !t.tags.includes(tag))) return false;
+  if (q.search?.trim() && !t.title.toLowerCase().includes(q.search.trim().toLowerCase())) return false;
+  const since = q.since ? new Date(q.since).toISOString() : null;
+  const until = q.until ? new Date(q.until).toISOString() : null;
+  if (since && t.createdAt < since) return false;
+  if (until && t.createdAt >= until) return false;
   return true;
+}
+
+function sortRows(rows: TaskRow[], order: TaskListQuery['order']): TaskRow[] {
+  const ended = (t: TaskRow) => t.endedAt ?? t.updatedAt;
+  return rows.sort((a, b) =>
+    order === 'created'
+      ? b.createdAt.localeCompare(a.createdAt)
+      : order === 'ended_at'
+        ? ended(b).localeCompare(ended(a))
+        : Number(b.needsInput) - Number(a.needsInput) || b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt),
+  );
 }
 
 function render(template: string, inputs: Record<string, unknown>): string {
@@ -167,7 +201,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
     const next: TaskRow = { ...t, ...patch, updatedAt: now() };
     if ('state' in patch) {
       next.needsInput = next.state === 'needs_input';
-      if (['done', 'failed', 'canceled'].includes(next.state)) next.endedAt = next.updatedAt;
+      if (ENDED.includes(next.state)) next.endedAt = next.updatedAt;
     }
     tasks.set(id, next);
     emit({ type: 'task.changed', taskId: id });
@@ -244,32 +278,147 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
   };
 
   const counts = (q: TaskCountsQuery = {}): TaskCounts => {
-    const c: TaskCounts = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0 };
-    for (const t of tasks.values()) {
+    const c: TaskCounts = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0, noReply: 0 };
+    for (const raw of tasks.values()) {
+      const t = q.withNoReply ? raw : hideNoReply(raw);
       if (t.parentTaskId) continue;
       if (q.startedOnly && !t.startedBy && !t.kind) continue;
       if (q.startedBy && t.startedBy?.id !== (q.startedBy === 'me' ? me.id : q.startedBy)) continue;
+      if (q.kind && t.kind !== q.kind) continue;
+      if (q.tags?.some((tag) => !t.tags.includes(tag))) continue;
       if (t.state === 'needs_input') c.needsInput++;
-      else c[t.state]++;
+      else if (t.state === 'no_reply') c.noReply = (c.noReply ?? 0) + 1;
+      else if (t.state !== 'unknown') c[t.state]++;
     }
+    c.total = c.queued + c.working + c.needsInput + c.done + c.failed + c.canceled + (c.noReply ?? 0);
     return c;
+  };
+
+  /** The query's rows, in its order, before paging. */
+  const listAll = (q: TaskListQuery) => {
+    const states = [...(q.state ? [q.state] : []), ...(q.states ?? [])];
+    const asks = !!q.withNoReply || states.includes('no_reply');
+    return sortRows(
+      [...tasks.values()].filter((t) => matches(t, q, me)).map((t) => withCounts(asks ? t : hideNoReply(t))),
+      q.order,
+    );
+  };
+  /** Retries by `clientRef`: the task retried and the task started. */
+  const retries = new Map<string, { of: string; task: TaskRow }>();
+
+  const thread = (threadId: string, roots: TaskRow[]): TaskThread => {
+    const byAge = [...roots].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const last = byAge[byAge.length - 1];
+    const rollup = { queued: 0, working: 0, needsInput: 0, done: 0, failed: 0, canceled: 0, noReply: 0, total: 0 };
+    for (const t of byAge) {
+      rollup.total++;
+      if (t.state === 'needs_input') rollup.needsInput++;
+      else if (t.state === 'no_reply') rollup.noReply++;
+      else if (t.state !== 'unknown') rollup[t.state]++;
+    }
+    const allEnded = byAge.every((t) => ENDED.includes(t.state));
+    const open = [...byAge].reverse().find((t) => t.question);
+    const latest = open?.question
+      ? { kind: 'question', text: open.question.question ?? open.question.summary ?? 'Waiting on you', at: open.updatedAt }
+      : last.state === 'done' && last.result
+        ? { kind: 'result', text: last.result, at: last.endedAt ?? last.updatedAt }
+        : last.state === 'failed'
+          ? { kind: 'error', text: last.error ?? 'Failed', at: last.endedAt ?? last.updatedAt }
+          : last.state === 'no_reply'
+            ? { kind: 'result', text: 'Ended with no reply', at: last.endedAt ?? last.updatedAt }
+            : { kind: 'step', text: last.step ?? (last.state === 'queued' ? 'Waiting to start' : 'Working…'), at: last.updatedAt };
+    return {
+      threadId,
+      title: byAge[0].title || null,
+      agentId: byAge.find((t) => t.agentId)?.agentId ?? null,
+      tags: [...new Set(byAge.flatMap((t) => t.tags))],
+      updatedAt: byAge.map((t) => t.updatedAt).sort().pop()!,
+      endedAt: allEnded ? byAge.map((t) => t.endedAt ?? t.updatedAt).sort().pop()! : null,
+      latest,
+      rollup,
+      question: open?.question ?? null,
+      tasks: byAge.slice(-20),
+      endedAs: allEnded ? last.state : null,
+      cost: null,
+    };
   };
 
   const api: MockTaskApi = {
     listTaskRows: (q: TaskListQuery = {}) =>
-      guard(() =>
-        [...tasks.values()]
-          .filter((t) => matches(t, q, me))
-          .map(withCounts)
-          .sort((a, b) => Number(b.needsInput) - Number(a.needsInput) || b.createdAt.localeCompare(a.createdAt))
-          .slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 100)),
-      ),
-    getTaskDetail: (id: string) =>
-      guard((): TaskDetail => {
+      guard(() => listAll(q).slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 100))),
+    listTaskPage: (q: TaskListQuery = {}) =>
+      guard((): TaskPage => {
+        const all = listAll({ ...q, withNoReply: true });
+        const offset = q.offset ?? 0;
+        const rows = all.slice(offset, offset + (q.limit ?? 50));
+        return { rows, total: all.length, hasMore: offset + rows.length < all.length };
+      }),
+    listTaskThreads: (q: TaskThreadQuery = {}) =>
+      guard((): TaskThreadPage => {
+        // Mine only: the caller's own root tasks.
+        const byThread = new Map<string, TaskRow[]>();
+        for (const t of tasks.values()) {
+          if (t.parentTaskId || t.startedBy?.id !== me.id) continue;
+          if (q.kind && t.kind !== q.kind) continue;
+          if (q.agentId && t.agentId !== q.agentId) continue;
+          byThread.set(t.threadId, [...(byThread.get(t.threadId) ?? []), withCounts(t)]);
+        }
+        let rows = [...byThread.entries()].map(([id, roots]) => thread(id, roots));
+        rows = rows.filter(
+          (th) =>
+            (!q.status || (q.status === 'open' ? th.endedAt === null : th.endedAt !== null)) &&
+            (q.tags ?? []).every((tag) => th.tasks.some((t) => t.tags.includes(tag))) &&
+            (!q.search?.trim() || th.tasks.some((t) => t.title.toLowerCase().includes(q.search!.trim().toLowerCase()))),
+        );
+        rows.sort((a, b) =>
+          q.order === 'ended_at'
+            ? (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt)
+            : Number(!!b.question) - Number(!!a.question) || b.updatedAt.localeCompare(a.updatedAt),
+        );
+        const offset = q.offset ?? 0;
+        const page = rows.slice(offset, offset + Math.min(q.limit ?? 20, 100));
+        return { rows: page, total: rows.length, hasMore: offset + page.length < rows.length };
+      }),
+    retryTask: (id: string, opts: TaskRetryOptions = {}) =>
+      guard((): TaskRetryResult => {
         const t = tasks.get(id);
         if (!t) throw Object.assign(new Error(`Task not found: ${id}`), { status: 404 });
+        if (opts.clientRef) {
+          const before = retries.get(opts.clientRef);
+          if (before && before.of === id) return { task: tasks.get(before.task.id) ?? before.task, existing: true };
+          if (before) throw new TaskRetryConflictError(id, 'client_ref names another task');
+        }
+        if (!['failed', 'canceled', 'no_reply'].includes(t.state)) {
+          throw new TaskRetryConflictError(id, 'only a failed, canceled or no-reply task can be retried');
+        }
+        const row = start(
+          {
+            // A kind the mock was not given starts as its agent; the row keeps the kind.
+            ...(t.kind && kinds.some((k) => k.kind === t.kind) ? { kind: t.kind } : { agent: t.agentId ?? 'agent' }),
+            title: t.title,
+            tags: t.tags,
+            inputs: inputsOf.get(id) ?? {},
+          },
+          true,
+        );
+        const next: TaskRow = { ...row, kind: t.kind, threadId: t.threadId, retryOf: id };
+        tasks.set(next.id, next);
+        if (opts.clientRef) retries.set(opts.clientRef, { of: id, task: next });
+        return { task: next, existing: false };
+      }),
+    getTaskDetail: (id: string, q: { withNoReply?: boolean } = {}) =>
+      guard((): TaskDetail => {
+        const raw = tasks.get(id);
+        if (!raw) throw Object.assign(new Error(`Task not found: ${id}`), { status: 404 });
+        const t = q.withNoReply ? raw : hideNoReply(raw);
         const inputs = inputsOf.get(id);
-        return { ...withCounts(t), childTasks: childrenOf(id).map(withCounts), ...(inputs ? { inputs } : {}) };
+        return {
+          ...withCounts(t),
+          childTasks: childrenOf(id).map(withCounts),
+          ...(inputs ? { inputs } : {}),
+          steps: t.step ? [{ text: t.step, at: t.updatedAt, state: t.state === 'working' ? 'current' : 'done' }] : [],
+          questions: t.question ? [{ ...t.question, status: 'pending', answer: null, answeredAt: null }] : [],
+        };
       }),
     createTask: (t: NewTask) => guard(() => start(t, true)),
     cancelTaskById: (id: string) =>
@@ -277,7 +426,7 @@ export function createMockTaskApi(options: MockTaskApiOptions = {}): MockTaskApi
         const t = tasks.get(id);
         if (!t) throw Object.assign(new Error(`Task not found: ${id}`), { status: 404 });
         const stop = (x: TaskRow) => {
-          if (['done', 'failed', 'canceled'].includes(x.state)) return;
+          if (ENDED.includes(x.state)) return;
           resumes.delete(x.id);
           stopped.add(x.id);
           update(x.id, { state: 'canceled', step: null, question: null });

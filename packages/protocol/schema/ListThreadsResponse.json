@@ -1,0 +1,121 @@
+{
+  "$defs": {
+    "Labels": {
+      "additionalProperties": false,
+      "description": "On the Thread object and `Task.metadata[LABELS_URI]` (hub-set), and on `SendMessageRequest.metadata[LABELS_URI]`,\nwhere it is honoured only on the message that opens a thread.",
+      "properties": {
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "Thread": {
+      "additionalProperties": false,
+      "description": "A conversation. The `thread/v1` Thread object.",
+      "properties": {
+        "closed": {
+          "description": "A closed thread takes no new message.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/ThreadId",
+          "description": "A2A's `contextId`."
+        },
+        "kind": {
+          "$ref": "#/$defs/ThreadKind"
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Labels"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`labels/v1`: read from the thread, never copied to each message."
+        },
+        "lastSeq": {
+          "description": "The newest sequence number given in this thread; 0 before its first message.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Its title. Empty where a thread has none of its own (a direct thread is shown by its other member).",
+          "type": "string"
+        },
+        "parentMessageId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a `reply` thread: the message it hangs off."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "lastSeq",
+        "closed"
+      ],
+      "type": "object"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    },
+    "ThreadKind": {
+      "description": "What a thread is.",
+      "enum": [
+        "direct",
+        "group",
+        "channel",
+        "inbox",
+        "reply"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "nextPageToken": {
+      "type": "string"
+    },
+    "threads": {
+      "items": {
+        "$ref": "#/$defs/Thread"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "threads",
+    "nextPageToken"
+  ],
+  "title": "ListThreadsResponse",
+  "type": "object"
+}

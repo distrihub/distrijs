@@ -1,0 +1,14 @@
+{
+  "about": "A delivery that was handed over at the receiver's next turn and then read.",
+  "type": "Delivery",
+  "value": {
+    "message": "msg-eng-412",
+    "member": "m_ravi",
+    "state": "read",
+    "mode": "next_turn",
+    "attempts": 1,
+    "queuedAt": "2026-12-20T10:00:00Z",
+    "deliveredAt": "2026-12-20T10:00:01Z",
+    "readAt": "2026-12-20T10:00:03Z"
+  }
+}

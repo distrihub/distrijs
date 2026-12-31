@@ -3,7 +3,7 @@ import { Agent, AgentDefinition, DistriClient, DistriPart, convertDistriMessageT
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useDistri } from '@/DistriProvider';
-import { DistriAnyTool } from '@/types';
+import type { DistriAnyTool } from '@distri/state';
 import { cn } from '@/lib/utils';
 
 type SimulationRun = {

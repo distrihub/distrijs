@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "SenderKind": {
+      "description": "What wrote it. `system` is the hub itself: a failed job, a review verdict.",
+      "enum": [
+        "person",
+        "agent",
+        "system"
+      ],
+      "type": "string"
+    },
+    "Standing": {
+      "description": "The sender's standing towards the receiver: what a reader may take as an instruction.",
+      "enum": [
+        "owner",
+        "lead",
+        "member",
+        "guest",
+        "engine"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`Message.metadata[SENDER_URI]`, and the same object on a `TaskStatusUpdateEvent` when a member wrote the status message.",
+  "properties": {
+    "cardUrl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "handle": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/MemberId",
+      "description": "The member's id, which never changes."
+    },
+    "kind": {
+      "$ref": "#/$defs/SenderKind"
+    },
+    "name": {
+      "type": "string"
+    },
+    "onBehalfOf": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemberId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The member this was sent for. Only ever from a delegation token."
+    },
+    "sentAt": {
+      "description": "When the hub accepted it. A2A's message has no time of its own.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "standing": {
+      "$ref": "#/$defs/Standing"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "name",
+    "handle",
+    "standing",
+    "sentAt"
+  ],
+  "title": "Sender",
+  "type": "object"
+}

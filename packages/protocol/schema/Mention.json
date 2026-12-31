@@ -1,0 +1,40 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A mention inside one text part. Offsets count Unicode code points of that part's text, `end` exclusive.",
+  "properties": {
+    "end": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "id": {
+      "$ref": "#/$defs/MemberId"
+    },
+    "part": {
+      "description": "The index of the part in `Message.parts`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "start": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "part",
+    "start",
+    "end"
+  ],
+  "title": "Mention",
+  "type": "object"
+}

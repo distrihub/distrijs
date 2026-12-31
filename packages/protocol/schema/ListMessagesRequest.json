@@ -1,0 +1,68 @@
+{
+  "$defs": {
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A page of a thread's messages, scoped to what the caller may read. `afterSeq` reads forward, `beforeSeq` back; with\nneither, the newest page.",
+  "properties": {
+    "afterSeq": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "beforeSeq": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "contextId": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "pageSize": {
+      "description": "How many rows at most. Absent or 0: 50. More than 100: 100.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pageToken": {
+      "description": "The `nextPageToken` of the page before. Absent or empty: the first page.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "replyTo": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Only the replies to this message."
+    }
+  },
+  "required": [
+    "contextId"
+  ],
+  "title": "ListMessagesRequest",
+  "type": "object"
+}

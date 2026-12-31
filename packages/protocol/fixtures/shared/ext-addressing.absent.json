@@ -1,0 +1,14 @@
+{
+  "about": "The same text without addressing/v1: a note to every participant, each by their level.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-414",
+    "contextId": "th_eng",
+    "role": "ROLE_USER",
+    "parts": [
+      {
+        "text": "@Builder please rebase on main."
+      }
+    ]
+  }
+}

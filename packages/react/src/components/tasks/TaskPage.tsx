@@ -3,7 +3,7 @@ import type { TaskKind, TaskRow } from '@distri/core';
 import { cn } from '@/lib/utils';
 import { useState } from 'react';
 import { isTaskRowStateTerminal } from '@distri/core';
-import { useCreateTasks, useTask, useTaskKinds } from '@distri/state/react';
+import { useCreateTasks, useTask, useTaskApi, useTaskKinds } from '@distri/state/react';
 import { AskCard } from './AskCard';
 import { TaskLine } from './TaskList';
 import {
@@ -28,7 +28,7 @@ export interface TaskPageProps {
   /** Draws a thread under the task (e.g. distri's chat). Without it, the thread id is shown. */
   renderThread?: (threadId: string, task: TaskRow) => ReactNode;
   kinds?: TaskKind[];
-  /** Called with the new task after "Try again" (a failed task started again with its inputs). */
+  /** Called with the new task after "Try again" (a failed, canceled or no-reply task started again by the server's retry; with an older TaskApi, a new start with its inputs). */
   onRetried?: (task: TaskRow) => void;
   /** Show Cancel and Try again. Default true. */
   actions?: boolean;
@@ -65,8 +65,13 @@ export function TaskPage({
   actions = true,
   className,
 }: TaskPageProps) {
-  const { task, loading, error, refetch, answer, cancel } = useTask(taskId);
+  // Asks for no_reply, so a task that ended with its question unanswered shows as such and can be tried again.
+  const { task, loading, error, refetch, answer, cancel, retry } = useTask(taskId, { withNoReply: true });
   const { createTask, creating } = useCreateTasks();
+  const api = useTaskApi();
+  // The server's retry (POST /v1/tasks/{id}/retry) when the API has it; else, as before, a new start with the inputs.
+  const canRetry = !!api?.retryTask;
+  const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<Error | null>(null);
   const [canceling, setCanceling] = useState(false);
   const { kinds: loadedKinds } = useTaskKinds({ enabled: !kindsProp });
@@ -132,22 +137,27 @@ export function TaskPage({
                 {canceling ? 'Canceling…' : task.childTasks.length ? 'Cancel it and the tasks under it' : 'Cancel'}
               </button>
             )}
-            {(task.state === 'failed' || task.state === 'canceled') && task.kind && task.inputs && (
+            {(task.state === 'failed' || task.state === 'canceled' || task.state === 'no_reply') && (canRetry || (task.kind && task.inputs)) && (
               <button
                 type="button"
-                disabled={creating}
+                disabled={creating || retrying}
                 className={buttonClass.primary}
                 onClick={async () => {
                   setActionError(null);
+                  setRetrying(true);
                   try {
-                    const again = await createTask({ kind: task.kind!, title: task.title || undefined, inputs: task.inputs!, tags: task.tags });
+                    const again = canRetry
+                      ? (await retry()).task
+                      : await createTask({ kind: task.kind!, title: task.title || undefined, inputs: task.inputs!, tags: task.tags });
                     onRetried?.(again);
                   } catch (e) {
                     setActionError(e instanceof Error ? e : new Error('Could not start it again'));
+                  } finally {
+                    setRetrying(false);
                   }
                 }}
               >
-                {creating ? 'Starting…' : 'Try again'}
+                {creating || retrying ? 'Starting…' : 'Try again'}
               </button>
             )}
           </div>

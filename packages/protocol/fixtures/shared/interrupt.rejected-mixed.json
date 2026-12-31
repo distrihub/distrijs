@@ -1,0 +1,72 @@
+{
+  "about": "An interrupt is all or nothing: sent to an agent that takes interrupts and a person who does not, it is refused whole with -32004 INTERRUPT_UNAVAILABLE, and no message, task or delivery is made for either.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-int-3",
+          "contextId": "th_eng",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Look at this now."
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/addressing/v1": {
+              "to": [
+                {
+                  "kind": "member",
+                  "id": "m_builder"
+                },
+                {
+                  "kind": "member",
+                  "id": "m_ravi"
+                }
+              ]
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/addressing/v1"
+          ]
+        },
+        "metadata": {
+          "https://distri.dev/a2a/extensions/delivery/v1": {
+            "mode": "interrupt"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32004,
+        "message": "This operation is not supported",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "INTERRUPT_UNAVAILABLE",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "Ravi Shah is a person and takes no interrupt.",
+              "try": "Send it without mode interrupt."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "about": "EditMessage with a revision that is no longer the message's: refused.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "EditMessage",
+      "params": {
+        "messageId": "msg-eng-400",
+        "parts": [
+          {
+            "text": "Too late."
+          }
+        ],
+        "ifRev": 1
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/revisions/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32602,
+        "message": "Invalid params",
+        "data": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "STALE_REV",
+            "domain": "distri.dev",
+            "metadata": {
+              "reason": "The message is at revision 2, not 1.",
+              "try": "Read the message again and edit that."
+            }
+          }
+        ]
+      }
+    }
+  }
+}

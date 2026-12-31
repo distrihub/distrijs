@@ -1,0 +1,72 @@
+{
+  "about": "The hub forwards a message to an outside A2A agent (hop: hub to agent, ROLE_USER; the answer is agent to hub, ROLE_AGENT). The agent sees its own contextId, never the hub's thread id, and the sender with their standing, with Shared Task's message-sender beside it. It answers with its own ids.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://a2a-protocol.org/extensions/shared-task/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SendMessage",
+      "params": {
+        "message": {
+          "messageId": "msg-eng-430",
+          "contextId": "ext-ctx-77f1",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "Translate the release note to Portuguese."
+            }
+          ],
+          "metadata": {
+            "https://distri.dev/a2a/extensions/sender/v1": {
+              "id": "m_ana",
+              "kind": "person",
+              "name": "Ana Lima",
+              "handle": "ana",
+              "standing": "owner",
+              "sentAt": "2026-12-20T10:00:01Z"
+            },
+            "https://a2a-protocol.org/extensions/shared-task/v1": {
+              "message-sender": "m_ana"
+            }
+          },
+          "extensions": [
+            "https://distri.dev/a2a/extensions/sender/v1",
+            "https://a2a-protocol.org/extensions/shared-task/v1"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://a2a-protocol.org/extensions/shared-task/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "task": {
+          "id": "ext-task-9a02",
+          "contextId": "ext-ctx-77f1",
+          "status": {
+            "state": "TASK_STATE_COMPLETED",
+            "timestamp": "2026-12-20T10:00:02Z"
+          },
+          "artifacts": [
+            {
+              "artifactId": "ext-art-1",
+              "parts": [
+                {
+                  "text": "A versão 0.12.0 está no ar."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

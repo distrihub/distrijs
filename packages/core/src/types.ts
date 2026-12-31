@@ -633,6 +633,15 @@ export interface DistriBaseTool extends ToolDefinition {
   is_final?: boolean;
   /** Sent as `waits_on_person` on the tool's definition (see {@link ToolWaitsOnPerson}). */
   waits_on_person?: ToolWaitsOnPerson;
+  /** The camelCase spelling of {@link waits_on_person}; either is read (`waits_on_person` wins). */
+  waitsOnPerson?: ToolWaitsOnPerson;
+  /**
+   * Background tasks may use this tool: a tab with `DistriProvider tools={…}` open
+   * serves the tool's calls from runs it did not start (a workflow step, a webhook's
+   * task). A look-up runs by itself in one tab; a tool that waits on a person shows a
+   * card instead. Without it, the tool serves only its own chat, as before.
+   */
+  background?: boolean;
   autoExecute?: boolean;
   isExternal?: boolean; // True if frontend handles execution, false if backend handles it
   /**
@@ -1182,6 +1191,15 @@ export interface DistriClientConfig {
    * arrives as artifacts and is decoded as such).
    */
   a2aExtensions?: readonly string[];
+
+  /**
+   * Whether the server serves the run tree `GET /v1/runs/{task_id}`, which
+   * `getTaskDetail` reads for a task's smaller tasks. distri-server does
+   * (default `true`); distri cloud does not, so a cloud client passes `false`
+   * and the smaller tasks come from `GET /v1/tasks?parent_task_id=` alone,
+   * with no request that can only answer 404.
+   */
+  runTree?: boolean;
 }
 
 export interface TokenUsage {

@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useMemo, useCallback } from 'react';
-import { DistriClient, DistriClientConfig } from '@distri/core';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, ReactNode, useMemo, useCallback } from 'react';
+import { DistriClient, DistriClientConfig, tokenIdentity } from '@distri/core';
 import { DistriAuthProvider, useDistriAuth } from './DistriAuthProvider';
-import { DefaultTaskApiProvider } from '@distri/state/react';
+import { DefaultTaskApiProvider, taskEventHubFor } from '@distri/state/react';
+import { BackgroundToolsProvider, type BackgroundClientTool } from './background/BackgroundToolsProvider';
 
 interface DistriContextValue {
   client: DistriClient | null;
@@ -28,6 +29,9 @@ export type DistriProviderConfig = DistriClientConfig & {
   embedUrl?: string;
 };
 
+/** Runs before any passive effect (background serving starts in one); a plain effect on the server. */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 /** Sent with every request from a `clientId` app; integration health shows it. */
 const CLIENT_HEADER = '@distri/react';
 
@@ -49,6 +53,16 @@ interface DistriProviderProps {
    */
   config: DistriProviderConfig;
   children: ReactNode;
+  /**
+   * The app's client tools. Those with `background: true` serve background tasks
+   * (a workflow's `client_tool` step, a webhook's task) while the app is open: a
+   * look-up runs here by itself, in one tab only; a tool with `waitsOnPerson`
+   * shows a card (`useBackgroundCalls`, `BackgroundCallCard`). Tools without
+   * `background: true` are untouched.
+   */
+  tools?: BackgroundClientTool[];
+  /** Serve background calls (default true): a per-person switch turns it off. */
+  serveBackgroundCalls?: boolean;
   /** @deprecated Theme is no longer managed by DistriProvider. Use ThemeProvider at app level instead. */
   defaultTheme?: 'dark' | 'light' | 'system';
 }
@@ -56,7 +70,7 @@ interface DistriProviderProps {
 /**
  * Inner component to synchronize client with auth state
  */
-function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'authReady'>) {
+function DistriProviderInner({ config, children, tools, serveBackgroundCalls }: Omit<DistriProviderProps, 'authReady'>) {
   const authReady = config.authReady ?? true;
   const { token, status, error: authError, requestAuth } = useDistriAuth();
   const [client, setClient] = useState<DistriClient | null>(null);
@@ -109,6 +123,58 @@ function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'au
   const isAuthInProgress = status === 'loading';
   const isLoading = !client || isAuthInProgress || !authReady;
 
+  // Background client tools serve only for a signed-in person. The host's authReady false
+  // or a lost token is a sign-out (stop); the embed's own token refresh is not (keep
+  // serving); another person or workspace starts afresh.
+  const bgToken = token || config.accessToken || null;
+  // The client is made once: a later token (sign-in as someone else, a host's new token)
+  // goes into it here, before any effect under this provider sends a request. Only a
+  // change is pushed, so a token the client refreshed itself is never overwritten.
+  const pushedToken = useRef<string | null | undefined>(undefined);
+  /** Whom the last token present named: a token briefly gone (an embed's refresh) is no new person. */
+  const lastIdentity = useRef<string | undefined>(undefined);
+  useIsomorphicLayoutEffect(() => {
+    if (!client) return;
+    if (pushedToken.current === undefined) {
+      pushedToken.current = bgToken;
+      if (bgToken) lastIdentity.current = tokenIdentity(bgToken);
+      return;
+    }
+    if (pushedToken.current === bgToken) return;
+    pushedToken.current = bgToken;
+    client.setTokens({ accessToken: bgToken ?? undefined });
+    if (!bgToken) return;
+    // Another person: the shared live stream signed in as the previous one, so reopen
+    // it now (the hub also drops what the old stream still brings). A refresh of the
+    // same person, also through a moment with no token, keeps it open.
+    const identity = tokenIdentity(bgToken);
+    const before = lastIdentity.current;
+    lastIdentity.current = identity;
+    const hub = taskEventHubFor(client);
+    if (before !== undefined && before !== identity) hub.reopen();
+    // The first token (an app that mounted with none): a stream that could not sign in
+    // waits up to its retry (30 s) to try again; open it now.
+    else if (before === undefined && hub.mode !== 'live' && !hub.isPaused) hub.reopen();
+  }, [client, bgToken]);
+  const usesTokens = !!config.clientId || config.accessToken !== undefined || !!config.onTokenRefresh;
+  const bgReady = !!client && authReady && !isAuthInProgress && (!usesTokens || !!bgToken);
+  const bgRefreshing = !!config.clientId && authReady && isAuthInProgress && !!bgToken;
+  const bgIdentity = `${workspaceId ?? ''}|${tokenIdentity(bgToken)}`;
+  // Signed out (the host's authReady false, or the token gone outside an embed's own
+  // refresh): the shared live stream closes, so a mounted task hook hears nothing more
+  // of the previous person. It opens again at the next sign-in.
+  const hadToken = useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    if (!client) return;
+    if (bgToken) hadToken.current = true;
+    // Before the first token (an embed still provisioning) nobody has signed out: the
+    // stream's own request asks for the token.
+    const signedOut = !authReady || (!bgToken && !isAuthInProgress && hadToken.current);
+    const hub = taskEventHubFor(client);
+    if (signedOut) hub.pause();
+    else if (hub.isPaused) hub.reopen();
+  }, [client, authReady, bgToken, isAuthInProgress]);
+
   const contextValue: DistriContextValue = useMemo(() => ({
     client,
     error: initError || (authError ? new Error(authError) : null),
@@ -120,7 +186,18 @@ function DistriProviderInner({ config, children }: Omit<DistriProviderProps, 'au
 
   return (
     <DistriContext.Provider value={contextValue}>
-      <DefaultTaskApiProvider api={contextValue.client}>{children}</DefaultTaskApiProvider>
+      <DefaultTaskApiProvider api={contextValue.client}>
+        <BackgroundToolsProvider
+          client={client}
+          ready={bgReady}
+          refreshing={bgRefreshing}
+          identity={bgIdentity}
+          tools={tools}
+          enabled={serveBackgroundCalls ?? true}
+        >
+          {children}
+        </BackgroundToolsProvider>
+      </DefaultTaskApiProvider>
     </DistriContext.Provider>
   );
 }

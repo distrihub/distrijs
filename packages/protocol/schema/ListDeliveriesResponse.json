@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "DeliveryState": {
+      "description": "Where one message stands with one receiver.",
+      "oneOf": [
+        {
+          "enum": [
+            "read"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "queued",
+          "description": "Accepted by the hub, not yet handed over.",
+          "type": "string"
+        },
+        {
+          "const": "delivered",
+          "description": "Handed over at the receiver's turn, or pushed to a person's device.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Handed over at once, in the middle of the receiver's turn.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "It will not arrive; the reason says why.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeliveryUpdate": {
+      "additionalProperties": false,
+      "description": "One receiver's state: `TaskStatusUpdateEvent.metadata[DELIVERY_URI]` (hub-set), and a row of `ListDeliveries`.",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "receiver": {
+          "$ref": "#/$defs/MemberId"
+        },
+        "state": {
+          "$ref": "#/$defs/DeliveryState"
+        }
+      },
+      "required": [
+        "receiver",
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "deliveries": {
+      "items": {
+        "$ref": "#/$defs/DeliveryUpdate"
+      },
+      "type": "array"
+    },
+    "nextPageToken": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "deliveries",
+    "nextPageToken"
+  ],
+  "title": "ListDeliveriesResponse",
+  "type": "object"
+}

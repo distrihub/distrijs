@@ -1,0 +1,46 @@
+{
+  "about": "A card: an A2UI data part marked by its media type both ways, beside the text part every such message has.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-415",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "0.12.0 is live on 3 nodes."
+      },
+      {
+        "data": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "release",
+              "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "release",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Text",
+                  "text": "0.12.0 is live on 3 nodes"
+                }
+              ]
+            }
+          }
+        ],
+        "mediaType": "application/a2ui+json",
+        "metadata": {
+          "mimeType": "application/a2ui+json"
+        }
+      }
+    ],
+    "taskId": "task-eng-415",
+    "extensions": [
+      "https://a2ui.org/a2a-extension/a2ui/v1.0"
+    ]
+  }
+}

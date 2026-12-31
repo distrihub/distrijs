@@ -3,7 +3,7 @@ import { Image, StyleSheet, Text } from 'react-native';
 import type { DistriPart } from '@distri/core';
 import type { ChatStore, ToolCallState } from '@distri/state';
 import type { NativeToolRendererMap, RenderingMode } from '../types';
-import { ToolExecutionRenderer } from './ToolExecutionRenderer';
+import { resourceLabel, ToolExecutionRenderer } from './ToolExecutionRenderer';
 import { Markdown } from '../Markdown';
 import { isVisiblePart } from '../messageVisibility';
 import { DistriNativeTheme, useDistriTheme } from '../theme';
@@ -54,7 +54,7 @@ export function DistriPartRenderer({ part, isUser, toolCalls, externalTools, sto
     const data = part.data;
     return <Text style={styles.detail}>{data.original_filename || data.relative_path || data.file_id || 'Artifact'}</Text>;
   }
-  if (part.part_type === 'resource_link') return <Text style={styles.detail}>{part.data.text || part.data.uri}</Text>;
+  if (part.part_type === 'resource_link') return <Text style={styles.detail}>{resourceLabel(part)}</Text>;
   return <Text style={styles.detail}>{stringify(part)}</Text>;
 }
 

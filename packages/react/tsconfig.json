@@ -23,6 +23,9 @@
       "@/hooks/*": [
         "./src/hooks/*"
       ],
+      "@distri/react": [
+        "./src/index.ts"
+      ],
       "@distri/core": [
         "../core/src"
       ]

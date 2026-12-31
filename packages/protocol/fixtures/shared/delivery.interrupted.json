@@ -1,0 +1,13 @@
+{
+  "about": "A delivery that went in at once, in the middle of an agent's turn.",
+  "type": "Delivery",
+  "value": {
+    "message": "msg-int-1",
+    "member": "m_builder",
+    "state": "interrupted",
+    "mode": "interrupt",
+    "attempts": 1,
+    "queuedAt": "2026-12-20T10:00:00Z",
+    "deliveredAt": "2026-12-20T10:00:00Z"
+  }
+}

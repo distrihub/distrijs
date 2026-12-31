@@ -1,0 +1,13 @@
+{
+  "about": "Typing: a change with no seq, not kept and never replayed. It has a cursor no other event has; resuming from it resumes from the last kept event before it.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000414.t1",
+    "contextId": "th_eng",
+    "at": "2026-12-20T10:00:03Z",
+    "change": {
+      "type": "typing",
+      "memberId": "m_ravi"
+    }
+  }
+}

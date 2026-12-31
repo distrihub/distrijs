@@ -1,0 +1,20 @@
+{
+  "$defs": {
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contextId": {
+      "$ref": "#/$defs/ThreadId"
+    }
+  },
+  "required": [
+    "contextId"
+  ],
+  "title": "LeaveThreadRequest",
+  "type": "object"
+}

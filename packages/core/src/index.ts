@@ -2,11 +2,13 @@
 export * from './types';
 export type { LLMResponse } from './types';
 export * from './events';
+export * from './runtime-record';
 // Durable runs and tasks. Named, not `export *`: the wire mappers
 // (taskRowFromWire, newTaskToWire, …) are the client's internals.
 export {
   DURABLE_RUNS_EXTENSION_URI,
   ToolCallClosedError,
+  TaskRetryConflictError,
   cardHasDurableRuns,
   TASK_ROW_STATES,
   isTaskRowStateTerminal,
@@ -38,11 +40,25 @@ export type {
   TaskCounts,
   TaskListQuery,
   TaskCountsQuery,
+  TaskOrder,
+  TaskStateFilter,
+  TaskPage,
+  TaskStep,
+  TaskQuestion,
+  TaskDetailQuery,
+  TaskRetryOptions,
+  TaskRetryResult,
+  TaskThreadOrder,
+  TaskThreadQuery,
+  TaskThreadLatest,
+  TaskThread,
+  TaskThreadPage,
   TaskEventType,
   TaskEvent,
 } from './durable-runs';
 export * from './a2a';
 export * from './distri-client';
+export * from './end-users';
 export * from './agent';
 export * from './tool-registry';
 export type { A2AStreamDecoderOptions } from './encoder';
@@ -77,3 +93,61 @@ export { executeHttpRequest as executeHttpRequestWithSecrets } from './http-requ
 
 // HTTP request types and auto-detect handler
 export * from './http-request';
+
+// Background client tools: serve the client tool calls of runs this tab did not start (T6084 N5)
+export {
+  BackgroundCallRunner,
+  listBackgroundCalls,
+  claimBackgroundCall,
+  renewBackgroundCall,
+  releaseBackgroundCall,
+  backgroundCallFromWire,
+  completeBackgroundCall,
+  backgroundCredentialKey,
+  compareCredentialKeys,
+  TokenRefusedError,
+  tokenIdentity,
+  tokenSubject,
+  BACKGROUND_CLAIM_LEASE_SECS,
+  BACKGROUND_RENEW_EVERY_MS,
+  BACKGROUND_TOOL_FAILED,
+  CLIENT_TOOL_WAITING,
+  CLIENT_TOOL_CLAIMED,
+  CLIENT_TOOL_CLOSED,
+} from './background-calls';
+export type {
+  BackgroundCall,
+  BackgroundCard,
+  BackgroundRun,
+  BackgroundCallsState,
+  BackgroundToolSpec,
+  BackgroundRunContext,
+  BackgroundEventSource,
+  BackgroundCallRunnerOptions,
+  BackgroundCallsClient,
+  RequestHeaders,
+  BackgroundCompleteOutcome,
+  BackgroundCompleteRetry,
+  LeaseOutcome,
+  UnloadTarget,
+} from './background-calls';
+
+// Rate limits: retries of the writes that must not be lost, and polls that wait out a 429 (T8378)
+export {
+  sendWithRetry,
+  retryAfterMs,
+  retryAfterOfError,
+  rateLimitedForMs,
+  backoffMs,
+  isRetryableStatus,
+  isRequestFailure,
+  fingerprint,
+  RateLimitGate,
+  WRITE_RETRY_TOTAL_MS,
+  DEFAULT_RETRY_AFTER_MS,
+  MAX_RETRY_AFTER_MS,
+} from './rate-limit';
+export type { WriteRetryOptions, ChannelLike, ChannelFactory, RateLimited } from './rate-limit';
+// One poller per resource across a person's tabs (T8378)
+export { SharedPoller } from './shared-poller';
+export type { SharedPollerOptions, SharedPollerEnv, SharedPollerRole, LockManagerLike, VisibilityLike } from './shared-poller';

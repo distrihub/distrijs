@@ -1,0 +1,10 @@
+{
+  "about": "Labels: an opaque scope and plain tags. A label, not an entity.",
+  "type": "Labels",
+  "value": {
+    "scope": "canopy",
+    "tags": [
+      "core-3.0"
+    ]
+  }
+}

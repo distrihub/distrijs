@@ -1,0 +1,50 @@
+{
+  "$defs": {
+    "MemberId": {
+      "description": "A member: a person or an agent. Never changes; the handle is what can be renamed.",
+      "type": "string"
+    },
+    "MemberKind": {
+      "description": "What a member is.",
+      "enum": [
+        "person",
+        "agent"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A person or an agent.",
+  "properties": {
+    "cardUrl": {
+      "description": "Where this member's own A2A card is served. A plain A2A client names the member it wants by this.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "handle": {
+      "description": "What people type to name it. Can be renamed, so nothing is keyed by it.",
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/MemberId",
+      "description": "Never changes."
+    },
+    "kind": {
+      "$ref": "#/$defs/MemberKind"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "handle",
+    "kind",
+    "name"
+  ],
+  "title": "Member",
+  "type": "object"
+}

@@ -1,0 +1,34 @@
+{
+  "$defs": {
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread. This is A2A's `contextId`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contextId": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "messageId": {
+      "$ref": "#/$defs/MessageId"
+    },
+    "remove": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "contextId",
+    "messageId"
+  ],
+  "title": "PinRequest",
+  "type": "object"
+}

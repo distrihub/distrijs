@@ -1,0 +1,12 @@
+{
+  "about": "A member as ListMembers answers it: who it is and its part in the thread.",
+  "type": "ThreadMember",
+  "value": {
+    "id": "m_builder",
+    "kind": "agent",
+    "name": "Builder",
+    "role": "member",
+    "level": "mentions",
+    "joinedSeq": 12
+  }
+}

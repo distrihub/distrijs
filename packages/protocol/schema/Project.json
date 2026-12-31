@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A project as the shared core knows it: a label, the thing `labels/v1`'s `scope` names. What else a project is belongs\nto whoever has projects as things (canopy does).",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "scope": {
+      "description": "Its key: the scope its threads carry. Never changes.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "scope",
+    "name"
+  ],
+  "title": "Project",
+  "type": "object"
+}

@@ -1,0 +1,41 @@
+{
+  "about": "That agent's reply as the thread's members see it: the hub rewrote the agent's contextId and taskId to its own thread and task, and stamped the agent as the sender.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000431",
+    "contextId": "th_eng",
+    "seq": 431,
+    "at": "2026-12-20T10:00:02Z",
+    "a2a": {
+      "message": {
+        "messageId": "msg-eng-431",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "A versão 0.12.0 está no ar."
+          }
+        ],
+        "taskId": "task-eng-430",
+        "metadata": {
+          "https://distri.dev/a2a/extensions/sender/v1": {
+            "id": "m_translator",
+            "kind": "agent",
+            "name": "Translator",
+            "handle": "acme/translator",
+            "standing": "guest",
+            "sentAt": "2026-12-20T10:00:02Z"
+          },
+          "https://distri.dev/a2a/extensions/thread/v1": {
+            "seq": 431,
+            "replyTo": "msg-eng-430"
+          }
+        },
+        "extensions": [
+          "https://distri.dev/a2a/extensions/sender/v1",
+          "https://distri.dev/a2a/extensions/thread/v1"
+        ]
+      }
+    }
+  }
+}

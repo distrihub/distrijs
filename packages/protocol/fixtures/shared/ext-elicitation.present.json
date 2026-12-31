@@ -1,0 +1,84 @@
+{
+  "about": "The adopted Elicitation draft on the task of the message that asked: one open ask, who may answer it under our ask/v1 key, and the question as plain text for everyone else.",
+  "type": "Task",
+  "value": {
+    "id": "task-ask-1",
+    "contextId": "th_eng",
+    "status": {
+      "state": "TASK_STATE_WORKING",
+      "timestamp": "2026-12-20T10:00:00Z",
+      "message": {
+        "messageId": "msg-ask-1-status",
+        "contextId": "th_eng",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Ship 0.12.0 to production? Reply Ship or Hold."
+          }
+        ],
+        "taskId": "task-ask-1",
+        "metadata": {
+          "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+            "elicitations": [
+              {
+                "elicitationId": "e1",
+                "state": "ELICITATION_STATE_BLOCKED",
+                "data": {
+                  "prompt": "Ship 0.12.0 to production?",
+                  "choices": [
+                    "Ship",
+                    "Hold"
+                  ]
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/ask/v1": {
+                    "mayAnswer": [
+                      {
+                        "kind": "team",
+                        "id": "team_release"
+                      }
+                    ],
+                    "peopleOnly": true,
+                    "expiresAt": "2026-12-20T12:00:00Z"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "extensions": [
+          "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1"
+        ]
+      }
+    },
+    "metadata": {
+      "https://github.com/a2aproject/experimental-ext-elicitation/tree/main/v1": {
+        "elicitations": [
+          {
+            "elicitationId": "e1",
+            "state": "ELICITATION_STATE_BLOCKED",
+            "data": {
+              "prompt": "Ship 0.12.0 to production?",
+              "choices": [
+                "Ship",
+                "Hold"
+              ]
+            },
+            "metadata": {
+              "https://distri.dev/a2a/extensions/ask/v1": {
+                "mayAnswer": [
+                  {
+                    "kind": "team",
+                    "id": "team_release"
+                  }
+                ],
+                "peopleOnly": true,
+                "expiresAt": "2026-12-20T12:00:00Z"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

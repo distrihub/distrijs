@@ -1,0 +1,110 @@
+{
+  "about": "What the sender of direct.send then sees on its stream after its own message is placed (direct.receive): the one receiver queued, then delivered, then read. A status update takes no seq, has a cursor of its own, and is kept and replayed.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0",
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "SubscribeToThread",
+      "params": {}
+    }
+  },
+  "response": {
+    "headers": {
+      "A2A-Extensions": "https://distri.dev/a2a/extensions/sender/v1, https://distri.dev/a2a/extensions/thread/v1, https://distri.dev/a2a/extensions/addressing/v1, https://distri.dev/a2a/extensions/delivery/v1, https://distri.dev/a2a/extensions/revisions/v1, https://distri.dev/a2a/extensions/labels/v1",
+      "Content-Type": "text/event-stream"
+    },
+    "events": [
+      {
+        "id": "c_000000000904",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000904",
+            "contextId": "th_ana_ravi",
+            "at": "2026-12-20T10:00:00Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-d-3",
+                "contextId": "th_ana_ravi",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:00:00Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_ravi",
+                    "state": "queued",
+                    "at": "2026-12-20T10:00:00Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000905",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000905",
+            "contextId": "th_ana_ravi",
+            "at": "2026-12-20T10:00:01Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-d-3",
+                "contextId": "th_ana_ravi",
+                "status": {
+                  "state": "TASK_STATE_SUBMITTED",
+                  "timestamp": "2026-12-20T10:00:01Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_ravi",
+                    "state": "delivered",
+                    "at": "2026-12-20T10:00:01Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "c_000000000906",
+        "data": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "cursor": "c_000000000906",
+            "contextId": "th_ana_ravi",
+            "at": "2026-12-20T10:00:09Z",
+            "a2a": {
+              "statusUpdate": {
+                "taskId": "task-d-3",
+                "contextId": "th_ana_ravi",
+                "status": {
+                  "state": "TASK_STATE_COMPLETED",
+                  "timestamp": "2026-12-20T10:00:09Z"
+                },
+                "metadata": {
+                  "https://distri.dev/a2a/extensions/delivery/v1": {
+                    "receiver": "m_ravi",
+                    "state": "read",
+                    "at": "2026-12-20T10:00:09Z"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "about": "The same message for a client that did not activate sender/v1: it sees only the role.",
+  "type": "Message",
+  "value": {
+    "messageId": "msg-eng-412",
+    "contextId": "th_eng",
+    "role": "ROLE_AGENT",
+    "parts": [
+      {
+        "text": "The batch is green."
+      }
+    ],
+    "taskId": "task-eng-412"
+  }
+}

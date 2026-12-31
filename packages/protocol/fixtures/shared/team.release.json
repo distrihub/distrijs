@@ -1,0 +1,8 @@
+{
+  "about": "A team: its id and its name. Who is in it is a paged list, not a field.",
+  "type": "Team",
+  "value": {
+    "id": "team_release",
+    "name": "Release"
+  }
+}

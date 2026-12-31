@@ -1,0 +1,23 @@
+{
+  "about": "delivery/v1 on a task: where the message stands with its receivers, and its place in a busy agent's queue.",
+  "type": "Task",
+  "value": {
+    "id": "task-eng-414",
+    "contextId": "th_eng",
+    "status": {
+      "state": "TASK_STATE_SUBMITTED",
+      "timestamp": "2026-12-20T10:00:00Z"
+    },
+    "metadata": {
+      "https://distri.dev/a2a/extensions/delivery/v1": {
+        "counts": {
+          "queued": 1,
+          "delivered": 0,
+          "read": 0,
+          "rejected": 0
+        },
+        "position": 3
+      }
+    }
+  }
+}

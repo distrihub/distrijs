@@ -1,0 +1,34 @@
+{
+  "$defs": {
+    "TargetKind": {
+      "description": "What a target names.",
+      "enum": [
+        "member",
+        "team",
+        "role",
+        "everyone"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One receiver, or one who may answer an ask. A channel is never a target: the channel is the `contextId`.",
+  "properties": {
+    "id": {
+      "description": "The member's id, the team's or the role's. Absent for `everyone`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "$ref": "#/$defs/TargetKind"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "title": "Target",
+  "type": "object"
+}

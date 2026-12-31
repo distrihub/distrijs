@@ -1,0 +1,15 @@
+{
+  "about": "A change of a type this version of the contract does not name. A reader skips it and reads the thread again; it must not end the stream.",
+  "type": "ThreadEvent",
+  "value": {
+    "cursor": "c_000000000428",
+    "contextId": "th_eng",
+    "seq": 428,
+    "at": "2026-12-20T10:00:08Z",
+    "change": {
+      "type": "thread_archived",
+      "memberId": "m_ana",
+      "until": "2027-01-01T00:00:00Z"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "about": "A member's inbox: what the hub itself tells it.",
+  "type": "Thread",
+  "value": {
+    "id": "th_inbox_ana",
+    "kind": "inbox",
+    "name": "Inbox",
+    "lastSeq": 7,
+    "closed": false
+  }
+}

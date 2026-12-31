@@ -1,0 +1,31 @@
+{
+  "about": "CancelTask by the plain client that made the task.",
+  "request": {
+    "headers": {
+      "A2A-Version": "1.0"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "CancelTask",
+      "params": {
+        "tenant": "canopy/builder",
+        "id": "task-pc-2"
+      }
+    }
+  },
+  "response": {
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "id": "task-pc-2",
+        "contextId": "th_pc_2",
+        "status": {
+          "state": "TASK_STATE_CANCELED",
+          "timestamp": "2026-12-20T10:00:05Z"
+        }
+      }
+    }
+  }
+}

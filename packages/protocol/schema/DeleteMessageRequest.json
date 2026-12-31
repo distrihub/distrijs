@@ -1,0 +1,20 @@
+{
+  "$defs": {
+    "MessageId": {
+      "description": "A message: A2A's `messageId`, made by whoever sends it.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "$ref": "#/$defs/MessageId"
+    }
+  },
+  "required": [
+    "messageId"
+  ],
+  "title": "DeleteMessageRequest",
+  "type": "object"
+}
