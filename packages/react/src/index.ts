@@ -159,3 +159,24 @@ export * from './assistant/index'
 
 // Background client tools: `<DistriProvider tools={…}>`, `useBackgroundCalls`, `BackgroundCallCard`
 export * from './background/index'
+
+// Headless Distri Wiki, Document, Export & Spyglass Analytics hooks (T856)
+export {
+  WikiClientProvider,
+  useWikiClient,
+  useDistriWiki,
+  useDistriDocument,
+  useDistriExport,
+  useDistriAnalytics,
+} from '@distri/state/react';
+export type {
+  WikiClientProviderProps,
+  UseDistriWikiOptions,
+  UseDistriWikiResult,
+  UseDistriDocumentOptions,
+  UseDistriDocumentResult,
+  UseDistriExportOptions,
+  UseDistriExportResult,
+  UseDistriAnalyticsOptions,
+  UseDistriAnalyticsResult,
+} from '@distri/state/react';

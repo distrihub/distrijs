@@ -86,7 +86,7 @@ describe('@distri/react turn lifecycle, interrupt & RunBar', () => {
 
     await vi.waitFor(() => expect(result.current.chat.isWorking).toBe(true));
     expect(result.current.lifecycle.isWorking).toBe(true);
-    expect(onTurnStart).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onTurnStart).toHaveBeenCalledTimes(1));
 
     await act(async () => {
       await result.current.chat.sendMessage('queued turn');

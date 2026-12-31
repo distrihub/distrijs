@@ -151,3 +151,6 @@ export type { WriteRetryOptions, ChannelLike, ChannelFactory, RateLimited } from
 // One poller per resource across a person's tabs (T8378)
 export { SharedPoller } from './shared-poller';
 export type { SharedPollerOptions, SharedPollerEnv, SharedPollerRole, LockManagerLike, VisibilityLike } from './shared-poller';
+
+// Distri Wiki, Spyglass Analytics & Document Export SDK (T856 / T830 / T831 / T835)
+export * from './wiki';
